@@ -19,6 +19,14 @@ type AdvisorUpdate = (patch: AdvisorPatch) => void
 
 export const ADVISOR_MENU_PANE_KEY = 'advisor'
 
+/** 模型菜单关闭时整块卸载；记住同 Session 的最近状态，重开时直接显示，不再先闪加载态 */
+const advisorStateCache = new Map<string, AdvisorStateDto>()
+
+function rememberAdvisorState(state: AdvisorStateDto): AdvisorStateDto {
+  advisorStateCache.set(state.sessionId, state)
+  return state
+}
+
 const summaryStyle: React.CSSProperties = {
   alignItems: 'center',
   background: 'transparent',
@@ -188,25 +196,30 @@ function useAdvisorState(
   reportFailure: (message: string) => void,
   t: Translate,
 ) {
-  const [state, setState] = useState<AdvisorStateDto | null>(null)
+  const [state, setState] = useState<AdvisorStateDto | null>(() => advisorStateCache.get(sessionId) ?? null)
   const [failed, setFailed] = useState(false)
   const [pending, setPending] = useState(false)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
-    setState(null)
+    return () => { mounted.current = false }
+  }, [])
+  useEffect(() => {
+    let cancelled = false
+    setState(advisorStateCache.get(sessionId) ?? null)
     setFailed(false)
     void api.read(sessionId).then((value) => {
-      if (mounted.current) setState(value)
+      rememberAdvisorState(value)
+      if (!cancelled) setState(value)
     }, () => {
-      if (mounted.current) setFailed(true)
+      if (!cancelled) setFailed(true)
     })
-    return () => { mounted.current = false }
+    return () => { cancelled = true }
   }, [api, sessionId])
   useEffect(() => {
     const changed = (event: Event): void => {
       const next = (event as CustomEvent<AdvisorStateDto>).detail
-      if (next?.sessionId === sessionId) setState(next)
+      if (next?.sessionId === sessionId) setState(rememberAdvisorState(next))
     }
     window.addEventListener('dsh-advisor-changed', changed)
     return () => window.removeEventListener('dsh-advisor-changed', changed)
@@ -214,6 +227,7 @@ function useAdvisorState(
   const update = useCallback((patch: AdvisorPatch): void => {
     setPending(true)
     void api.write(sessionId, patch).then((value) => {
+      rememberAdvisorState(value)
       if (mounted.current) setState(value)
       window.dispatchEvent(new CustomEvent('dsh-advisor-changed', { detail: value }))
     }, (error: unknown) => {
@@ -227,16 +241,21 @@ function useAdvisorState(
 export function AdvisorMenuSummary(props: AdvisorSummaryProps): React.JSX.Element | null {
   const { sessionId, locked, t } = props
   const api = props.api ?? advisorApi
-  const { state, pending } = useAdvisorState(sessionId, api, props.reportFailure, t)
+  const { state, failed, pending } = useAdvisorState(sessionId, api, props.reportFailure, t)
   useEffect(() => { props.load() }, [props.load])
-  if (props.openPane === undefined || state === null || state.sessionId !== sessionId) return null
-  const value = !state.enabled ? t('off') : state.selection === null ? t('none') : state.selection.model
+  if (props.openPane === undefined) return null
+  const current = state?.sessionId === sessionId ? state : null
+  const value = current === null
+    ? failed ? t('unavailableSummary') : t('loadingSummary')
+    : !current.enabled ? t('off') : current.selection === null ? t('none') : current.selection.model
+  const unavailable = current === null
   return <button
     type="button"
     role="menuitem"
-    style={{ ...summaryStyle, ...(locked || pending ? { cursor: 'default', opacity: 0.5 } : {}) }}
+    style={{ ...summaryStyle, ...(locked || pending || unavailable ? { cursor: 'default', opacity: 0.5 } : {}) }}
     data-model-menu-pane={ADVISOR_MENU_PANE_KEY}
-    disabled={locked || pending}
+    aria-busy={unavailable && !failed ? true : undefined}
+    disabled={locked || pending || unavailable}
     onClick={() => { props.openPane?.({ key: ADVISOR_MENU_PANE_KEY, title: t('label') }) }}
   >
     <span style={summaryLabelStyle}>{t('label')}</span>

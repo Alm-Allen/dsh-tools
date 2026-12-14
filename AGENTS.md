@@ -32,6 +32,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 精简思考与顾问都挂在 `conversation.input.model.options`：精简思考是一行原生开关，顾问是一行摘要，点开后进入 `conversation.input.model.pane` 的原生详情页。
 - 顾问摘要行必须保留 `data-model-menu-pane="advisor"`，并与 `ADVISOR_MENU_PANE_KEY`、`conversation.input.model.pane` 注册的 `key` 一致，否则 Escape 和选择后的焦点无法回到原行。
 - 宿主没有给 `openPane` 时，顾问摘要必须返回 `null`，不要退回到自绘 popover 或底部状态条。
+- 顾问状态读取期间摘要行必须保持挂载，用「读取中…」占位；不要因为状态还没返回就整行返回 `null`，否则模型菜单会先少一行再插入。
 - 原生 `Switch` 不接受 `style`；需要布局时放在带有 `style` 的父元素里。原生图标组件的 `IconProps` 也不接受 `style`，需要时用 `span` 包住。
 - 不要再恢复已经删除的 `AdvisorModelOption.tsx`、`skin-effort-card.ts`，也不要依赖 `dsh-claude-style` 皮肤。
 
