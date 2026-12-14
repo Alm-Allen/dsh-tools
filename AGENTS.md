@@ -87,6 +87,7 @@ npm pack --dry-run
 - 改 Host 配置、顾问请求或 seed 插入规则后，至少跑 typecheck、test、build。
 - 改客户端后必须重新 build；当前没有浏览器自动化测试，UI 需要真实打开 DSH 页面确认。
 - 提交前检查 `git status` 和 `git diff --check`，不要把 `lib/`、`node_modules/`、临时 `.tgz` 或无关文件带进提交。
+- 推送 `vX.Y.Z` tag 会触发 `.github/workflows/release.yml`；tag 必须与 `package.json` 的 version 完全一致，仓库需配置 `NPM_TOKEN` secret。已有 tag 可用 workflow_dispatch 填写 tag 重跑。
 - 需要发版、改版本号或发布 npm 时，使用当前可用的 `release-plugin` 技能；没有就先询问用户。
 
 ## 代码风格

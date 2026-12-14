@@ -28,4 +28,10 @@
 
 顾问本身没有工具，不能读文件、运行命令或抓取 URL；需要外部事实时由主代理把证据放进 `evidence`。对话右侧会话面板的「顾问」区块最多保留最近 8 次咨询，点击记录可展开提问、建议、审阅焦点、模型和 token 用量。顾问不是独立 DSH Session，这些记录只保存在本机插件状态中。
 
+## 发布
+
+推送与 `package.json` 版本一致的 tag（例如 `v0.1.3`）会触发 `.github/workflows/release.yml`：先运行 typecheck、测试、构建和打包预检，再发布 npm 并创建 GitHub Release。重复运行会跳过已发布的版本，只补 GitHub Release。
+
+仓库需要配置 `NPM_TOKEN` secret；它是具备 `@alm-allen/dsh-tools` 发布权限的 npm Automation token。已有 tag 可以在 Actions 中手动运行 Release 工作流并填写 tag，例如 `v0.1.2`。
+
 版本变化见 [CHANGELOG.md](./CHANGELOG.md)。
