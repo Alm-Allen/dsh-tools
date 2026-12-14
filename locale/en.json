@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Toolbox",
-    "description": "Configure condensed reasoning and an independent advisor from the model menu, with the consult_advisor tool.",
+    "description": "Configure condensed reasoning and an advisor from the model menu, view advisor records in the session panel, with the consult_advisor tool.",
     "detail": "docs/DETAIL.md"
   }
 }

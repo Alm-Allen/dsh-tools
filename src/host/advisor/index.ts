@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../tool-environment-compat.ts'
@@ -449,6 +450,22 @@ export class AdvisorService {
     const preparation = await this.ledger.runExclusive(() => this.prepare(args, session, sessionId, header, signal))
     if ('result' in preparation) return preparation.result
     const { state, route, transcript, question, maxTokens, retryMaxTokens, retryTokenBudget, timeoutMs, maxRetries, language, focusKind, budgetSessionId, chargeId, reservedUsage, attemptInputTokens } = preparation.prepared
+    const active = this.selections.beginConsultation(sessionId, {
+      id: randomUUID(), startedAt: Date.now(), question: args.question,
+      ...(focusKind === 'other' ? {} : { focus: focusKind }),
+    })
+    const record = async (value: AdvisorResult): Promise<AdvisorResult> => {
+      await this.selections.finishConsultation(sessionId, {
+        id: active.id, startedAt: active.startedAt, finishedAt: Date.now(),
+        status: value.status, question: args.question,
+        ...(active.focus === undefined ? {} : { focus: active.focus }),
+        advice: value.advice,
+        ...(value.detail === undefined ? {} : { detail: value.detail }),
+        ...(value.advisor === undefined ? { advisor: route } : { advisor: value.advisor }),
+        ...(value.usage === undefined ? {} : { usage: value.usage }),
+      }).catch(() => undefined)
+      return value
+    }
     let accounting: AdvisorAttemptAccounting | undefined
     let result: AdvisorResult
     try {
@@ -462,6 +479,8 @@ export class AdvisorService {
       })
     } catch (error) {
       await this.ledger.runExclusive(() => this.finishUsage(chargeId, budgetSessionId, reservedUsage, reservedUsage))
+      await record({ status: 'unavailable', advice: '', advisor: route,
+        detail: error instanceof Error ? error.message : String(error) })
       throw error
     }
     // Known usage replaces the reservation only when every started attempt reported it;
@@ -476,17 +495,23 @@ export class AdvisorService {
     const charge = accounting === undefined ? reservedUsage : this.chargeFor(reported, accounting, attemptInputTokens, reservedUsage)
     const outcome = await this.ledger.runExclusive(() => this.finishUsage(chargeId, budgetSessionId, reservedUsage, charge))
     if (!outcome.settled) {
-      return { ...result, detail: `${result.detail === undefined ? '' : `${result.detail}\n`}${'本次顾问用量未能保存；保存成功前不会继续发起新的顾问咨询。'}` }
+      return record({
+        ...result,
+        detail: `${result.detail === undefined ? '' : `${result.detail}\n`}${'本次顾问用量未能保存；保存成功前不会继续发起新的顾问咨询。'}`,
+      })
     }
     if (outcome.total !== undefined && state.limits.sessionTokenBudget > 0 && spentTokens(outcome.total) > state.limits.sessionTokenBudget) {
-      return { ...result, detail: `${result.detail === undefined ? '' : `${result.detail}\n`}本次咨询已耗尽该对话的顾问 token 预算。` }
+      return record({
+        ...result,
+        detail: `${result.detail === undefined ? '' : `${result.detail}\n`}本次咨询已耗尽该对话的顾问 token 预算。`,
+      })
     }
     const main = mainRouteOf(agent)
     if (main !== null && result.advisor !== undefined && main.provider === result.advisor.provider && main.model === result.advisor.model) {
       const warning = '顾问与主模型是同一个模型，因此只会增加成本，无法提供独立视角。'
-      return { ...result, detail: result.detail === undefined ? warning : `${result.detail}\n${warning}` }
+      return record({ ...result, detail: result.detail === undefined ? warning : `${result.detail}\n${warning}` })
     }
-    return result
+    return record(result)
   }
 }
 

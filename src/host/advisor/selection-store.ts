@@ -2,7 +2,9 @@ import path from 'node:path'
 import { z as zod } from 'zod'
 import { JsonPreferencesStore } from './json-preferences.ts'
 import { dshHomeDir } from '../home.ts'
-import type { AdvisorLimits, AdvisorRoute, AdvisorStateDto, AdvisorUsage } from '../../shared/advisor-contracts.ts'
+import type {
+  AdvisorActiveConsultation, AdvisorConsultation, AdvisorLimits, AdvisorRoute, AdvisorStateDto, AdvisorUsage,
+} from '../../shared/advisor-contracts.ts'
 
 const ROUTE_SCHEMA = zod.object({
   provider: zod.string(),
@@ -16,11 +18,31 @@ const USAGE_SCHEMA = zod.object({
   cacheWriteTokens: zod.number().default(0),
   calls: zod.number().default(0),
 })
+const CONSULTATION_HISTORY_LIMIT = 8
+const CONSULTATION_TEXT_LIMIT = 6_000
+const CONSULTATION_SCHEMA = zod.object({
+  id: zod.string(),
+  startedAt: zod.number(),
+  finishedAt: zod.number(),
+  status: zod.string(),
+  question: zod.string(),
+  focus: zod.string().optional(),
+  advice: zod.string(),
+  detail: zod.string().optional(),
+  advisor: ROUTE_SCHEMA.optional(),
+  usage: zod.object({
+    inputTokens: zod.number().optional(),
+    outputTokens: zod.number().optional(),
+    cacheReadTokens: zod.number().optional(),
+    cacheWriteTokens: zod.number().optional(),
+  }).optional(),
+})
 const SESSION_SCHEMA = zod.object({
   // The switch is never inherited; absent means off for this Session.
   enabled: zod.boolean().optional(),
   route: ROUTE_SCHEMA.optional(),
   usage: USAGE_SCHEMA.default({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }),
+  consultations: zod.array(CONSULTATION_SCHEMA).max(CONSULTATION_HISTORY_LIMIT).default([]),
   updatedAt: zod.number().default(0),
 })
 const DOCUMENT_SCHEMA = zod.object({
@@ -39,6 +61,7 @@ interface SessionDocument {
   enabled?: boolean
   route?: AdvisorRoute
   usage: AdvisorUsage
+  consultations?: AdvisorConsultation[]
   updatedAt: number
 }
 interface AdvisorDocument {
@@ -79,6 +102,9 @@ function spentTokens(usage: AdvisorUsage): number {
 export class AdvisorSelectionStore {
   private readonly store: JsonPreferencesStore<AdvisorDocument>
   private pendingUsage: Promise<unknown> = Promise.resolve()
+  private pendingConsultations: Promise<unknown> = Promise.resolve()
+  /** Live consultations are process-local; completed ones are persisted below. */
+  private readonly active = new Map<string, AdvisorActiveConsultation>()
   /** A catalog fallback is a seed, not a user choice: resolve it once per process. */
   private catalogRoute: AdvisorRoute | null | undefined
   readonly filePath: string
@@ -152,7 +178,44 @@ export class AdvisorSelectionStore {
       // One budget per conversation: a delegated session reports the spend of the
       // conversation it belongs to, so fan-out cannot multiply the allowance.
       usage: saved[chain[chain.length - 1]!]?.usage ?? { ...ZERO_USAGE },
+      consultations: saved[sessionId]?.consultations ?? [],
+      activeConsultation: this.active.get(sessionId) ?? null,
     }
+  }
+
+  /** Mark a consultation as running before its model request starts. */
+  beginConsultation(sessionId: string, consultation: AdvisorActiveConsultation): AdvisorActiveConsultation {
+    this.active.set(sessionId, consultation)
+    return consultation
+  }
+
+  /** Persist the completed consultation and clear its live marker if it still owns it. */
+  async finishConsultation(sessionId: string, consultation: AdvisorConsultation): Promise<void> {
+    const active = this.active.get(sessionId)
+    if (active?.id === consultation.id) this.active.delete(sessionId)
+    // Across sibling Sessions these are independent, but the shared document is a
+    // read-modify-write: serialize history appends like usage updates above.
+    const operation = this.pendingConsultations.then(() => this.recordConsultation(sessionId, consultation))
+    this.pendingConsultations = operation.then(() => undefined, () => undefined)
+    await operation
+  }
+
+  private async recordConsultation(sessionId: string, consultation: AdvisorConsultation): Promise<void> {
+    await this.store.hydrate()
+    const sessions = { ...this.store.get().sessions }
+    const previous: SessionDocument = sessions[sessionId] ?? { usage: { ...ZERO_USAGE }, updatedAt: 0 }
+    const record: AdvisorConsultation = {
+      ...consultation,
+      question: consultation.question.slice(0, 1_000),
+      advice: consultation.advice.slice(0, CONSULTATION_TEXT_LIMIT),
+      ...(consultation.detail === undefined ? {} : { detail: consultation.detail.slice(0, 1_000) }),
+    }
+    sessions[sessionId] = {
+      ...previous,
+      consultations: [record, ...(previous.consultations ?? [])].slice(0, CONSULTATION_HISTORY_LIMIT),
+      updatedAt: Date.now(),
+    }
+    await this.commit(sessions)
   }
 
   async update(sessionId: string, patch: { enabled?: boolean | null; selection?: AdvisorRoute | null }): Promise<AdvisorStateDto> {

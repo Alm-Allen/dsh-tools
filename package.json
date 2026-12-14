@@ -1,7 +1,7 @@
 {
   "name": "@alm-allen/dsh-tools",
-  "version": "0.1.1",
-  "description": "Toolbox: condensed reasoning and an independent advisor for DeepSeek Harness.",
+  "version": "0.1.2",
+  "description": "Toolbox: condensed reasoning, an advisor with session-panel history, and plugin page display preferences for DeepSeek Harness.",
   "type": "module",
   "engines": {
     "node": ">=22.19.0",

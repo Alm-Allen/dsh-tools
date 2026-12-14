@@ -90,4 +90,46 @@ describe('advisor state store', () => {
     expect(request?.system).toContain('你是一名只读顾问')
     expect(request?.system).toContain('输出约定')
   })
+
+  it('exposes a running consultation and keeps its completed record', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-history.json`)
+    files.push(file)
+    const store = new AdvisorSelectionStore(defaults, file)
+    await store.update('session-a', { enabled: true, selection: { provider: 'demo', model: 'reviewer' } })
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let entered: (() => void) | undefined
+    const started = new Promise<void>((resolve) => { entered = resolve })
+    const llm = {
+      stream: (options: GenerateOptions<'advisor'>) => (async function* (): AsyncIterable<StreamChunk> {
+        entered?.()
+        await gate
+        yield { type: 'text-delta', index: 0, text: 'Adjust the plan.' } as const
+        yield { type: 'usage', usage: { inputTokens: 12, outputTokens: 4 } } as const
+        yield { type: 'finish', reason: { kind: 'stop' } } as const
+      })(),
+      resolveModelInfo: async () => ({ contextWindow: 200000, maxTokens: 8192, inputModalities: ['text'] }),
+    }
+    const service = new AdvisorService(store, llm)
+    const agent = {
+      id: 'session-a',
+      session: {
+        id: 'session-a',
+        deriveMessages: () => [createUserMessage({ content: [{ type: 'text', text: 'Implement the feature' }], source: { kind: 'user' } })],
+      },
+    }
+    const running = service.consult({ question: 'Inspect the plan', focus: 'plan' }, agent, new AbortController().signal)
+    await started
+    const active = await store.state('session-a')
+    expect(active.activeConsultation).toMatchObject({ question: 'Inspect the plan', focus: 'plan' })
+    release?.()
+    const result = await running
+    expect(result.status).toBe('ok')
+    const done = await store.state('session-a')
+    expect(done.activeConsultation).toBeNull()
+    expect(done.consultations).toHaveLength(1)
+    expect(done.consultations[0]).toMatchObject({
+      status: 'ok', question: 'Inspect the plan', focus: 'plan', advice: 'Adjust the plan.',
+    })
+  })
 })

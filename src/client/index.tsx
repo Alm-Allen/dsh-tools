@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
   ADVISOR_MENU_PANE_KEY, AdvisorMenuPane, AdvisorMenuSummary, type AdvisorInjected,
 } from './advisor/AdvisorMenuOption.tsx'
+import { AdvisorPanelSection } from './advisor/AdvisorPanelSection.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './advisor/locales.ts'
 import { SeedMenuSwitch } from './seed/SeedMenuSwitch.tsx'
 import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
@@ -32,6 +33,7 @@ interface ClientSlots {
     id?: string
     key?: string
     order?: number
+    label?: string | (() => string)
     locale: string
     inject?: (sessionId: string) => unknown
   }, component: unknown): () => void
@@ -52,6 +54,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_ADVISOR, advisorDicts), 'dsh-tools: advisor dictionaries')
   ctx.effect(() => ctx.locale.register(NS_SEED, seedDicts), 'dsh-tools: seed dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
+  const advisorText = ctx.locale.bind(NS_ADVISOR)
 
   const advisorInjected = (sessionId: string): AdvisorInjected => {
     const directory = ctx.modelDirectories.directoryFor(sessionId as SessionId)
@@ -75,6 +78,15 @@ export function apply(ctx: ClientContext): void {
         name: 'conversation.input.model.pane', key: ADVISOR_MENU_PANE_KEY,
         locale: NS_ADVISOR, inject: advisorInjected,
       }, AdvisorMenuPane)
+    } catch { return () => {} }
+  })
+
+  slots.inject('conversation.session.panel.section', () => {
+    try {
+      return slots.register({
+        name: 'conversation.session.panel.section', id: 'dsh-tools-advisor', order: 170,
+        label: () => advisorText('panel.title'), locale: NS_ADVISOR,
+      }, AdvisorPanelSection)
     } catch { return () => {} }
   })
 

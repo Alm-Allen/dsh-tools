@@ -37,6 +37,10 @@ export interface AdvisorStateDto {
   defaultSelection: AdvisorRoute | null
   limits: AdvisorLimits
   usage: AdvisorUsage
+  /** Newest consultations first; the panel uses these as its expandable history. */
+  consultations: AdvisorConsultation[]
+  /** The consultation currently waiting on the advisor model, if any. */
+  activeConsultation: AdvisorActiveConsultation | null
 }
 export type AdvisorResultStatus = 'ok' | 'truncated' | 'declined' | 'empty-output' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled' | 'budget-exhausted'
 export interface AdvisorTokenUsage {
@@ -44,6 +48,24 @@ export interface AdvisorTokenUsage {
   outputTokens?: number
   cacheReadTokens?: number
   cacheWriteTokens?: number
+}
+export interface AdvisorConsultation {
+  id: string
+  startedAt: number
+  finishedAt: number
+  status: AdvisorResultStatus
+  question: string
+  focus?: AdvisorFocus
+  advice: string
+  detail?: string
+  advisor?: AdvisorRoute
+  usage?: AdvisorTokenUsage
+}
+export interface AdvisorActiveConsultation {
+  id: string
+  startedAt: number
+  question: string
+  focus?: AdvisorFocus
 }
 export interface AdvisorResult {
   status: AdvisorResultStatus
