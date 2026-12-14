@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Reasoning seed and advisor",
-    "description": "Adds condensed-reasoning demonstrations and an independent advisor consultation tool.",
+    "title": "Toolbox",
+    "description": "Configure condensed reasoning and an independent advisor from the model menu, with the consult_advisor tool.",
     "detail": "docs/DETAIL.md"
   }
 }

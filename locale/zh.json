@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "思考种子与顾问",
-    "description": "提供精简思考示范，并允许主模型向独立顾问模型发起咨询。",
+    "title": "工具箱",
+    "description": "在模型菜单里配置精简思考与独立顾问，并提供 consult_advisor 工具。",
     "detail": "docs/DETAIL.md"
   }
 }

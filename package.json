@@ -1,7 +1,7 @@
 {
   "name": "@alm-allen/dsh-tools",
   "version": "0.1.0",
-  "description": "Reasoning seed and advisor tools for DeepSeek Harness.",
+  "description": "Toolbox: condensed reasoning and an independent advisor for DeepSeek Harness.",
   "type": "module",
   "engines": {
     "node": ">=22.19.0",

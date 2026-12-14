@@ -1,0 +1,86 @@
+# dsh-tools
+
+DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供两项彼此独立的能力：
+
+- **精简思考**：在带工具的对话请求前插入固定示范，按 Session 开关，不写会话记录。
+- **顾问**：注册 `consult_advisor` 工具，把当前对话投影后发给独立模型评审；模型菜单里按 Session 配置开关、模型和推理等级。
+
+当前面向 DSH `0.3.0-rc.1`，`package.json` 的 `engines.dsh` 是 `>=0.2.1-alpha.5 <0.3.1-0`。开发依赖安装的是 `0.2.2-rc.5`，所以新插槽或新属性不能在类型里直接假定存在，详见“兼容性”一节。
+
+## 先看哪里
+
+| 要改什么 | 先读 |
+| --- | --- |
+| Host 配置、注册入口 | `src/index.ts` |
+| 精简思考示范、插入规则 | `src/host/seed/reasoning-seed.ts`、`src/host/seed/reasoning-seed-replay.ts` |
+| 精简思考 Session 存储与路由 | `src/host/seed/session-store.ts`、`src/host/seed/routes.ts` |
+| 顾问系统提示、工具描述 | `src/host/advisor/prompt.ts` |
+| 顾问请求、超时、重试与用量 | `src/host/advisor/request.ts`、`src/host/advisor/index.ts` |
+| 顾问 Session 状态与持久化 | `src/host/advisor/selection-store.ts`、`src/host/advisor/usage-ledger.ts` |
+| 顾问工具契约与路由常量 | `src/shared/advisor-contracts.ts` |
+| 客户端插槽注册 | `src/client/index.tsx` |
+| 精简思考模型菜单行 | `src/client/seed/SeedMenuSwitch.tsx` |
+| 顾问模型菜单摘要与详情页 | `src/client/advisor/AdvisorMenuOption.tsx` |
+| 客户端文案 | `locale/*.json`、`src/client/seed/locales.ts`、`src/client/advisor/locales.ts` |
+
+## 不可破坏的约束
+
+### UI
+
+- **不再使用插件自绘 UI，也不再引入样式注入层。** 当前没有 `src/client/common/plugin-style.ts`，也没有 `advisor/styles.ts` 或 `seed/styles.ts`；不要重新创建这类文件，不要向 `<head>` 注入 `<style>`，不要引入插件自己的 CSS 主题。
+- 控件一律使用 `@deepseek-ai/dsh-client-ui-primitives`：`Switch`、`Input`、`SegmentedControl`、`Tooltip`、`MenuSurface`、图标等。允许在组件里写最小的 `style` 布局（flex、间距、尺寸），但不要写颜色主题、动画、弹层外观或一套自己的设计系统。
+- 精简思考与顾问都挂在 `conversation.input.model.options`：精简思考是一行原生开关，顾问是一行摘要，点开后进入 `conversation.input.model.pane` 的原生详情页。
+- 顾问摘要行必须保留 `data-model-menu-pane="advisor"`，并与 `ADVISOR_MENU_PANE_KEY`、`conversation.input.model.pane` 注册的 `key` 一致，否则 Escape 和选择后的焦点无法回到原行。
+- 宿主没有给 `openPane` 时，顾问摘要必须返回 `null`，不要退回到自绘 popover 或底部状态条。
+- 原生 `Switch` 不接受 `style`；需要布局时放在带有 `style` 的父元素里。原生图标组件的 `IconProps` 也不接受 `style`，需要时用 `span` 包住。
+- 不要再恢复已经删除的 `AdvisorModelOption.tsx`、`skin-effort-card.ts`，也不要依赖 `dsh-claude-style` 皮肤。
+
+### 顾问
+
+- 工具名固定为 `consult_advisor`，状态路由固定为 `/api/dsh-tools/advisor/state`。
+- 顾问提示词、工具描述、参数说明和用户可见状态文案使用中文；不要把 `src/host/advisor/prompt.ts` 改回英文。
+- 顾问是按 Session 的：默认关闭，开启后才会把该对话、截断后的工具结果和支持的图片发给顾问模型，并产生独立用量。
+- 状态修改必须走 `isSameOriginMutation`；不要把凭据、原始 token 或未脱敏的上游错误写进浏览器 DTO。
+- 用量预留在真正发请求之前完成；崩溃时只能多记，不能把已经花掉的额度丢掉。
+
+### 精简思考
+
+- 只修改本次请求的 `messages` 副本，不写会话、不进系统提示、不 append 事件。
+- 示范正文是前缀缓存的一部分，没有明确理由不要改字；改字会让所有已开启 Session 的前缀缓存失效一次。
+- Session 覆盖保存在 `$DSH_HOME/storages/dsh-tools-reasoning-seed.json`，路由是 `/api/dsh-tools/reasoning-seed`。
+- 插入按原始消息位置和固定节奏进行，不要改成“每次都插在最新消息前”，否则旧示范会移动。
+
+### 文案与标识
+
+- 插件显示名是 `工具箱`（英文 `Toolbox`），包名保持 `@alm-allen/dsh-tools`。改名只动显示名、描述和文档，不要改包标识。
+- 客户端文案必须走 locale 命名空间：`dsh-tools-advisor`、`dsh-tools-seed`。新增文案同时补 `zh` 与 `en`。
+- 源文件、配置和文档使用 UTF-8，不带 BOM。
+
+## 兼容性
+
+- `conversation.input.model.pane` 和 `openPane` 是 DSH `0.3.x` 的接缝，开发依赖 `0.2.2-rc.5` 的类型没有它们。`src/client/index.tsx` 里的本地 `ClientSlots` 声明就是为这个差异存在的，不要为了消掉差异去升级依赖或伪造平台类型。
+- 新 API 的行为以 `C:\Study\typescript\deepseek-harness` 或当前安装的 DSH 源码为准；不要凭记忆猜 slot props。
+- 当前桌面 profile 通过 Junction 指向本目录：`C:\Users\alm\.dsh\profiles\desktop\node_modules\@alm-allen\dsh-tools`。改完执行 `npm run build`，刷新页面或重载插件即可；不需要重新安装。
+- `lib/` 是构建产物，已被 gitignore；不要提交 `lib/`、`node_modules/` 或临时 tarball。
+
+## 开发与验证
+
+```powershell
+npm install
+npm run typecheck
+npm test
+npm run build
+npm pack --dry-run
+```
+
+- 改 Host 配置、顾问请求或 seed 插入规则后，至少跑 typecheck、test、build。
+- 改客户端后必须重新 build；当前没有浏览器自动化测试，UI 需要真实打开 DSH 页面确认。
+- 提交前检查 `git status` 和 `git diff --check`，不要把 `lib/`、`node_modules/`、临时 `.tgz` 或无关文件带进提交。
+- 需要发版、改版本号或发布 npm 时，使用当前可用的 `release-plugin` 技能；没有就先询问用户。
+
+## 代码风格
+
+- 跟随仓库现状：2 空格缩进、无分号、ESM、TypeScript 严格模式。
+- 注释只写读代码读不出来的约束、坑和兼容性事实；不要复述代码。
+- 不为了抽象而抽小函数；只在有真实复用、边界或生命周期需求时抽取。
+- 不顺手改与当前任务无关的格式、命名或依赖。

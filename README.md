@@ -1,9 +1,9 @@
-# dsh-tools
+# 工具箱
 
-为 DeepSeek Harness 提供两项独立能力：
+为 DeepSeek Harness 提供两项独立能力，入口都在 Composer 的模型菜单里：
 
 - **思考种子**：在带工具的对话请求前插入固定的精简思考示范，按 Session 开关，不写会话记录。
-- **顾问**：注册 `consult_advisor` 工具，把当前对话投影后发给另一个模型评审；可按 Session 选择模型和思考档位。
+- **顾问**：注册 `consult_advisor` 工具，把当前对话投影后发给另一个模型评审；点模型菜单里的「顾问」可开关、选模型和推理等级。
 
 安装：在 DSH 的 Plugins 页面选择 Add plugin，指向本目录。
 
@@ -15,7 +15,7 @@
 | `advisorFeatureEnabled` | `true` | 是否注册顾问工具 |
 | `advisorEnabled` | `false` | 新 Session 是否默认开启顾问 |
 | `advisorProvider` / `advisorModel` | 空 | 新 Session 的默认顾问线路与模型 |
-| `advisorReasoningEffort` | `auto` | 顾问思考档位 |
+| `advisorReasoningEffort` | `auto` | 顾问推理等级 |
 | `advisorMaxTokens` | `4096` | 顾问单次回复上限 |
 | `advisorTimeoutMs` | `540000` | 顾问单次咨询总超时 |
 | `advisorContextTokenBudget` | `100000` | 投影给顾问的对话预算 |
