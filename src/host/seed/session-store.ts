@@ -2,9 +2,10 @@
  * Per-session override for the condensed reasoning seed.
  *
  * The plugin Config keeps the default for sessions that never chose a value;
- * this file stores only sessions whose switch differs from that default. It is
- * deliberately not written into the session log: the seed itself is a request-
- * local projection, and the preference is plugin state, not conversation data.
+ * this file stores only sessions whose switch differs from that default, plus
+ * the model ids the filter page has switched off. It is deliberately not
+ * written into the session log: the seed itself is a request-local projection,
+ * and these preferences are plugin state, not conversation data.
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -22,16 +23,30 @@ export function isReasoningSeedSessionId(value: unknown): value is string {
   return id !== '' && id.length <= 256 && !/\u0000/.test(id)
 }
 
+function normalizedModelId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const id = value.trim()
+  if (id === '' || id.length > 512 || id.includes('\u0000')) return undefined
+  return id
+}
+
+/** A model id accepted by the filter route and store. */
+export function isReasoningSeedModelId(value: unknown): value is string {
+  return normalizedModelId(value) !== undefined
+}
+
 interface SeedSessionDocument {
   readonly version: 1
   readonly overrides: Record<string, boolean>
+  readonly disabledModelIds: readonly string[]
 }
 
 const MAX_OVERRIDES = 10_000
+const MAX_DISABLED_MODELS = 10_000
 let writeSequence = 0
 
 function emptyDocument(): SeedSessionDocument {
-  return { version: 1, overrides: {} }
+  return { version: 1, overrides: {}, disabledModelIds: [] }
 }
 
 function parseDocument(value: unknown): SeedSessionDocument {
@@ -45,11 +60,20 @@ function parseDocument(value: unknown): SeedSessionDocument {
     if (typeof enabled !== 'boolean' || !isReasoningSeedSessionId(key)) continue
     overrides[key.trim()] = enabled
   }
-  return { version: 1, overrides }
+  const disabled = new Set<string>()
+  if (Array.isArray(record.disabledModelIds)) {
+    for (const value of record.disabledModelIds) {
+      const id = normalizedModelId(value)
+      if (id === undefined) continue
+      disabled.add(id)
+      if (disabled.size >= MAX_DISABLED_MODELS) break
+    }
+  }
+  return { version: 1, overrides, disabledModelIds: [...disabled].sort((left, right) => left.localeCompare(right)) }
 }
 
 /**
- * Durable overrides for the composer's per-session seed switch.
+ * Durable preferences for the per-session seed switch and the global model filter.
  *
  * Reads are synchronous after {@link hydrate}; every request can ask without
  * waiting on disk. Writes are serialized and atomic so two conversations
@@ -57,6 +81,7 @@ function parseDocument(value: unknown): SeedSessionDocument {
  */
 export class ReasoningSeedSessionStore {
   private readonly overrides = new Map<string, boolean>()
+  private readonly disabledModelIds = new Set<string>()
   private loaded: Promise<void> | undefined
   private writing: Promise<unknown> = Promise.resolve()
 
@@ -110,6 +135,40 @@ export class ReasoningSeedSessionStore {
     return { enabled: this.enabled(id, defaultEnabled), defaultEnabled }
   }
 
+  /** Every model id the filter page has switched off; absent means all models run the seed. */
+  async disabledModels(): Promise<string[]> {
+    await this.hydrate()
+    return [...this.disabledModelIds].sort((left, right) => left.localeCompare(right))
+  }
+
+  /** Whether the seed may run for one model id. An empty id cannot be filtered. */
+  async modelEnabledAsync(modelId: unknown): Promise<boolean> {
+    const id = normalizedModelId(modelId)
+    if (id === undefined) return true
+    await this.hydrate()
+    return !this.disabledModelIds.has(id)
+  }
+
+  /** Replace the disabled model-id set; the filter page saves the complete selection. */
+  async setDisabledModels(values: readonly unknown[]): Promise<string[]> {
+    const next = new Set<string>()
+    for (const value of values) {
+      const id = normalizedModelId(value)
+      if (id === undefined) throw new Error('Every disabled model id must be a non-empty string.')
+      next.add(id)
+      if (next.size > MAX_DISABLED_MODELS) throw new Error('Too many disabled model ids.')
+    }
+    await this.hydrate()
+    const operation = this.writing.then(async () => {
+      this.disabledModelIds.clear()
+      for (const id of next) this.disabledModelIds.add(id)
+      await this.write()
+    })
+    this.writing = operation.then(() => undefined, () => undefined)
+    await operation
+    return [...next].sort((left, right) => left.localeCompare(right))
+  }
+
   private async read(): Promise<void> {
     let parsed: unknown
     try {
@@ -120,6 +179,8 @@ export class ReasoningSeedSessionStore {
     const document = parseDocument(parsed)
     this.overrides.clear()
     for (const [id, enabled] of Object.entries(document.overrides)) this.overrides.set(id, enabled)
+    this.disabledModelIds.clear()
+    for (const id of document.disabledModelIds) this.disabledModelIds.add(id)
   }
 
   private async write(): Promise<void> {
@@ -129,6 +190,7 @@ export class ReasoningSeedSessionStore {
     const document: SeedSessionDocument = {
       version: 1,
       overrides: Object.fromEntries([...this.overrides.entries()].sort(([left], [right]) => left.localeCompare(right))),
+      disabledModelIds: [...this.disabledModelIds].sort((left, right) => left.localeCompare(right)),
     }
     try {
       await fs.writeFile(temporary, JSON.stringify(document, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })

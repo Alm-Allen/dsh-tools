@@ -127,7 +127,6 @@ const UNKNOWN_CONTEXT_WINDOW = 32_000
 
 export interface AdvisorHostConfig {
   advisorFeatureEnabled?: unknown
-  advisorEnabled?: unknown
   advisorProvider?: unknown
   advisorModel?: unknown
   advisorReasoningEffort?: unknown
@@ -495,7 +494,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   // 注册期总开关：关闭时不创建任何顾问状态、工具、路由或监听器，也不删除既有会话偏好。
   if (value<boolean>(config.advisorFeatureEnabled, true) === false) return () => undefined
   const store = new AdvisorSelectionStore((): AdvisorDefaults => ({
-    enabled: value(config.advisorEnabled, false), selection: routeOf(config),
+    selection: routeOf(config),
     maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 540000),
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET),
@@ -646,27 +645,10 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     const all = options?.all === true
     visibility.remember(state)
     const agents = liveAgents(state.sessionId)
-    const headers = new Map(agents.map((agent) => [advisorIdentityOf(agent).id, advisorIdentityOf(agent).header]))
-    const parentOf = (id: string): string | undefined => {
-      const header = headers.get(id) ?? sessionHeaderOf(ctx, id)
-      return typeof header?.parentSession === 'string' ? header.parentSession : undefined
-    }
-    const affected = all ? agents : agents.filter((agent) => {
-      const id = advisorIdentityOf(agent).id
-      if (id === state.sessionId) return true
-      const seen = new Set([id])
-      let parent = parentOf(id)
-      while (parent !== undefined && seen.has(parent) === false) {
-        if (parent === state.sessionId) return true
-        seen.add(parent)
-        parent = parentOf(parent)
-      }
-      return false
-    })
-    // A session change affects it and its descendants; a default change affects every
-    // live Agent. Closing is synchronous and commits a closed snapshot before any
-    // read, so a concurrent model step cannot observe an open descendant while state
-    // resolves; siblings stay untouched.
+    const affected = all ? agents : agents.filter((agent) => advisorIdentityOf(agent).id === state.sessionId)
+    // The switch is local to one Session; only a user-level model-default change
+    // refreshes every live Agent. Closing is synchronous and commits a closed snapshot
+    // before any read, so a concurrent model step cannot observe the old state.
     const targets = affected.map((agent) => {
       const generation = advance(agent)
       const sessionId = advisorIdentityOf(agent).id
@@ -758,7 +740,7 @@ export function createAdvisorStateHandler(
         // for new conversations" without a second route.
         if (body.default === true) {
           const state = await store.update(body.sessionId, patch)
-          await store.setDefault(state.selection, state.enabled)
+          await store.setDefault(state.selection)
           await remember(state, { all: true })
           return send(200, { ok: true, value: await store.state(body.sessionId) })
         }

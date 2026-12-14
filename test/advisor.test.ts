@@ -11,11 +11,11 @@ const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
 
 function defaults(): AdvisorDefaults {
-  return { enabled: false, selection: null, maxTokens: 4096, timeoutMs: 540000, maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET }
+  return { selection: null, maxTokens: 4096, timeoutMs: 540000, maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET }
 }
 
 describe('advisor state store', () => {
-  it('inherits the user default and keeps a session override separate', async () => {
+  it('starts off and keeps the switch local to one session', async () => {
     const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}.json`)
     files.push(file)
     const store = new AdvisorSelectionStore(defaults, file)
@@ -28,6 +28,34 @@ describe('advisor state store', () => {
     const other = await store.state('session-b')
     expect(other.enabled).toBe(false)
     expect(other.selection).toBeNull()
+  })
+
+  it('ignores a legacy user-level switch and never inherits a parent switch', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-legacy.json`)
+    files.push(file)
+    await fs.writeFile(file, JSON.stringify({
+      defaults: { enabled: true, recentRoute: { provider: 'demo', model: 'reviewer' } },
+      sessions: {
+        parent: {
+          enabled: true,
+          route: { provider: 'demo', model: 'reviewer' },
+          usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 },
+          updatedAt: 1,
+        },
+      },
+      charges: {},
+    }))
+    const store = new AdvisorSelectionStore(
+      defaults,
+      file,
+      (sessionId) => sessionId === 'child' ? { parentSession: 'parent' } : undefined,
+    )
+    expect((await store.state('parent')).enabled).toBe(true)
+    const child = await store.state('child')
+    expect(child.enabled).toBe(false)
+    expect(child.selection).toEqual({ provider: 'demo', model: 'reviewer' })
+    await store.setDefault({ provider: 'demo', model: 'reviewer' })
+    expect((await store.state('child')).enabled).toBe(false)
   })
 
   it('routes an enabled consultation through the selected provider', async () => {

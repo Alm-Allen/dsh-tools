@@ -17,7 +17,7 @@ const USAGE_SCHEMA = zod.object({
   calls: zod.number().default(0),
 })
 const SESSION_SCHEMA = zod.object({
-  // Absent means inherit the user-level default; present (including false) is an explicit choice.
+  // The switch is never inherited; absent means off for this Session.
   enabled: zod.boolean().optional(),
   route: ROUTE_SCHEMA.optional(),
   usage: USAGE_SCHEMA.default({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }),
@@ -25,7 +25,6 @@ const SESSION_SCHEMA = zod.object({
 })
 const DOCUMENT_SCHEMA = zod.object({
   defaults: zod.object({
-    enabled: zod.boolean().optional(),
     route: ROUTE_SCHEMA.optional(),
     // The most recently picked model, shared by conversations without their own selection.
     recentRoute: ROUTE_SCHEMA.optional(),
@@ -43,13 +42,12 @@ interface SessionDocument {
   updatedAt: number
 }
 interface AdvisorDocument {
-  defaults: { enabled?: boolean; route?: AdvisorRoute; recentRoute?: AdvisorRoute }
+  defaults: { route?: AdvisorRoute; recentRoute?: AdvisorRoute }
   sessions: Record<string, SessionDocument>
   charges: Record<string, number>
 }
 
 export interface AdvisorDefaults extends AdvisorLimits {
-  enabled: boolean
   selection: AdvisorRoute | null
 }
 
@@ -74,8 +72,9 @@ function spentTokens(usage: AdvisorUsage): number {
 }
 
 /**
- * Per-session Advisor choices plus the user-level default and cumulative spend. A
- * session without its own choice follows its nearest ancestor, field by field.
+ * Per-session Advisor choices plus the user-level model preference and cumulative
+ * spend. The on/off switch is strictly local to one Session; only the model route
+ * follows a parent or the user-level default.
  */
 export class AdvisorSelectionStore {
   private readonly store: JsonPreferencesStore<AdvisorDocument>
@@ -100,12 +99,9 @@ export class AdvisorSelectionStore {
     this.store = new JsonPreferencesStore(validateDocument, this.filePath)
   }
 
-  private base(fallback: AdvisorDefaults): { enabled: boolean; route: AdvisorRoute | null; recentRoute: AdvisorRoute | null } {
+  private base(fallback: AdvisorDefaults): { route: AdvisorRoute | null; recentRoute: AdvisorRoute | null } {
     const saved = this.store.get().defaults
     return {
-      // The project-wide switch is authoritative for new conversations; a stale saved
-      // "off" must not outlive it.
-      enabled: fallback.enabled || (saved.enabled ?? false),
       route: saved.route ?? fallback.selection,
       recentRoute: saved.recentRoute ?? null,
     }
@@ -121,8 +117,8 @@ export class AdvisorSelectionStore {
   }
 
   /**
-   * Effective state for one session: its own choice, then each ancestor's, field by
-   * field, then the user-level default.
+   * Effective state for one session. The switch is read only from this Session, so
+   * toggling it can never enable a sibling or child. The model route may be inherited.
    */
   async state(sessionId: string, header?: AdvisorSessionHeader): Promise<AdvisorStateDto> {
     await this.store.hydrate()
@@ -130,18 +126,14 @@ export class AdvisorSelectionStore {
     const userDefault = this.base(fallback)
     const saved = this.store.get().sessions
     const chain = this.chain(sessionId, header)
-    // Nearest explicit choice wins per field: a session that enabled only the switch
-    // still takes its advisor model from its parent.
-    let enabled: boolean | undefined
     let route: AdvisorRoute | undefined
     for (const id of chain) {
       const entry = saved[id]
       if (entry === undefined) continue
-      if (enabled === undefined) enabled = entry.enabled
       if (route === undefined) route = entry.route
-      if (enabled !== undefined && route !== undefined) break
+      if (route !== undefined) break
     }
-    const effectiveEnabled = enabled ?? userDefault.enabled
+    const effectiveEnabled = saved[sessionId]?.enabled === true
     // An explicit session or ancestor route wins. Only a session that never selected a
     // model follows the latest user choice, then the configured default, then the registry.
     const userRoute = userDefault.recentRoute ?? userDefault.route
@@ -151,9 +143,7 @@ export class AdvisorSelectionStore {
       sessionId,
       enabled: effectiveEnabled,
       selection,
-      defaultEnabled: userDefault.enabled,
       defaultSelection: userRoute ?? catalogRoute,
-      inherited: enabled === undefined && route === undefined,
       limits: {
         maxTokens: fallback.maxTokens, timeoutMs: fallback.timeoutMs,
         maxRetries: fallback.maxRetries, contextTokenBudget: fallback.contextTokenBudget,
@@ -193,7 +183,7 @@ export class AdvisorSelectionStore {
     return this.state(sessionId)
   }
 
-  async setDefault(route: AdvisorRoute | null, enabled?: boolean): Promise<void> {
+  async setDefault(route: AdvisorRoute | null): Promise<void> {
     await this.store.hydrate()
     const defaults: AdvisorDocument['defaults'] = { ...this.store.get().defaults }
     if (route === null) {
@@ -203,7 +193,6 @@ export class AdvisorSelectionStore {
       defaults.route = route
       defaults.recentRoute = route
     }
-    if (enabled !== undefined) defaults.enabled = enabled
     await this.store.update({ defaults })
   }
 

@@ -8,7 +8,15 @@ import {
 } from './advisor/AdvisorMenuOption.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './advisor/locales.ts'
 import { SeedMenuSwitch } from './seed/SeedMenuSwitch.tsx'
+import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
 import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/locales.ts'
+import { PACKAGE_ID } from '../compat.ts'
+import {
+  TOOLBOX_ENTRY_ID,
+  installPluginReadmeVisibility,
+  type ConfigFormLike,
+  type ConfigFormsLike,
+} from './plugin-settings.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -29,12 +37,21 @@ interface ClientSlots {
   }, component: unknown): () => void
 }
 
-export const inject = ['slots', 'locale', 'modelDirectories']
+export const inject = ['slots', 'locale', 'modelDirectories', 'configForms']
 
 export function apply(ctx: ClientContext): void {
   const slots = (ctx as unknown as { slots: ClientSlots }).slots
+  const configForms = (ctx as unknown as { configForms?: ConfigFormsLike }).configForms
+  const configForm = ((): ConfigFormLike<Record<string, unknown>> | undefined => {
+    try {
+      return configForms?.get<Record<string, unknown>>(TOOLBOX_ENTRY_ID)
+    } catch {
+      return undefined
+    }
+  })()
   ctx.effect(() => ctx.locale.register(NS_ADVISOR, advisorDicts), 'dsh-tools: advisor dictionaries')
   ctx.effect(() => ctx.locale.register(NS_SEED, seedDicts), 'dsh-tools: seed dictionaries')
+  ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
 
   const advisorInjected = (sessionId: string): AdvisorInjected => {
     const directory = ctx.modelDirectories.directoryFor(sessionId as SessionId)
@@ -67,6 +84,15 @@ export function apply(ctx: ClientContext): void {
         name: 'conversation.input.model.options', id: 'dsh-tools-seed', locale: NS_SEED,
         inject: (sessionId): { sessionId: string } => ({ sessionId: String(sessionId) }),
       }, SeedMenuSwitch)
+    } catch { return () => {} }
+  })
+
+  slots.inject('plugins.bundle.config', () => {
+    try {
+      return slots.register({
+        name: 'plugins.bundle.config', key: PACKAGE_ID, locale: NS_SEED,
+        inject: () => ({ configForm }),
+      }, SeedModelFilterSettings)
     } catch { return () => {} }
   })
 }

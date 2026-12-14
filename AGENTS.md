@@ -1,9 +1,10 @@
 # dsh-tools
 
-DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供两项彼此独立的能力：
+DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供两项主要能力，另带一个插件页显示偏好：
 
-- **精简思考**：在带工具的对话请求前插入固定示范，按 Session 开关，不写会话记录。
+- **精简思考**：在带工具的对话请求前插入固定示范，按 Session 开关，并可在插件管理页按模型 id 过滤，不写会话记录。
 - **顾问**：注册 `consult_advisor` 工具，把当前对话投影后发给独立模型评审；模型菜单里按 Session 配置开关、模型和推理等级。
+- **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
 
 当前面向 DSH `0.3.0-rc.1`，`package.json` 的 `engines.dsh` 是 `>=0.2.1-alpha.5 <0.3.1-0`。开发依赖安装的是 `0.2.2-rc.5`，所以新插槽或新属性不能在类型里直接假定存在，详见“兼容性”一节。
 
@@ -13,13 +14,15 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | --- | --- |
 | Host 配置、注册入口 | `src/index.ts` |
 | 精简思考示范、插入规则 | `src/host/seed/reasoning-seed.ts`、`src/host/seed/reasoning-seed-replay.ts` |
-| 精简思考 Session 存储与路由 | `src/host/seed/session-store.ts`、`src/host/seed/routes.ts` |
+| 精简思考 Session 存储、模型过滤与路由 | `src/host/seed/session-store.ts`、`src/host/seed/model-catalog.ts`、`src/host/seed/routes.ts` |
 | 顾问系统提示、工具描述 | `src/host/advisor/prompt.ts` |
 | 顾问请求、超时、重试与用量 | `src/host/advisor/request.ts`、`src/host/advisor/index.ts` |
 | 顾问 Session 状态与持久化 | `src/host/advisor/selection-store.ts`、`src/host/advisor/usage-ledger.ts` |
 | 顾问工具契约与路由常量 | `src/shared/advisor-contracts.ts` |
 | 客户端插槽注册 | `src/client/index.tsx` |
+| 插件页文档隐藏 | `src/client/plugin-settings.ts` |
 | 精简思考模型菜单行 | `src/client/seed/SeedMenuSwitch.tsx` |
+| 精简思考模型过滤页 | `src/client/seed/SeedModelFilterSettings.tsx` |
 | 顾问模型菜单摘要与详情页 | `src/client/advisor/AdvisorMenuOption.tsx` |
 | 客户端文案 | `locale/*.json`、`src/client/seed/locales.ts`、`src/client/advisor/locales.ts` |
 
@@ -27,9 +30,11 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 ### UI
 
-- **不再使用插件自绘 UI，也不再引入样式注入层。** 当前没有 `src/client/common/plugin-style.ts`，也没有 `advisor/styles.ts` 或 `seed/styles.ts`；不要重新创建这类文件，不要向 `<head>` 注入 `<style>`，不要引入插件自己的 CSS 主题。
+- **不引入通用样式注入层。** 当前没有 `src/client/common/plugin-style.ts`，也没有 `advisor/styles.ts` 或 `seed/styles.ts`；不要重新创建这类文件，不要引入插件自己的 CSS 主题。唯一例外是 `src/client/plugin-settings.ts` 为所有插件页文档隐藏注入的一条 `<style>`，它必须继续限定在 `[data-plugin-detail] [data-detail-document]`，不要扩展成通用样式系统。
 - 控件一律使用 `@deepseek-ai/dsh-client-ui-primitives`：`Switch`、`Input`、`SegmentedControl`、`Tooltip`、`MenuSurface`、图标等。允许在组件里写最小的 `style` 布局（flex、间距、尺寸），但不要写颜色主题、动画、弹层外观或一套自己的设计系统。
 - 精简思考与顾问都挂在 `conversation.input.model.options`：精简思考是一行原生开关，顾问是一行摘要，点开后进入 `conversation.input.model.pane` 的原生详情页。
+- 精简思考的模型过滤页挂在 `plugins.bundle.config`，key 必须是 `PACKAGE_ID`；它只处理 `view: 'page'`，控件一律用原生 `Checkbox`、`Button`、`Input`、`Switch`。
+- 插件页文档隐藏按 `[data-plugin-detail] [data-detail-document]` 覆盖插件管理页的所有插件详情页；配置走原生 `configForms` 的 `dsh-tools` 表单，默认开启。不要缩回只隐藏工具箱自己，也不要把规则扩展到插件详情页之外的 Markdown 区域。
 - 顾问摘要行必须保留 `data-model-menu-pane="advisor"`，并与 `ADVISOR_MENU_PANE_KEY`、`conversation.input.model.pane` 注册的 `key` 一致，否则 Escape 和选择后的焦点无法回到原行。
 - 宿主没有给 `openPane` 时，顾问摘要必须返回 `null`，不要退回到自绘 popover 或底部状态条。
 - 顾问状态读取期间摘要行必须保持挂载，用「读取中…」占位；不要因为状态还没返回就整行返回 `null`，否则模型菜单会先少一行再插入。
@@ -40,7 +45,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 - 工具名固定为 `consult_advisor`，状态路由固定为 `/api/dsh-tools/advisor/state`。
 - 顾问提示词、工具描述、参数说明和用户可见状态文案使用中文；不要把 `src/host/advisor/prompt.ts` 改回英文。
-- 顾问是按 Session 的：默认关闭，开启后才会把该对话、截断后的工具结果和支持的图片发给顾问模型，并产生独立用量。
+- 顾问开关严格按 Session：默认关闭，只读取和写入当前 Session，不继承祖先会话，也不提供用户级开关默认；开启后才会把该对话、截断后的工具结果和支持的图片发给顾问模型，并产生独立用量。
 - 状态修改必须走 `isSameOriginMutation`；不要把凭据、原始 token 或未脱敏的上游错误写进浏览器 DTO。
 - 用量预留在真正发请求之前完成；崩溃时只能多记，不能把已经花掉的额度丢掉。
 
@@ -50,6 +55,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 示范正文是前缀缓存的一部分，没有明确理由不要改字；改字会让所有已开启 Session 的前缀缓存失效一次。
 - Session 覆盖保存在 `$DSH_HOME/storages/dsh-tools-reasoning-seed.json`，路由是 `/api/dsh-tools/reasoning-seed`。
 - 插入按原始消息位置和固定节奏进行，不要改成“每次都插在最新消息前”，否则旧示范会移动。
+- 模型过滤默认全部生效，保存的是停用模型 id 集合；目录必须从当前 `ctx.llm.listProviders()` / `listModels()` 读取，不要扫描 multi-provider 的私有存储文件。过滤只按模型 id，不按供应商，同一 id 跨线路共用勾选。
 
 ### 文案与标识
 

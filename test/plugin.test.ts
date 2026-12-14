@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { apply } from '../src/index.ts'
+import { apply, Config } from '../src/index.ts'
 import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
+import { REASONING_SEED_MODELS_PATH } from '../src/shared/seed-contracts.ts'
 import { ROUTE_PREFIX } from '../src/compat.ts'
 
 describe('dsh-tools host entry', () => {
@@ -20,8 +21,13 @@ describe('dsh-tools host entry', () => {
     expect(listeners.some((entry) => entry.event === 'llm/stream')).toBe(true)
     expect(routes.map((route) => route.path)).toEqual([
       `${ROUTE_PREFIX}/reasoning-seed`,
+      REASONING_SEED_MODELS_PATH,
       ADVISOR_STATE_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
+  })
+
+  it('ships with the plugin page document hidden by default', () => {
+    expect(Config({}).hidePluginReadme?.get()).toBe(true)
   })
 })

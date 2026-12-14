@@ -5,8 +5,8 @@
  * 插入固定的示范对话，让模型把精简的笔记式思考当作自己的先例。示范只改本次请求、
  * 不写入会话；正文逐字节恒定，前缀缓存每步都能命中。
  *
- * **对所有模型与所有线路生效**：插入不按线路或模型筛选，唯一还要问的是"这条线路的
- * 适配器会不会把示范的思考块发出去"。示范的思考装在一个 `reasoning` 块里，各线路的
+ * **默认对所有模型与所有线路生效**，也可以由插件页面按模型 id 收窄范围；剩下还要问的是
+ * "这条线路的适配器会不会把示范的思考块发出去"。示范的思考装在一个 `reasoning` 块里，各线路的
  * mapper 各自决定回放不回放它：能回放的线路把示范送达模型；不能回放的线路会静默丢掉
  * 这个块，示范在那里等于不生效——这是承载能力的事实，不是本模块的开关。
  *
@@ -384,6 +384,8 @@ export interface ReasoningSeedOptions {
   readonly enabled?: (sessionId?: string) => boolean | Promise<boolean>
   /** 线路运行时附加门控，例如 Command Code 只有 ZDR 路由才转发历史思考。 */
   readonly allowProvider?: (provider: string) => boolean
+  /** 模型级过滤；未提供时所有模型都生效。 */
+  readonly allowModel?: (model: string) => boolean | Promise<boolean>
 }
 
 const THINKING_OFF: ReadonlySet<string> = new Set(['off', 'none', 'disabled'])
@@ -391,8 +393,8 @@ const THINKING_OFF: ReadonlySet<string> = new Set(['off', 'none', 'disabled'])
 /**
  * 判断一次请求是否应插入示范。
  *
- * 这里**不按线路或模型筛选**：所有线路、所有模型一视同仁。剩下的四条都是"示范发出去
- * 有没有意义"，而不是"这个模型配不配收"。
+ * 这里只判断"示范发出去有没有意义"；线路的额外门控由 `allowProvider` 提供，模型级
+ * 过滤由监听器在安装选项的 `allowModel` 中另行应用。
  * @param options - `llm/stream` 请求。
  * @param allowProvider - 线路运行时的附加门控（例如 Command Code 只有 ZDR 路由才转发历史思考）。
  * @returns 应插入时返回 true。
@@ -463,6 +465,16 @@ export function installReasoningSeed(
     }
   }
 
+  const allowModel = async (model: unknown): Promise<boolean> => {
+    if (options.allowModel === undefined) return true
+    if (typeof model !== 'string' || model.trim() === '') return false
+    try {
+      return await options.allowModel(model) !== false
+    } catch {
+      return false
+    }
+  }
+
   const llm = (): { stream?: (options: unknown) => AsyncIterable<ReasoningSeedChunk> } | undefined => {
     const get = (host as { get?: (name: string) => unknown } | undefined)?.get
     if (typeof get !== 'function') return undefined
@@ -477,7 +489,9 @@ export function installReasoningSeed(
   }
 
   const listener: ReasoningSeedStreamListener = async function* seedByStream(request, next) {
-    if (!(await enabled(request.sessionId)) || !shouldSeedRequest(request, allowProvider)) return yield* next()
+    if (!(await enabled(request.sessionId))
+      || !shouldSeedRequest(request, allowProvider)
+      || !(await allowModel(request.model))) return yield* next()
     const messages = request.messages
     if (messages === undefined || messages.length === 0) return yield* next()
     const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string)

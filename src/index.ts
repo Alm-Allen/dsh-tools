@@ -4,14 +4,14 @@ import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from './shared/advisor-contracts
 import { installAdvisor } from './host/advisor/index.ts'
 import { installReasoningSeed, resolveReasoningSeedEnabled } from './host/seed/reasoning-seed.ts'
 import { ReasoningSeedSessionStore } from './host/seed/session-store.ts'
-import { registerReasoningSeedRoutes } from './host/seed/routes.ts'
+import { registerReasoningSeedModelRoutes, registerReasoningSeedRoutes } from './host/seed/routes.ts'
 
 interface Volatile<T> { get(): T }
 
 export interface Config {
   reasoningSeed?: Volatile<boolean>
+  hidePluginReadme?: Volatile<boolean>
   advisorFeatureEnabled?: Volatile<boolean>
-  advisorEnabled?: Volatile<boolean>
   advisorProvider?: Volatile<string>
   advisorModel?: Volatile<string>
   advisorReasoningEffort?: Volatile<string>
@@ -25,8 +25,8 @@ export interface Config {
 
 export interface ConfigInput {
   reasoningSeed?: boolean
+  hidePluginReadme?: boolean
   advisorFeatureEnabled?: boolean
-  advisorEnabled?: boolean
   advisorProvider?: string
   advisorModel?: string
   advisorReasoningEffort?: string
@@ -41,10 +41,10 @@ export interface ConfigInput {
 export const Config: z<ConfigInput, Config> = z.object({
   reasoningSeed: z.boolean().default(true).volatile()
     .description('在带工具的对话前插入精简思考示范；每个 Session 可在模型菜单覆盖。'),
+  hidePluginReadme: z.boolean().default(true).volatile()
+    .description('在插件管理页隐藏所有插件的 README / 详细介绍；默认开启。'),
   advisorFeatureEnabled: z.boolean().default(true).volatile()
     .description('启用本插件的顾问工具；关闭后重载插件生效。'),
-  advisorEnabled: z.boolean().default(false).volatile()
-    .description('新对话默认开启顾问；开启后会把对话和工具结果发给所选顾问模型。'),
   advisorProvider: z.string().default('').volatile()
     .description('新对话的默认顾问 provider。'),
   advisorModel: z.string().default('').volatile()
@@ -74,8 +74,10 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.effect(() => installReasoningSeed(ctx, {
     enabled: (sessionId) => seedSessions.enabledAsync(sessionId, seedDefault()),
+    allowModel: (model) => seedSessions.modelEnabledAsync(model),
   }), 'dsh-tools: reasoning seed')
 
   ctx.effect(() => registerReasoningSeedRoutes(ctx, seedSessions, seedDefault), 'dsh-tools: reasoning seed routes')
+  ctx.effect(() => registerReasoningSeedModelRoutes(ctx, seedSessions, ctx.llm), 'dsh-tools: reasoning seed model routes')
   ctx.effect(() => installAdvisor(ctx, config), 'dsh-tools: advisor')
 }

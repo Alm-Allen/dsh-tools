@@ -34,10 +34,7 @@ export interface AdvisorStateDto {
   sessionId: string
   enabled: boolean
   selection: AdvisorRoute | null
-  defaultEnabled: boolean
   defaultSelection: AdvisorRoute | null
-  /** 本会话无独立选择，继承祖先会话或用户级默认。 */
-  inherited: boolean
   limits: AdvisorLimits
   usage: AdvisorUsage
 }
