@@ -11,7 +11,7 @@ const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
 
 function defaults(): AdvisorDefaults {
-  return { selection: null, maxTokens: 4096, timeoutMs: 540000, maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET }
+  return { enabled: false, selection: null, maxTokens: 4096, timeoutMs: 540000, maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET }
 }
 
 describe('advisor state store', () => {
@@ -56,6 +56,19 @@ describe('advisor state store', () => {
     expect(child.selection).toEqual({ provider: 'demo', model: 'reviewer' })
     await store.setDefault({ provider: 'demo', model: 'reviewer' })
     expect((await store.state('child')).enabled).toBe(false)
+  })
+
+  it('uses the configured default enabled state until a session overrides it', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-default.json`)
+    files.push(file)
+    const store = new AdvisorSelectionStore(() => ({ ...defaults(), enabled: true }), file)
+    expect((await store.state('session-a')).enabled).toBe(true)
+    await store.update('session-a', { enabled: false })
+    expect((await store.state('session-a')).enabled).toBe(false)
+    expect((await store.state('session-b')).enabled).toBe(true)
+    const reloaded = new AdvisorSelectionStore(() => ({ ...defaults(), enabled: true }), file)
+    expect((await reloaded.state('session-a')).enabled).toBe(false)
+    expect((await reloaded.state('session-b')).enabled).toBe(true)
   })
 
   it('routes an enabled consultation through the selected provider', async () => {

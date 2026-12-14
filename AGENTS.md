@@ -6,7 +6,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - **顾问**：注册 `consult_advisor` 工具，把当前对话投影后发给独立模型评审；模型菜单里按 Session 配置开关、模型和推理等级，会话面板里显示运行状态与最近咨询记录。
 - **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
 
-当前面向 DSH `0.3.0-rc.1`，`package.json` 的 `engines.dsh` 是 `>=0.2.1-alpha.5 <0.3.1-0`。开发依赖安装的是 `0.2.2-rc.5`，所以新插槽或新属性不能在类型里直接假定存在，详见“兼容性”一节。
+不声明 DSH 版本白名单：`package.json` 不写 `engines.dsh`，也不在 `peerDependencies` 里声明 `@deepseek-ai/dsh-*` 的版本范围，避免版本校验拒绝加载。开发依赖仍对齐 DSH `0.3.0-rc.2`，只用于类型检查和构建，详见“兼容性”一节。
 
 ## 先看哪里
 
@@ -35,12 +35,13 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 控件一律使用 `@deepseek-ai/dsh-client-ui-primitives`：`Switch`、`Input`、`SegmentedControl`、`Tooltip`、`MenuSurface`、图标等。允许在组件里写最小的 `style` 布局（flex、间距、尺寸），但不要写颜色主题、动画、弹层外观或一套自己的设计系统。
 - 精简思考与顾问都挂在 `conversation.input.model.options`：精简思考是一行原生开关，顾问是一行摘要，点开后进入 `conversation.input.model.pane` 的原生详情页。
 - 精简思考的模型过滤页挂在 `plugins.bundle.config`，key 必须是 `PACKAGE_ID`；它只处理 `view: 'page'`，控件一律用原生 `Checkbox`、`Button`、`Input`、`Switch`。
+- 插件配置页的「默认开启精简思考」和「默认开启顾问」两个开关控制新 Session 的默认值，二者默认关闭，走原生 `configForms` 的 `dsh-tools` 表单。
 - 插件页文档隐藏按 `[data-plugin-detail] [data-detail-document]` 覆盖插件管理页的所有插件详情页；配置走原生 `configForms` 的 `dsh-tools` 表单，默认开启。不要缩回只隐藏工具箱自己，也不要把规则扩展到插件详情页之外的 Markdown 区域。
 - 顾问摘要行必须保留 `data-model-menu-pane="advisor"`，并与 `ADVISOR_MENU_PANE_KEY`、`conversation.input.model.pane` 注册的 `key` 一致，否则 Escape 和选择后的焦点无法回到原行。
 - 宿主没有给 `openPane` 时，顾问摘要必须返回 `null`，不要退回到自绘 popover 或底部状态条。
 - 顾问状态读取期间摘要行必须保持挂载，用「读取中…」占位；不要因为状态还没返回就整行返回 `null`，否则模型菜单会先少一行再插入。
 - 顾问面板区块注册在 `conversation.session.panel.section`，不是右侧栏标签页；顾问没有独立 DSH Session，记录只在区块内展开，不要伪造 `subagentchat` 地址或切换主会话。
-- 顾问面板的机器人图标是本地内联 SVG，因为开发依赖的 `dsh-client-ui-primitives` 没有 `IconAgentsOutlineRegular`；不要改成旧版不存在的导入，也不要把图标当作子智能体列表入口。
+- 顾问面板的机器人图标使用 `dsh-client-ui-primitives` 的 `IconAgentsOutlineRegular`，不要改回本地内联 SVG，也不要把图标当作子智能体列表入口。
 - 原生 `Switch` 不接受 `style`；需要布局时放在带有 `style` 的父元素里。原生图标组件的 `IconProps` 也不接受 `style`，需要时用 `span` 包住。
 - 不要再恢复已经删除的 `AdvisorModelOption.tsx`、`skin-effort-card.ts`，也不要依赖 `dsh-claude-style` 皮肤。
 
@@ -48,7 +49,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 - 工具名固定为 `consult_advisor`，状态路由固定为 `/api/dsh-tools/advisor/state`。
 - 顾问提示词、工具描述、参数说明和用户可见状态文案使用中文；不要把 `src/host/advisor/prompt.ts` 改回英文。
-- 顾问开关严格按 Session：默认关闭，只读取和写入当前 Session，不继承祖先会话，也不提供用户级开关默认；开启后才会把该对话、截断后的工具结果和支持的图片发给顾问模型，并产生独立用量。
+- 顾问开关按 Session 覆盖，不继承祖先会话；没有显式选择时使用插件配置的「默认开启顾问」开关（默认关闭）。开启后才会把该对话、截断后的工具结果和支持的图片发给顾问模型，并产生独立用量。
 - 状态修改必须走 `isSameOriginMutation`；不要把凭据、原始 token 或未脱敏的上游错误写进浏览器 DTO。
 - 用量预留在真正发请求之前完成；崩溃时只能多记，不能把已经花掉的额度丢掉。
 - 顾问历史最多 8 条，建议截到 6000 字符，问题和详情各 1000 字符；不要把完整对话投影或 `evidence` 写入状态文件。
@@ -60,6 +61,8 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - Session 覆盖保存在 `$DSH_HOME/storages/dsh-tools-reasoning-seed.json`，路由是 `/api/dsh-tools/reasoning-seed`。
 - 插入按原始消息位置和固定节奏进行，不要改成“每次都插在最新消息前”，否则旧示范会移动。
 - 模型过滤默认全部生效，保存的是停用模型 id 集合；目录必须从当前 `ctx.llm.listProviders()` / `listModels()` 读取，不要扫描 multi-provider 的私有存储文件。过滤只按模型 id，不按供应商，同一 id 跨线路共用勾选。
+- 精简思考默认关闭；插件配置的「默认开启精简思考」开关（默认关闭）只决定新 Session 的默认值，Session 覆盖优先。Session 的显式选择必须持久保存，不能因为值等于当前插件默认就删除，否则改默认会重新开启用户已经关掉的 Session。
+- 监听器缺省不能注入：`installReasoningSeed` 未提供 `enabled` 读取器时必须视为关闭。
 
 ### 文案与标识
 
@@ -69,8 +72,9 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 ## 兼容性
 
-- `conversation.input.model.pane` 和 `openPane` 是 DSH `0.3.x` 的接缝，开发依赖 `0.2.2-rc.5` 的类型没有它们。`src/client/index.tsx` 里的本地 `ClientSlots` 声明就是为这个差异存在的，不要为了消掉差异去升级依赖或伪造平台类型。
-- 新 API 的行为以 `C:\Study\typescript\deepseek-harness` 或当前安装的 DSH 源码为准；不要凭记忆猜 slot props。
+- 不为旧 DSH 版本保留兼容层、本地平台类型补丁或回退分支；插槽与服务直接使用 `@deepseek-ai/dsh-*` 开发依赖的类型。
+- 不要在清单里重新加入 DSH 版本限制：`engines.dsh` 和 `@deepseek-ai/dsh-*` 的 `peerDependencies` 版本范围都会被 DSH 当作加载门槛。
+- 新 API 的行为以 `E:\Study\typescript\deepseek-harness`（tag `dsh-v0.3.0-rc.2`）或当前安装的 DSH 源码为准；不要凭记忆猜 slot props。
 - 当前桌面 profile 通过 Junction 指向本目录：`C:\Users\alm\.dsh\profiles\desktop\node_modules\@alm-allen\dsh-tools`。改完执行 `npm run build`，刷新页面或重载插件即可；不需要重新安装。
 - `lib/` 是构建产物，已被 gitignore；不要提交 `lib/`、`node_modules/` 或临时 tarball。
 
@@ -87,7 +91,7 @@ npm pack --dry-run
 - 改 Host 配置、顾问请求或 seed 插入规则后，至少跑 typecheck、test、build。
 - 改客户端后必须重新 build；当前没有浏览器自动化测试，UI 需要真实打开 DSH 页面确认。
 - 提交前检查 `git status` 和 `git diff --check`，不要把 `lib/`、`node_modules/`、临时 `.tgz` 或无关文件带进提交。
-- 推送 `vX.Y.Z` tag 会触发 `.github/workflows/release.yml`；tag 必须与 `package.json` 的 version 完全一致，仓库需配置 `NPM_TOKEN` secret。已有 tag 可用 workflow_dispatch 填写 tag 重跑。
+- 推送 `vX.Y.Z` tag 会触发 `.github/workflows/release.yml`；tag 必须与 `package.json` 的 version 完全一致。工作流只创建 GitHub Release，不发布 npm。已有 tag 可用 workflow_dispatch 填写 tag 重跑。
 - 需要发版、改版本号或发布 npm 时，使用当前可用的 `release-plugin` 技能；没有就先询问用户。
 
 ## 代码风格

@@ -38,7 +38,7 @@ const CONSULTATION_SCHEMA = zod.object({
   }).optional(),
 })
 const SESSION_SCHEMA = zod.object({
-  // The switch is never inherited; absent means off for this Session.
+  // The switch is never inherited; absent follows the plugin-level default.
   enabled: zod.boolean().optional(),
   route: ROUTE_SCHEMA.optional(),
   usage: USAGE_SCHEMA.default({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }),
@@ -71,6 +71,7 @@ interface AdvisorDocument {
 }
 
 export interface AdvisorDefaults extends AdvisorLimits {
+  enabled: boolean
   selection: AdvisorRoute | null
 }
 
@@ -96,8 +97,9 @@ function spentTokens(usage: AdvisorUsage): number {
 
 /**
  * Per-session Advisor choices plus the user-level model preference and cumulative
- * spend. The on/off switch is strictly local to one Session; only the model route
- * follows a parent or the user-level default.
+ * spend. A Session's switch is never inherited; without an explicit Session
+ * choice it follows the plugin-level default, and only the model route follows a
+ * parent or the user-level default.
  */
 export class AdvisorSelectionStore {
   private readonly store: JsonPreferencesStore<AdvisorDocument>
@@ -143,8 +145,9 @@ export class AdvisorSelectionStore {
   }
 
   /**
-   * Effective state for one session. The switch is read only from this Session, so
-   * toggling it can never enable a sibling or child. The model route may be inherited.
+   * Effective state for one session. An explicit switch is read only from this
+   * Session, so toggling it can never enable a sibling or child; otherwise the
+   * plugin-level default applies. The model route may be inherited.
    */
   async state(sessionId: string, header?: AdvisorSessionHeader): Promise<AdvisorStateDto> {
     await this.store.hydrate()
@@ -159,7 +162,7 @@ export class AdvisorSelectionStore {
       if (route === undefined) route = entry.route
       if (route !== undefined) break
     }
-    const effectiveEnabled = saved[sessionId]?.enabled === true
+    const effectiveEnabled = saved[sessionId]?.enabled ?? fallback.enabled
     // An explicit session or ancestor route wins. Only a session that never selected a
     // model follows the latest user choice, then the configured default, then the registry.
     const userRoute = userDefault.recentRoute ?? userDefault.route
@@ -220,6 +223,7 @@ export class AdvisorSelectionStore {
 
   async update(sessionId: string, patch: { enabled?: boolean | null; selection?: AdvisorRoute | null }): Promise<AdvisorStateDto> {
     await this.store.hydrate()
+    const defaultEnabled = this.defaults().enabled
     const sessions = { ...this.store.get().sessions }
     const previous: SessionDocument = sessions[sessionId] ?? {
       usage: { ...ZERO_USAGE }, updatedAt: 0,
@@ -230,7 +234,7 @@ export class AdvisorSelectionStore {
       updatedAt: Date.now(),
     }
     if (patch.enabled !== undefined) {
-      if (patch.enabled === null) delete next.enabled
+      if (patch.enabled === null || patch.enabled === defaultEnabled) delete next.enabled
       else next.enabled = patch.enabled
     }
     if (patch.selection !== undefined) {

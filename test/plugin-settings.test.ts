@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  ADVISOR_DEFAULT_ENABLED_FIELD,
+  DEFAULT_ADVISOR_DEFAULT_ENABLED,
+  DEFAULT_REASONING_SEED,
   README_HIDE_CSS,
+  REASONING_SEED_FIELD,
   installPluginReadmeVisibility,
+  readConfigBoolean,
   readHidePluginReadme,
   type ConfigFormLike,
 } from '../src/client/plugin-settings.ts'
@@ -26,6 +31,13 @@ describe('plugin page document visibility', () => {
 
   it('covers every plugin detail page', () => {
     expect(README_HIDE_CSS).toBe('[data-plugin-detail] [data-detail-document] { display: none !important; }')
+  })
+
+  it('reads the default switches with off fallbacks', () => {
+    expect(readConfigBoolean(undefined, REASONING_SEED_FIELD, DEFAULT_REASONING_SEED)).toBe(false)
+    expect(readConfigBoolean(form({ reasoningSeed: true }), REASONING_SEED_FIELD, DEFAULT_REASONING_SEED)).toBe(true)
+    expect(readConfigBoolean(form({ advisorDefaultEnabled: true }), ADVISOR_DEFAULT_ENABLED_FIELD, DEFAULT_ADVISOR_DEFAULT_ENABLED)).toBe(true)
+    expect(readConfigBoolean(form({}), ADVISOR_DEFAULT_ENABLED_FIELD, DEFAULT_ADVISOR_DEFAULT_ENABLED)).toBe(false)
   })
 
   it('inserts the style by default and follows the shared form', () => {

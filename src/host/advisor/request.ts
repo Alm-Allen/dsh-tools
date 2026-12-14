@@ -10,7 +10,7 @@ declare module '@deepseek-ai/dsh-llm/types' {
 
 export interface AdvisorLlm {
   stream(options: GenerateOptions<'advisor'>): AsyncIterable<StreamChunk>
-  resolveModelInfo?(provider: string, model: string, signal?: AbortSignal): Promise<{
+  resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<{
     contextWindow?: number
     maxTokens?: number
     inputModalities?: readonly string[]

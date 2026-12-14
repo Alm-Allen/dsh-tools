@@ -12,6 +12,7 @@ export interface Config {
   reasoningSeed?: Volatile<boolean>
   hidePluginReadme?: Volatile<boolean>
   advisorFeatureEnabled?: Volatile<boolean>
+  advisorDefaultEnabled?: Volatile<boolean>
   advisorProvider?: Volatile<string>
   advisorModel?: Volatile<string>
   advisorReasoningEffort?: Volatile<string>
@@ -27,6 +28,7 @@ export interface ConfigInput {
   reasoningSeed?: boolean
   hidePluginReadme?: boolean
   advisorFeatureEnabled?: boolean
+  advisorDefaultEnabled?: boolean
   advisorProvider?: string
   advisorModel?: string
   advisorReasoningEffort?: string
@@ -39,12 +41,14 @@ export interface ConfigInput {
 }
 
 export const Config: z<ConfigInput, Config> = z.object({
-  reasoningSeed: z.boolean().default(true).volatile()
-    .description('在带工具的对话前插入精简思考示范；每个 Session 可在模型菜单覆盖。'),
+  reasoningSeed: z.boolean().default(false).volatile()
+    .description('新 Session 默认开启精简思考；每个 Session 可在模型菜单覆盖。默认关闭。'),
   hidePluginReadme: z.boolean().default(true).volatile()
     .description('在插件管理页隐藏所有插件的 README / 详细介绍；默认开启。'),
   advisorFeatureEnabled: z.boolean().default(true).volatile()
     .description('启用本插件的顾问工具；关闭后重载插件生效。'),
+  advisorDefaultEnabled: z.boolean().default(false).volatile()
+    .description('新 Session 默认开启顾问；每个 Session 可在模型菜单覆盖。默认关闭。'),
   advisorProvider: z.string().default('').volatile()
     .description('新对话的默认顾问 provider。'),
   advisorModel: z.string().default('').volatile()

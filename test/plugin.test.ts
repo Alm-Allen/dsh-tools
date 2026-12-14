@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { apply, Config } from '../src/index.ts'
 import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
@@ -13,7 +14,10 @@ describe('dsh-tools host entry', () => {
       effect: (run: () => unknown) => { run(); return () => undefined },
       on: (event: string, listener: unknown, options?: unknown) => { listeners.push({ event, listener, options }); return () => undefined },
       get: () => undefined,
-      tools: { register: (tool: { name: string }) => { tools.push(tool); return () => undefined } },
+      tools: {
+        register: (tool: { name: string }) => { tools.push(tool); return () => undefined },
+        guard: () => () => undefined,
+      },
       webServer: { register: (route: { path: string; handler: unknown }) => { routes.push(route); return () => undefined } },
       llm: {},
     }
@@ -29,5 +33,19 @@ describe('dsh-tools host entry', () => {
 
   it('ships with the plugin page document hidden by default', () => {
     expect(Config({}).hidePluginReadme?.get()).toBe(true)
+  })
+
+  it('ships with condensed reasoning and the advisor default switches off', () => {
+    expect(Config({}).reasoningSeed?.get()).toBe(false)
+    expect(Config({}).advisorDefaultEnabled?.get()).toBe(false)
+  })
+
+  it('does not gate loading with DSH version declarations', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      engines?: Record<string, string>
+      peerDependencies?: Record<string, string>
+    }
+    expect(manifest.engines?.dsh).toBeUndefined()
+    expect(Object.keys(manifest.peerDependencies ?? {}).filter((name) => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-'))).toEqual([])
   })
 })

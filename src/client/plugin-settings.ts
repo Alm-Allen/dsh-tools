@@ -4,6 +4,10 @@ import { PACKAGE_ID } from '../compat.ts'
 export const TOOLBOX_ENTRY_ID = 'dsh-tools'
 export const HIDE_PLUGIN_README_FIELD = 'hidePluginReadme'
 export const DEFAULT_HIDE_PLUGIN_README = true
+export const REASONING_SEED_FIELD = 'reasoningSeed'
+export const DEFAULT_REASONING_SEED = false
+export const ADVISOR_DEFAULT_ENABLED_FIELD = 'advisorDefaultEnabled'
+export const DEFAULT_ADVISOR_DEFAULT_ENABLED = false
 
 export interface ConfigFormSnapshotLike<T> {
   readonly status?: 'loading' | 'ready' | 'unavailable'
@@ -19,23 +23,25 @@ export interface ConfigFormLike<T> {
   set(field: string, value: unknown): Promise<boolean>
 }
 
-export interface ConfigFormsLike {
-  get<T>(entryId: string): ConfigFormLike<T>
-}
-
 type ToolboxConfig = Record<string, unknown>
 
 /** Every bundle page under the Plugins page draws its document as `section[data-detail-document]`. */
 export const README_HIDE_CSS = '[data-plugin-detail] [data-detail-document] { display: none !important; }'
 const README_HIDE_STYLE_ID = 'dsh-tools-hide-plugin-readme'
 
+/** Read one boolean setting from a shared form; absent, loading, or broken stays on the shipped default. */
+export function readConfigBoolean(form: ConfigFormLike<ToolboxConfig> | undefined, field: string, fallback: boolean): boolean {
+  try {
+    const value = form?.getSnapshot().value?.[field]
+    return typeof value === 'boolean' ? value : fallback
+  } catch {
+    return fallback
+  }
+}
+
 /** Read the switch from a shared form; absent, loading, or broken stays on the shipped default. */
 export function readHidePluginReadme(form?: ConfigFormLike<ToolboxConfig>): boolean {
-  try {
-    return form?.getSnapshot().value?.[HIDE_PLUGIN_README_FIELD] !== false
-  } catch {
-    return DEFAULT_HIDE_PLUGIN_README
-  }
+  return readConfigBoolean(form, HIDE_PLUGIN_README_FIELD, DEFAULT_HIDE_PLUGIN_README)
 }
 
 /**

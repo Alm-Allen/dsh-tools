@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { insertReasoningSeed, shouldSeedRequest, REASONING_SEED_EXCHANGES } from '../src/host/seed/reasoning-seed.ts'
+import { insertReasoningSeed, resolveReasoningSeedEnabled, shouldSeedRequest, REASONING_SEED_EXCHANGES } from '../src/host/seed/reasoning-seed.ts'
 
 describe('reasoning seed', () => {
   it('only seeds a tool-carrying main request that still has thinking enabled', () => {
@@ -16,5 +16,14 @@ describe('reasoning seed', () => {
     expect(seeded.some((message) => message.id?.includes('reasoning-seed'))).toBe(true)
     expect(messages).toHaveLength(1)
     expect(REASONING_SEED_EXCHANGES).toHaveLength(10)
+  })
+
+  it('keeps the condensed reasoning default off unless the plugin switch is on', () => {
+    expect(resolveReasoningSeedEnabled()).toBe(false)
+    expect(resolveReasoningSeedEnabled({})).toBe(false)
+    expect(resolveReasoningSeedEnabled({ reasoningSeed: false })).toBe(false)
+    expect(resolveReasoningSeedEnabled({ reasoningSeed: true })).toBe(true)
+    expect(resolveReasoningSeedEnabled({ reasoningSeed: { get: () => undefined } })).toBe(false)
+    expect(resolveReasoningSeedEnabled({ reasoningSeed: { get: () => true } })).toBe(true)
   })
 })

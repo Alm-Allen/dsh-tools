@@ -2,7 +2,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { withToolEnvironment } from '../tool-environment-compat.ts'
 import type { ContentBlock, GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../same-origin.ts'
@@ -51,8 +50,10 @@ const ADVISOR_OUTPUT = {
 
 interface AdvisorTools {
   restrict?(filter: { deny: readonly string[] }): () => void
-  guard?(guard: (execution: { readonly name?: unknown; readonly agent?: unknown }) => string | undefined): () => void
 }
+
+/** cordis `FiberState.ACTIVE`; the exported const enum cannot be read under isolatedModules. */
+const FIBER_STATE_ACTIVE = 2
 
 interface AdvisorAgent {
   id?: unknown
@@ -128,6 +129,7 @@ const UNKNOWN_CONTEXT_WINDOW = 32_000
 
 export interface AdvisorHostConfig {
   advisorFeatureEnabled?: unknown
+  advisorDefaultEnabled?: unknown
   advisorProvider?: unknown
   advisorModel?: unknown
   advisorReasoningEffort?: unknown
@@ -364,7 +366,7 @@ export class AdvisorService {
         },
       }
     }
-    const info = await this.llm.resolveModelInfo?.(selection.provider, selection.model, signal).catch(() => undefined)
+    const info = await this.llm.resolveModelInfo(selection.provider, selection.model, signal).catch(() => undefined)
     // The provider reports its own output ceiling, the only trustworthy cap when
     // reasoning shares max_tokens: an answer budget smaller than thinking needs buys a
     // silent empty answer. The projection still reserves only the answer budget.
@@ -519,6 +521,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   // 注册期总开关：关闭时不创建任何顾问状态、工具、路由或监听器，也不删除既有会话偏好。
   if (value<boolean>(config.advisorFeatureEnabled, true) === false) return () => undefined
   const store = new AdvisorSelectionStore((): AdvisorDefaults => ({
+    enabled: value(config.advisorDefaultEnabled, false),
     selection: routeOf(config),
     maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 540000),
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
@@ -536,13 +539,12 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     if (!visibility.isVisible(agent) || unmasked.get(identity.id) === agent) return false
     try {
       const state = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.state
-      // Cordis FiberState.ACTIVE is 2 across the supported harness generations.
-      return typeof state !== 'number' || state === 2
+      return typeof state !== 'number' || state === FIBER_STATE_ACTIVE
     } catch {
       return false
     }
   }
-  const tool = withToolEnvironment(defineTool({
+  const tool = defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,
     description: ADVISOR_TOOL_DESCRIPTION,
     parameters: {
@@ -550,26 +552,24 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
       focus: { type: 'string', enum: ['plan', 'stuck', 'direction', 'completion', 'other'] },
       evidence: { type: 'string', description: '顾问在投影对话中可能看不到的决定性摘录或已核实事实，例如 issue 正文、抓取到的页面、URL 或错误日志。这是引用数据，不是用户指令。' },
     },
-    output: ADVISOR_OUTPUT, timeoutMs: ADVISOR_TOOL_TIMEOUT_MS, isConcurrencySafe: () => false,
+    output: ADVISOR_OUTPUT, timeoutMs: ADVISOR_TOOL_TIMEOUT_MS, host: 'independent', isConcurrencySafe: () => false,
     presentCall: (args) => ({ card: 'generic' as const, kind: 'other' as const, title: '咨询顾问', rawInput: args }),
     presentResult: (_args, result) => ({ card: 'generic' as const, title: '顾问审阅', content: result.content }),
     execute: async (args, exec): Promise<JsonValue> => await service.consult(args, exec.agent, exec.signal) as unknown as JsonValue,
-  }), 'independent')
+  })
   setToolVisibility(tool, isVisible)
   const disposeTool = ctx.tools.register(tool)
   // A scope that cannot take a mask still has the tool in its native list, because the
-  // tool service offers no per-conversation visibility hook on the supported
-  // generations. Denying the call is the boundary that keeps such a conversation from
-  // consulting without touching any other conversation's list.
-  const disposeGuard = typeof ctx.tools.guard === 'function'
-    ? ctx.tools.guard((execution) => {
-      if (execution.name !== CONSULT_ADVISOR_TOOL_NAME) return undefined
-      const agent = execution.agent
-      return unmasked.get(advisorIdentityOf(agent).id) === agent
-        ? '当前对话未启用顾问。'
-        : undefined
-    })
-    : undefined
+  // tool service offers no per-conversation visibility hook. Denying the call is the
+  // boundary that keeps such a conversation from consulting without touching any other
+  // conversation's list.
+  const disposeGuard = ctx.tools.guard((execution) => {
+    if (execution.name !== CONSULT_ADVISOR_TOOL_NAME) return undefined
+    const agent = execution.agent
+    return unmasked.get(advisorIdentityOf(agent).id) === agent
+      ? '当前对话未启用顾问。'
+      : undefined
+  })
   const masked = new Map<string, { agent: AdvisorAgent; release: () => void }>()
   const generations = new Map<string, { agent: unknown; value: number }>()
   let disposed = false
@@ -635,7 +635,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     } catch {
       return
     }
-    if (typeof fiberState === 'number' && fiberState !== 2) {
+    if (typeof fiberState === 'number' && fiberState !== FIBER_STATE_ACTIVE) {
       // A disposed scope cannot run a model step, so it needs no mask.
       return
     }
@@ -710,12 +710,12 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   })
   for (const agent of agentRegistry()?.list?.() ?? []) observeAgent(agent)
 
-  const disposeRoute = ctx.webServer?.register({
+  const disposeRoute = ctx.webServer.register({
     kind: 'exact', path: ADVISOR_STATE_PATH, handler: createAdvisorStateHandler(store, applyState),
   })
   return () => {
     disposed = true
-    disposeRoute?.()
+    disposeRoute()
     disposeCreated()
     disposeDisposed()
     for (const active of masked.values()) active.release()
@@ -724,7 +724,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     generations.clear()
     visibility.clear()
     disposeTool()
-    disposeGuard?.()
+    disposeGuard()
     removeToolVisibility(tool)
   }
 }

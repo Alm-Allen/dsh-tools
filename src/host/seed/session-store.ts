@@ -2,8 +2,10 @@
  * Per-session override for the condensed reasoning seed.
  *
  * The plugin Config keeps the default for sessions that never chose a value;
- * this file stores only sessions whose switch differs from that default, plus
- * the model ids the filter page has switched off. It is deliberately not
+ * this file stores every explicit Session choice, plus the model ids the
+ * filter page has switched off. An explicit choice stays stored even when it
+ * matches the current plugin default, so changing that default later cannot
+ * flip a Session the user already switched off. It is deliberately not
  * written into the session log: the seed itself is a request-local projection,
  * and these preferences are plugin state, not conversation data.
  */
@@ -113,14 +115,13 @@ export class ReasoningSeedSessionStore {
     return { enabled: await this.enabledAsync(sessionId, defaultEnabled), defaultEnabled }
   }
 
-  /** Store one Session's choice; a value equal to the default removes the override. */
+  /** Store one Session's explicit choice; it stays authoritative over later default changes. */
   async setEnabled(sessionId: string, enabled: boolean, defaultEnabled: boolean): Promise<{ readonly enabled: boolean, readonly defaultEnabled: boolean }> {
     const id = sessionId.trim()
     if (!isReasoningSeedSessionId(id)) throw new Error('A valid Session id is required.')
     await this.hydrate()
     const operation = this.writing.then(async () => {
-      if (enabled === defaultEnabled) this.overrides.delete(id)
-      else this.overrides.set(id, enabled)
+      this.overrides.set(id, enabled)
       // This is a preference, not an audit log. Keep the file bounded if a
       // profile opens thousands of short-lived sessions.
       while (this.overrides.size > MAX_OVERRIDES) {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconAgentsOutlineRegular, IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AdvisorFocus, AdvisorStateDto } from '../../shared/advisor-contracts.ts'
 import { advisorApi } from './AdvisorMenuOption.tsx'
 import type { AdvisorLocaleKey } from './locales.ts'
@@ -207,20 +207,6 @@ function useAdvisorState(sessionId: string): { state: AdvisorStateDto | null; fa
   return { state, failed }
 }
 
-/** A compact robot glyph matching DSH's subagent icon while the old primitives package lacks it. */
-export function AdvisorRobotIcon({ size = 16 }: { size?: number }): React.JSX.Element {
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none"
-    stroke="currentColor" strokeWidth={1.2} strokeLinecap="round" strokeLinejoin="round">
-    <rect x="2.6" y="3.35" width="7.6" height="5.4" rx="1.8"/>
-    <path d="M6.4 3.35V1.85"/>
-    <circle cx="5.05" cy="6.05" r="0.65" fill="currentColor"/>
-    <circle cx="7.75" cy="6.05" r="0.65" fill="currentColor"/>
-    <path d="M2.15 13.85c0-2.4 1.85-3.4 4.25-3.4s4.25 1 4.25 3.4"/>
-    <path d="M11.95 4.45h.2c.75 0 1.25.5 1.25 1.25v1.8c0 .75-.5 1.25-1.25 1.25h-.2"/>
-    <path d="M11.9 10.95c1.15.35 1.9 1.25 1.95 2.9"/>
-  </svg>
-}
-
 /**
  * Session-panel block for the advisor. It shows the live state of the current
  * conversation and keeps the recent consultations expandable in place; the
@@ -245,7 +231,7 @@ export function AdvisorPanelSection({ sessionId, t }: AdvisorPanelProps): React.
     : selection === null ? t('panel.noModel') : t('panel.idle')
   return <div style={panelStyle} data-dsh-tools-advisor="">
     <div style={statusStyle}>
-      <span style={iconStyle}><AdvisorRobotIcon size={16}/></span>
+      <span style={iconStyle}><IconAgentsOutlineRegular size={16} aria-hidden="true"/></span>
       <span style={statusTextStyle} title={status}>{status}</span>
       <span style={modelStyle} title={selection?.model ?? t('none')}>{selection?.model ?? t('none')}</span>
     </div>

@@ -16,6 +16,7 @@ describe('reasoning seed model filter', () => {
     const store = new ReasoningSeedSessionStore(file)
     expect(await store.modelEnabledAsync('alpha')).toBe(true)
     await store.setEnabled('session-a', false, true)
+    await store.setEnabled('session-b', false, false)
     await store.setDisabledModels(['alpha', ' alpha ', 'beta'])
     expect(await store.disabledModels()).toEqual(['alpha', 'beta'])
     expect(await store.modelEnabledAsync('alpha')).toBe(false)
@@ -24,6 +25,7 @@ describe('reasoning seed model filter', () => {
     const reloaded = new ReasoningSeedSessionStore(file)
     expect(await reloaded.disabledModels()).toEqual(['alpha', 'beta'])
     expect(await reloaded.enabledAsync('session-a', true)).toBe(false)
+    expect(await reloaded.enabledAsync('session-b', true)).toBe(false)
   })
 
   it('reports provider groups and isolates a provider whose catalog cannot be read', async () => {
@@ -78,5 +80,31 @@ describe('reasoning seed model filter', () => {
     const allowed = await run('allowed')
     expect(allowed.nextCalls).toBe(1)
     expect(allowed.messages.length).toBeGreaterThan(1)
+  })
+
+  it('never seeds when the Session switch is off or no switch reader was installed', async () => {
+    const listeners: Array<(request: unknown, next: () => AsyncIterable<{ type: string }>) => AsyncIterable<{ type: string }>> = []
+    const mount = (options?: { enabled?: (sessionId?: string) => Promise<boolean> }) => {
+      installReasoningSeed({
+        on: (_event, listener) => { listeners.push(listener as never); return () => undefined },
+      }, options)
+    }
+    const run = async () => {
+      const request = {
+        provider: 'demo',
+        model: 'model',
+        sessionId: 'session-a',
+        tools: [{}],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      }
+      let nextCalls = 0
+      const next = async function* () { nextCalls += 1; yield { type: 'done' } }
+      for await (const _chunk of listeners.at(-1)!(request, next)) { /* consume */ }
+      return { nextCalls, length: request.messages.length }
+    }
+    mount({ enabled: async () => false })
+    expect(await run()).toEqual({ nextCalls: 1, length: 1 })
+    mount()
+    expect(await run()).toEqual({ nextCalls: 1, length: 1 })
   })
 })

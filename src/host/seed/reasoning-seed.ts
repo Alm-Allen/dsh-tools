@@ -1,5 +1,5 @@
 /**
- * 精简推理风格示范（默认开启，按 Session 覆盖）。
+ * 精简推理风格示范（默认关闭，可在插件配置开启默认，按 Session 覆盖）。
  *
  * 带工具的请求会保留历史思考，模型也会延续历史思考的写法。本模块在对话请求的最前面
  * 插入固定的示范对话，让模型把精简的笔记式思考当作自己的先例。示范只改本次请求、
@@ -327,20 +327,20 @@ export interface ReasoningSeedConfigFields {
   readonly reasoningSeed?: boolean | { get(): boolean | undefined } | undefined
 }
 
-/** 读取 Session 默认值（兼容 volatile 活引用与普通布尔值）；默认开启。 */
+/** 读取 Session 默认值（兼容 volatile 活引用与普通布尔值）；默认关闭。 */
 export function resolveReasoningSeedEnabled(config?: ReasoningSeedConfigFields): boolean {
   const field = config?.reasoningSeed
   if (field !== null && typeof field === 'object') {
     try {
       // The session store supplies the per-Session override; this value is the
       // default for Sessions that never chose one. An absent live value means
-      // the shipped default, which is on.
-      return field.get() !== false
+      // the shipped default, which is off.
+      return field.get() === true
     } catch {
-      return true
+      return false
     }
   }
-  return field !== false
+  return field === true
 }
 
 /** 监听器读取并改写的 `llm/stream` 请求字段。 */
@@ -450,8 +450,8 @@ export function installReasoningSeed(
   const enabled = async (sessionId?: string): Promise<boolean> => {
     try {
       // No reader means the caller installed the listener without a Session
-      // store; honour the shipped default rather than silently disabling it.
-      return options.enabled === undefined ? true : await options.enabled(sessionId) === true
+      // store; keep the shipped default, which is off.
+      return options.enabled === undefined ? false : await options.enabled(sessionId) === true
     } catch {
       return false
     }

@@ -7,8 +7,13 @@ import {
 } from '../../shared/seed-contracts.ts'
 import type { SeedLocaleKey } from './locales.ts'
 import {
+  ADVISOR_DEFAULT_ENABLED_FIELD,
+  DEFAULT_ADVISOR_DEFAULT_ENABLED,
+  DEFAULT_HIDE_PLUGIN_README,
+  DEFAULT_REASONING_SEED,
   HIDE_PLUGIN_README_FIELD,
-  readHidePluginReadme,
+  REASONING_SEED_FIELD,
+  readConfigBoolean,
   type ConfigFormLike,
 } from '../plugin-settings.ts'
 
@@ -278,6 +283,83 @@ function sameSelection(left: ReadonlySet<string>, right: ReadonlySet<string>): b
   return true
 }
 
+function ConfigSwitchRow({
+  configForm, field, fallback, label, hint, failedText,
+}: {
+  readonly configForm: ConfigFormLike<Record<string, unknown>> | undefined
+  readonly field: string
+  readonly fallback: boolean
+  readonly label: string
+  readonly hint: string
+  readonly failedText: string
+}): React.JSX.Element {
+  const [checked, setChecked] = useState<boolean>(() => readConfigBoolean(configForm, field, fallback))
+  const [writable, setWritable] = useState<boolean>(() => {
+    try {
+      return configForm?.getSnapshot().writable !== false
+    } catch {
+      return false
+    }
+  })
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  useEffect(() => {
+    if (configForm === undefined) return
+    const sync = (): void => {
+      setChecked(readConfigBoolean(configForm, field, fallback))
+      try {
+        setWritable(configForm.getSnapshot().writable !== false)
+      } catch {
+        setWritable(false)
+      }
+    }
+    sync()
+    return configForm.subscribe(sync)
+  }, [configForm, fallback, field])
+  const toggle = useCallback((next: boolean): void => {
+    if (configForm === undefined || saving) return
+    setChecked(next)
+    setSaving(true)
+    setFailed(false)
+    void (async () => {
+      try {
+        const accepted = await configForm.set(field, next)
+        if (!mounted.current) return
+        if (!accepted) {
+          setChecked(readConfigBoolean(configForm, field, fallback))
+          setFailed(true)
+        }
+      } catch {
+        if (!mounted.current) return
+        setChecked(readConfigBoolean(configForm, field, fallback))
+        setFailed(true)
+      } finally {
+        if (mounted.current) setSaving(false)
+      }
+    })()
+  }, [configForm, fallback, field, saving])
+  return <div>
+    <div style={settingRowStyle}>
+      <div style={settingTextStyle}>
+        <span style={settingLabelStyle}>{label}</span>
+        <p style={settingHintStyle}>{hint}</p>
+      </div>
+      <Switch
+        checked={checked}
+        disabled={saving || writable === false || configForm === undefined}
+        label={label}
+        onChange={toggle}
+      />
+    </div>
+    {failed && <p style={settingHintStyle} role="status">{failedText}</p>}
+  </div>
+}
+
 /** Plugin-page entry: bundle configuration renders only its page view. */
 export function SeedModelFilterSettings(props: SeedModelFilterProps): React.JSX.Element | null {
   if (props.view !== 'page') return null
@@ -298,30 +380,12 @@ function SeedModelFilterPage({ t, configForm }: {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [savedNotice, setSavedNotice] = useState(false)
-  const [readmeHidden, setReadmeHidden] = useState<boolean>(() => readHidePluginReadme(configForm))
-  const [readmeWritable, setReadmeWritable] = useState<boolean>(() => configForm?.getSnapshot().writable !== false)
-  const [readmeSaving, setReadmeSaving] = useState(false)
-  const [readmeFailed, setReadmeFailed] = useState(false)
   const mounted = useRef(true)
 
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-
-  useEffect(() => {
-    if (configForm === undefined) return
-    const sync = (): void => {
-      setReadmeHidden(readHidePluginReadme(configForm))
-      try {
-        setReadmeWritable(configForm.getSnapshot().writable !== false)
-      } catch {
-        setReadmeWritable(false)
-      }
-    }
-    sync()
-    return configForm.subscribe(sync)
-  }, [configForm])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -404,29 +468,6 @@ function SeedModelFilterPage({ t, configForm }: {
     setSavedNotice(false)
   }, [saved])
 
-  const toggleReadme = useCallback((hidden: boolean): void => {
-    if (configForm === undefined || readmeSaving) return
-    setReadmeHidden(hidden)
-    setReadmeSaving(true)
-    setReadmeFailed(false)
-    void (async () => {
-      try {
-        const accepted = await configForm.set(HIDE_PLUGIN_README_FIELD, hidden)
-        if (!mounted.current) return
-        if (!accepted) {
-          setReadmeHidden(readHidePluginReadme(configForm))
-          setReadmeFailed(true)
-        }
-      } catch {
-        if (!mounted.current) return
-        setReadmeHidden(readHidePluginReadme(configForm))
-        setReadmeFailed(true)
-      } finally {
-        if (mounted.current) setReadmeSaving(false)
-      }
-    })()
-  }, [configForm, readmeSaving])
-
   const save = useCallback((): void => {
     if (saving || !dirty) return
     setSaving(true)
@@ -447,20 +488,31 @@ function SeedModelFilterPage({ t, configForm }: {
 
   return <div style={pageStyle}>
     <section style={settingCardStyle}>
-      <div style={settingRowStyle}>
-        <div style={settingTextStyle}>
-          <span style={settingLabelStyle}>{t('readmeHideLabel')}</span>
-          <p style={settingHintStyle}>{t('readmeHideHint')}</p>
-        </div>
-        <Switch
-          checked={readmeHidden}
-          disabled={readmeSaving || readmeWritable === false || configForm === undefined}
-          label={t('readmeHideLabel')}
-          onChange={(next) => { toggleReadme(next) }}
-        />
-      </div>
-      {readmeFailed && <p style={settingHintStyle} role="status">{t('readmeHideFailed')}</p>}
-      {configForm === undefined && <p style={settingHintStyle} role="status">{t('readmeHideUnavailable')}</p>}
+      <ConfigSwitchRow
+        configForm={configForm}
+        field={REASONING_SEED_FIELD}
+        fallback={DEFAULT_REASONING_SEED}
+        label={t('seedDefaultLabel')}
+        hint={t('seedDefaultHint')}
+        failedText={t('configSaveFailed')}
+      />
+      <ConfigSwitchRow
+        configForm={configForm}
+        field={ADVISOR_DEFAULT_ENABLED_FIELD}
+        fallback={DEFAULT_ADVISOR_DEFAULT_ENABLED}
+        label={t('advisorDefaultLabel')}
+        hint={t('advisorDefaultHint')}
+        failedText={t('configSaveFailed')}
+      />
+      <ConfigSwitchRow
+        configForm={configForm}
+        field={HIDE_PLUGIN_README_FIELD}
+        fallback={DEFAULT_HIDE_PLUGIN_README}
+        label={t('readmeHideLabel')}
+        hint={t('readmeHideHint')}
+        failedText={t('configSaveFailed')}
+      />
+      {configForm === undefined && <p style={settingHintStyle} role="status">{t('configUnavailable')}</p>}
     </section>
     <section style={filterCardStyle}>
       <div style={filterHeadStyle}>

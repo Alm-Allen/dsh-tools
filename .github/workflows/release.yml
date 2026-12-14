@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: write
-  id-token: write
 
 concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
@@ -35,8 +34,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          node-version: 24.22.3
           cache: npm
 
       - name: Install dependencies
@@ -65,17 +63,6 @@ jobs:
 
       - name: Pack dry run
         run: npm pack --dry-run
-
-      - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          if npm view "@alm-allen/dsh-tools@$version" version >/dev/null 2>&1; then
-            echo "Version $version is already published; skipping npm publish."
-          else
-            npm publish --access public --provenance
-          fi
 
       - name: Create GitHub Release
         env:
