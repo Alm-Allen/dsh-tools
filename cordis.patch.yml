@@ -1,0 +1,4 @@
+# Reasoning seed and advisor tools for DSH.
+- insert:
+    - id: dsh-tools
+      name: '@alm-allen/dsh-tools'

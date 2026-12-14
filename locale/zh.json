@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "思考种子与顾问",
+    "description": "提供精简思考示范，并允许主模型向独立顾问模型发起咨询。",
+    "detail": "docs/DETAIL.md"
+  }
+}

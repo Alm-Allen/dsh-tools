@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Reasoning seed and advisor",
+    "description": "Adds condensed-reasoning demonstrations and an independent advisor consultation tool.",
+    "detail": "docs/DETAIL.md"
+  }
+}
