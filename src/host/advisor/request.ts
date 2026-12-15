@@ -106,13 +106,13 @@ export async function requestAdvisor(options: {
   const report = () => options.onAccounting?.({ started: accounting.started, missingMaxTokens: [...accounting.missingMaxTokens] })
   if (options.signal.aborted) {
     report()
-    return { status: 'cancelled', advice: '', advisor: options.route, detail: '顾问咨询已取消。' }
+    return { status: 'cancelled', advice: '', advisor: options.route, detail: 'Advisor consultation was cancelled.' }
   }
   const controller = new AbortController()
   let timedOut = false
   const abort = () => controller.abort(options.signal.reason)
   options.signal.addEventListener('abort', abort, { once: true })
-  const timer = setTimeout(() => { timedOut = true; controller.abort(new Error('顾问咨询超过期限')) }, options.timeoutMs)
+  const timer = setTimeout(() => { timedOut = true; controller.abort(new Error('Advisor deadline exceeded')) }, options.timeoutMs)
   let totalUsage: TokenUsage | undefined
   let transportFailures = 0
   let emptyRetryUsed = false
@@ -125,10 +125,10 @@ export async function requestAdvisor(options: {
       let usage: TokenUsage | undefined
       try {
         const gaps = [
-          options.transcript.omittedMessages > 0 ? `${options.transcript.omittedMessages} 条中间消息因顾问上下文窗口限制被省略。` : '',
-          options.transcript.orphanedToolCalls > 0 ? `${options.transcript.orphanedToolCalls} 个工具结果落在该窗口之外；对应的调用带有明确的占位符。` : '',
+          options.transcript.omittedMessages > 0 ? `${options.transcript.omittedMessages} middle messages were omitted to fit the advisor context window.` : '',
+          options.transcript.orphanedToolCalls > 0 ? `${options.transcript.orphanedToolCalls} tool results fell outside that window; their calls carry an explicit placeholder.` : '',
         ].filter(Boolean)
-        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `主智能体请求以下审阅焦点：\n${options.question}`, options.transcript.sourceSystem, ...gaps, ADVISOR_OUTPUT_CONTRACT]
+        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, options.transcript.sourceSystem, ...gaps, ADVISOR_OUTPUT_CONTRACT]
           .filter(Boolean).join('\n\n')
         const retryingEmpty = emptyRetryUsed
         const attemptMaxTokens = retryingEmpty ? options.retryMaxTokens ?? options.maxTokens : options.maxTokens
@@ -246,7 +246,7 @@ export async function requestAdvisor(options: {
     const spent = usageOf(totalUsage)
     return {
       status: options.signal.aborted ? 'cancelled' : 'unavailable', advice: '', advisor: options.route,
-      detail: options.signal.aborted ? '顾问咨询已取消。' : timedOut ? '顾问咨询超过期限。' : '顾问咨询已取消。',
+      detail: options.signal.aborted ? 'Advisor consultation was cancelled.' : timedOut ? 'Advisor consultation exceeded its deadline.' : 'Advisor consultation was cancelled.',
       ...(spent === undefined ? {} : { usage: spent }),
     }
   } finally {
@@ -257,9 +257,9 @@ export async function requestAdvisor(options: {
 }
 
 function emptyOutputDetail(failures: readonly string[], retrySkipped = false): string {
-  const attempts = failures.length === 0 ? '' : ` 尝试失败详情：${failures.join(' | ')}`
+  const attempts = failures.length === 0 ? '' : ` Attempt failures: ${failures.join(' | ')}`
   const retry = retrySkipped
-    ? '首次尝试已耗尽该对话剩余的顾问预算，因此跳过重试。'
-    : '顾问重试一次后仍未返回可见回答；输出可能已被思考内容占用。'
-  return `${retry}${attempts} 请提高顾问输出上限，或选择能为回答留出空间的模型与思考档位。`
+    ? 'The retry was skipped because the first attempt exhausted the remaining conversation advisor budget.'
+    : 'The advisor returned no visible answer after one retry; its output may have been consumed by reasoning.'
+  return `${retry}${attempts} Raise the advisor output limit or choose a model or reasoning effort that leaves room for the answer.`
 }

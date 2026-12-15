@@ -3,7 +3,7 @@
 DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供两项主要能力，另带一个插件页显示偏好：
 
 - **精简思考**：在带工具的对话请求前插入固定示范，按 Session 开关，并可在插件管理页按模型 id 过滤，不写会话记录。
-- **顾问**：注册 `consult_advisor` 工具，把当前对话投影后发给独立模型评审；模型菜单里按 Session 配置开关、模型和推理等级，会话面板里显示运行状态与最近咨询记录。
+- **顾问**：注册 `consult_advisor` 工具，把当前对话投影后交给独立的「顾问」子代理评审；模型菜单里按 Session 配置开关、模型和推理等级，顾问对话显示在 DSH 原生子智能体界面。
 - **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
 
 不声明 DSH 版本白名单：`package.json` 不写 `engines.dsh`，也不在 `peerDependencies` 里声明 `@deepseek-ai/dsh-*` 的版本范围，避免版本校验拒绝加载。开发依赖仍对齐 DSH `0.3.0-rc.2`，只用于类型检查和构建，详见“兼容性”一节。
@@ -16,6 +16,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | 精简思考示范、插入规则 | `src/host/seed/reasoning-seed.ts`、`src/host/seed/reasoning-seed-replay.ts` |
 | 精简思考 Session 存储、模型过滤与路由 | `src/host/seed/session-store.ts`、`src/host/seed/model-catalog.ts`、`src/host/seed/routes.ts` |
 | 顾问系统提示、工具描述 | `src/host/advisor/prompt.ts` |
+| 顾问子代理执行、专用预设、转录引用 | `src/host/advisor/subagent.ts` |
 | 顾问请求、超时、重试与用量 | `src/host/advisor/request.ts`、`src/host/advisor/index.ts` |
 | 顾问 Session 状态、历史与持久化 | `src/host/advisor/selection-store.ts`、`src/host/advisor/usage-ledger.ts` |
 | 顾问工具契约与路由常量 | `src/shared/advisor-contracts.ts` |
@@ -24,7 +25,6 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | 精简思考模型菜单行 | `src/client/seed/SeedMenuSwitch.tsx` |
 | 精简思考模型过滤页 | `src/client/seed/SeedModelFilterSettings.tsx` |
 | 顾问模型菜单摘要与详情页 | `src/client/advisor/AdvisorMenuOption.tsx` |
-| 顾问会话面板区块 | `src/client/advisor/AdvisorPanelSection.tsx` |
 | 客户端文案 | `locale/*.json`、`src/client/seed/locales.ts`、`src/client/advisor/locales.ts` |
 
 ## 不可破坏的约束
@@ -40,15 +40,17 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 顾问摘要行必须保留 `data-model-menu-pane="advisor"`，并与 `ADVISOR_MENU_PANE_KEY`、`conversation.input.model.pane` 注册的 `key` 一致，否则 Escape 和选择后的焦点无法回到原行。
 - 宿主没有给 `openPane` 时，顾问摘要必须返回 `null`，不要退回到自绘 popover 或底部状态条。
 - 顾问状态读取期间摘要行必须保持挂载，用「读取中…」占位；不要因为状态还没返回就整行返回 `null`，否则模型菜单会先少一行再插入。
-- 顾问面板区块注册在 `conversation.session.panel.section`，不是右侧栏标签页；顾问没有独立 DSH Session，记录只在区块内展开，不要伪造 `subagentchat` 地址或切换主会话。
-- 顾问面板的机器人图标使用 `dsh-client-ui-primitives` 的 `IconAgentsOutlineRegular`，不要改回本地内联 SVG，也不要把图标当作子智能体列表入口。
+- 顾问是 DSH 原生子代理，不使用自定义会话面板；不要恢复已删除的 `src/client/advisor/AdvisorPanelSection.tsx` 或 `conversation.session.panel.section` 注册，也不要用伪造的 `subagentchat` 地址替代原生子代理界面。
 - 原生 `Switch` 不接受 `style`；需要布局时放在带有 `style` 的父元素里。原生图标组件的 `IconProps` 也不接受 `style`，需要时用 `span` 包住。
 - 不要再恢复已经删除的 `AdvisorModelOption.tsx`、`skin-effort-card.ts`，也不要依赖 `dsh-claude-style` 皮肤。
 
 ### 顾问
 
 - 工具名固定为 `consult_advisor`，状态路由固定为 `/api/dsh-tools/advisor/state`。
-- 顾问提示词、工具描述、参数说明和用户可见状态文案使用中文；不要把 `src/host/advisor/prompt.ts` 改回英文。
+- 顾问系统提示词、输出约定、工具描述和参数说明使用英文；不要把 `src/host/advisor/prompt.ts` 改回中文。
+- 顾问由 subagents runtime 的独立子会话执行，固定 `name` 为 `advisor`、`label` 为「顾问」；同一父会话树至多一个，再次咨询复用已有顾问。主代理转录必须以带发言者标注的引用材料传入，不能伪装成顾问自己的原生 assistant/tool 消息。
+- 顾问专用预设 `dsh-tools-advisor` 仅在创建或恢复子代理的瞬间临时注册到 `agentPresets`，随后注销；不要写进 `cordis.patch.yml`，也不要提供用户可选的预设入口。
+- 顾问工具白名单固定在 `advisorSubagentPresetDefinition()`：`read`、`read_image`、`glob`、`grep`、`web_search`、`web_fetch`、终端和只用于顾问文档的 `apply_patch`；不要启用 `write` / `edit`。
 - 顾问开关按 Session 覆盖，不继承祖先会话；没有显式选择时使用插件配置的「默认开启顾问」开关（默认关闭）。开启后才会把该对话、截断后的工具结果和支持的图片发给顾问模型，并产生独立用量。
 - 状态修改必须走 `isSameOriginMutation`；不要把凭据、原始 token 或未脱敏的上游错误写进浏览器 DTO。
 - 用量预留在真正发请求之前完成；崩溃时只能多记，不能把已经花掉的额度丢掉。
@@ -76,6 +78,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 不要在清单里重新加入 DSH 版本限制：`engines.dsh` 和 `@deepseek-ai/dsh-*` 的 `peerDependencies` 版本范围都会被 DSH 当作加载门槛。
 - 新 API 的行为以 `E:\Study\typescript\deepseek-harness`（tag `dsh-v0.3.0-rc.2`）或当前安装的 DSH 源码为准；不要凭记忆猜 slot props。
 - 当前桌面 profile 通过 Junction 指向本目录：`C:\Users\alm\.dsh\profiles\desktop\node_modules\@alm-allen\dsh-tools`。改完执行 `npm run build`，刷新页面或重载插件即可；不需要重新安装。
+- 本机同时使用 `dsh-agent-preset`：它必须把 `dsh-tools-advisor` 排除在子代理按模型自动选预设及汉化、引导注入之外，否则顾问会被切回 `ptc` 或其提示词被改写。相关豁免在它的 `plugins/agent-preset.mjs` 与 `plugins/zh-common.mjs`。
 - `lib/` 是构建产物，已被 gitignore；不要提交 `lib/`、`node_modules/` 或临时 tarball。
 
 ## 开发与验证

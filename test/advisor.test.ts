@@ -100,8 +100,8 @@ describe('advisor state store', () => {
     expect(result.status).toBe('ok')
     expect(result.advice).toContain('completion criteria')
     expect(request).toMatchObject({ provider: 'demo', model: 'reviewer', reasoningEffort: 'high', purpose: 'advisor', tools: [] })
-    expect(request?.system).toContain('你是一名只读顾问')
-    expect(request?.system).toContain('输出约定')
+    expect(request?.system).toContain('You are a read-only advisor subagent')
+    expect(request?.system).toContain('Output contract')
   })
 
   it('exposes a running consultation and keeps its completed record', async () => {

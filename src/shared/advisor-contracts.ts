@@ -37,7 +37,7 @@ export interface AdvisorStateDto {
   defaultSelection: AdvisorRoute | null
   limits: AdvisorLimits
   usage: AdvisorUsage
-  /** Newest consultations first; the panel uses these as its expandable history. */
+  /** Newest consultations first; retained in the state DTO. */
   consultations: AdvisorConsultation[]
   /** The consultation currently waiting on the advisor model, if any. */
   activeConsultation: AdvisorActiveConsultation | null
