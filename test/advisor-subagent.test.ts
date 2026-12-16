@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { AdvisorService } from '../src/host/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../src/host/advisor/selection-store.ts'
-import { AdvisorSubagentExecutor, advisorSubagentPresetDefinition, type AdvisorSubagentRuntime } from '../src/host/advisor/subagent.ts'
+import { AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, advisorSubagentPresetDefinition, filterAdvisorSubagentTools, type AdvisorSubagentRuntime } from '../src/host/advisor/subagent.ts'
+import { advisorSubagentToolRestriction, installAdvisorAssemblyToolFilter } from '../src/host/advisor/index.ts'
+import { projectAdvisorTranscript } from '../src/host/advisor/transcript.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../src/shared/advisor-contracts.ts'
 
 const files: string[] = []
@@ -87,8 +89,45 @@ describe('advisor subagent preset', () => {
     expect(byId.get('tool-fs-search')?.config).toMatchObject({ sampleOverCapGlobResults: false })
     expect(byId.get('tool-fs')?.config).toMatchObject({ applyPatch: true, write: false, edit: false })
     expect(String(byId.get('persona')?.config?.['prefix'])).toContain('You are a read-only advisor subagent')
+    expect(advisorSubagentAllowedToolNames('win32')).toEqual(['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'apply_patch', 'pwsh'])
+    expect(advisorSubagentAllowedToolNames('linux')).toContain('bash')
+    expect(advisorSubagentAllowedToolNames('win32')).not.toContain('consult_advisor')
+    expect(filterAdvisorSubagentTools([{ name: 'read' }, { name: 'cua_run_code' }, { name: 'consult_advisor' }]).map((tool) => tool.name)).toEqual(['read'])
     const patch = await fs.readFile(path.join(process.cwd(), 'cordis.patch.yml'), 'utf8')
     expect(patch).not.toContain('dsh-tools-advisor')
+  })
+  it('applies an allow-only tool restriction to the advisor child scope', () => {
+    const restrict = vi.fn(() => () => undefined)
+    const advisor = { id: 'advisor-child', session: { header: { agentPreset: 'dsh-tools-advisor' } }, ctx: { tools: { restrict } } }
+    const release = advisorSubagentToolRestriction(advisor)
+    expect(release).toEqual(expect.any(Function))
+    expect(restrict).toHaveBeenCalledWith({ allow: [...advisorSubagentAllowedToolNames()] })
+    expect(advisorSubagentToolRestriction({ session: { header: {} } })).toBeUndefined()
+  })
+  it('filters every non-allowlisted tool from the completed advisor assembly', async () => {
+    const service = { assemble: async (_context?: { agent?: unknown }) => ({ tools: [{ name: 'read' }, { name: 'cua_run_code' }, { name: 'timeline_tasks' }], sections: [], contexts: [], variables: {} }) }
+    const dispose = installAdvisorAssemblyToolFilter({ systemPrompt: service } as never, () => true)
+    const assembly = await service.assemble({ agent: {} })
+    expect(assembly.tools.map((tool) => tool.name)).toEqual(['read'])
+    dispose()
+  })
+})
+describe('advisor transcript projection', () => {
+  it('drops only the parent system prompt and reasoning blocks', () => {
+    const messages = [
+      { role: 'system', content: [{ type: 'text', text: 'PTC secrets and the 150k run_code SDK' }], source: { kind: 'system-prompt' } },
+      createUserMessage({ content: [{ type: 'text', text: 'Review this' }], source: { kind: 'user' } }),
+      createAssistantMessage({ content: [{ type: 'reasoning', text: 'PRIVATE REASONING' }, { type: 'text', text: 'Visible answer' }, { type: 'tool-call', id: 'call-1' as never, name: 'read', arguments: '{}' }], source: { provider: 'demo', model: 'main' } }),
+      createToolResultMessage({ callId: 'call-1' as never, content: [{ type: 'text', text: 'file body' }], isError: false }),
+    ] as never
+    const transcript = projectAdvisorTranscript(messages, { contextTokenBudget: 100000, maxTokens: 4096, includeImages: true })
+    const serialized = JSON.stringify(transcript)
+    expect(serialized).not.toContain('PTC secrets')
+    expect(serialized).not.toContain('PRIVATE REASONING')
+    expect(serialized).toContain('Visible answer')
+    expect(serialized).toContain('file body')
+    expect(transcript.messages.some((message) => message.content.some((block) => block.type === 'reasoning'))).toBe(false)
+    expect(Object.hasOwn(transcript, 'sourceSystem')).toBe(false)
   })
 })
 describe('advisor subagent execution', () => {

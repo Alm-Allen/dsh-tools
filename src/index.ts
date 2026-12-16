@@ -69,7 +69,7 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('顾问评语语言；auto 跟随当前对话。'),
 })
 
-export const inject = ['webServer', 'llm', 'tools']
+export const inject = ['webServer', 'llm', 'tools', 'systemPrompt']
 
 export function apply(ctx: Context, config: Config): void {
   const seedSessions = new ReasoningSeedSessionStore()

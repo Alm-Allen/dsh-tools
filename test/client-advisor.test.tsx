@@ -12,6 +12,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 
 import {
   AdvisorMenuSummary,
+  AdvisorMenuPane,
   type AdvisorApi,
   type AdvisorDirectoryStore,
 } from '../src/client/advisor/AdvisorMenuOption.tsx'
@@ -43,5 +44,22 @@ describe('advisor model menu summary', () => {
     expect(markup).toContain('loadingSummary')
     expect(markup).toContain('aria-busy="true"')
     expect(markup).toContain('disabled=""')
+  })
+})
+
+describe('advisor model menu detail pane', () => {
+  it('provides its own unoutlined focus target for the native detail pane', () => {
+    const markup = renderToStaticMarkup(createElement(AdvisorMenuPane, {
+      sessionId: 'session-pane-test',
+      directory,
+      load: () => undefined,
+      locked: false,
+      dismiss: () => undefined,
+      reportFailure: () => undefined,
+      t: (key) => key,
+      api: pendingApi,
+    }))
+    expect(markup).toContain('tabindex="-1"')
+    expect(markup).toContain('outline:none')
   })
 })

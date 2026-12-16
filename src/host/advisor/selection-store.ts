@@ -79,6 +79,7 @@ const ZERO_USAGE: AdvisorUsage = { inputTokens: 0, outputTokens: 0, cacheReadTok
 
 export interface AdvisorSessionHeader {
   readonly parentSession?: unknown
+  readonly agentPreset?: string
 }
 
 /** Resolve one session's header by id; without a registry every session stands alone. */

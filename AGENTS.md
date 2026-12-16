@@ -41,6 +41,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 宿主没有给 `openPane` 时，顾问摘要必须返回 `null`，不要退回到自绘 popover 或底部状态条。
 - 顾问状态读取期间摘要行必须保持挂载，用「读取中…」占位；不要因为状态还没返回就整行返回 `null`，否则模型菜单会先少一行再插入。
 - 顾问是 DSH 原生子代理，不使用自定义会话面板；不要恢复已删除的 `src/client/advisor/AdvisorPanelSection.tsx` 或 `conversation.session.panel.section` 注册，也不要用伪造的 `subagentchat` 地址替代原生子代理界面。
+- 顾问模型菜单详情页的根节点必须 `tabIndex={-1}`、`outline: none`，并在客户端 layout effect 中主动聚焦自身；否则原生 ModelSelect 的聚焦回退会给整个详情页画出 focus-visible 白边。
 - 原生 `Switch` 不接受 `style`；需要布局时放在带有 `style` 的父元素里。原生图标组件的 `IconProps` 也不接受 `style`，需要时用 `span` 包住。
 - 不要再恢复已经删除的 `AdvisorModelOption.tsx`、`skin-effort-card.ts`，也不要依赖 `dsh-claude-style` 皮肤。
 
@@ -48,9 +49,9 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 - 工具名固定为 `consult_advisor`，状态路由固定为 `/api/dsh-tools/advisor/state`。
 - 顾问系统提示词、输出约定、工具描述和参数说明使用英文；不要把 `src/host/advisor/prompt.ts` 改回中文。
-- 顾问由 subagents runtime 的独立子会话执行，固定 `name` 为 `advisor`、`label` 为「顾问」；同一父会话树至多一个，再次咨询复用已有顾问。主代理转录必须以带发言者标注的引用材料传入，不能伪装成顾问自己的原生 assistant/tool 消息。
+- 顾问由 subagents runtime 的独立子会话执行，固定 `name` 为 `advisor`、`label` 为「顾问」；同一父会话树至多一个，再次咨询复用已有顾问。主代理转录必须以带发言者标注的引用材料传入，不能伪装成顾问自己的原生 assistant/tool 消息。引用转录不包含主代理的 system 消息和 reasoning 块，只保留可见文字、工具调用与结果、图片等。
 - 顾问专用预设 `dsh-tools-advisor` 仅在创建或恢复子代理的瞬间临时注册到 `agentPresets`，随后注销；不要写进 `cordis.patch.yml`，也不要提供用户可选的预设入口。
-- 顾问工具白名单固定在 `advisorSubagentPresetDefinition()`：`read`、`read_image`、`glob`、`grep`、`web_search`、`web_fetch`、终端和只用于顾问文档的 `apply_patch`；不要启用 `write` / `edit`。
+- 顾问工具白名单固定在 `advisorSubagentAllowedToolNames()`：`read`、`read_image`、`glob`、`grep`、`web_search`、`web_fetch`、终端和只用于顾问文档的 `apply_patch`；不要启用 `write` / `edit`。全局注册工具会通过 own scope 注入漏进来，所以 `advisorSubagentToolRestriction()` 的 allow-only 限制、装配后的 `filterAdvisorSubagentTools` 过滤和 `tools.guard` 三处都必须保留。
 - 顾问开关按 Session 覆盖，不继承祖先会话；没有显式选择时使用插件配置的「默认开启顾问」开关（默认关闭）。开启后才会把该对话、截断后的工具结果和支持的图片发给顾问模型，并产生独立用量。
 - 状态修改必须走 `isSameOriginMutation`；不要把凭据、原始 token 或未脱敏的上游错误写进浏览器 DTO。
 - 用量预留在真正发请求之前完成；崩溃时只能多记，不能把已经花掉的额度丢掉。

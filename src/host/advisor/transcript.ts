@@ -3,7 +3,6 @@ import { estimateAdvisorTokens } from './prompt.ts'
 
 export interface AdvisorTranscriptProjection {
   messages: Message[]
-  sourceSystem: string
   omittedMessages: number
   orphanedToolCalls: number
 }
@@ -12,7 +11,7 @@ const TRIM_HEAD_CHARS = 4_000
 const TRIM_TAIL_CHARS = 2_000
 
 function blockText(block: ContentBlock): string {
-  if (block.type === 'text' || block.type === 'reasoning') return block.text
+  if (block.type === 'text') return block.text
   if (block.type === 'tool-call') return `[tool call ${block.name}] ${block.arguments}`
   if (block.type === 'image') return '[image]'
   if (block.type === 'file') return '[file]'
@@ -42,14 +41,21 @@ function withoutImages(messages: readonly Message[]): Message[] {
   })) as Message[]
 }
 
+/** Parent reasoning is private: drop only those blocks, keeping the rest of the message. */
+function withoutReasoning(messages: readonly Message[]): Message[] {
+  return messages.map((message) => message.content.some((block) => block.type === 'reasoning')
+    ? { ...message, content: message.content.filter((block) => block.type !== 'reasoning') } as Message
+    : message)
+}
+
 /**
  * Collapse a message larger than the whole budget into a head/tail excerpt; otherwise
  * one oversized result evicts all recent evidence or arrives as unexplained truncation.
  */
 function trimToBudget(message: Message, characters: number): Message {
-  const structural = message.content.filter((block) => block.type !== 'text' && block.type !== 'reasoning')
+  const structural = message.content.filter((block) => block.type !== 'text')
   const prose = message.content
-    .filter((block) => block.type === 'text' || block.type === 'reasoning')
+    .filter((block) => block.type === 'text')
     .map(blockText).join('\n')
   if (prose.length <= characters) return message
   const head = prose.slice(0, Math.min(TRIM_HEAD_CHARS, Math.floor(characters * 0.6)))
@@ -60,10 +66,6 @@ function trimToBudget(message: Message, characters: number): Message {
   return { ...message, content } as Message
 }
 
-export function advisorSourceSystem(input: readonly Message[]): string {
-  return input.filter((message) => message.role === 'system').map(textOf).filter(Boolean).join('\n\n')
-}
-
 /**
  * Fit the original task and recent evidence into the Advisor budget. Calls and
  * results travel as pairs: a `tool-call` is never sent without its result.
@@ -72,15 +74,16 @@ export function projectAdvisorTranscript(
   input: readonly Message[],
   options: { contextTokenBudget: number; maxTokens: number; includeImages: boolean; reservedTokens?: number },
 ): AdvisorTranscriptProjection {
-  const sourceSystem = advisorSourceSystem(input)
-  const candidates = input.filter((message) => message.role !== 'system')
+  // Never forward the parent's system prompt: in PTC it embeds the whole
+  // run_code SDK and makes the advisor inherit an irrelevant, huge instruction block.
+  const candidates = withoutReasoning(input.filter((message) => message.role !== 'system'))
   const projected = options.includeImages ? [...candidates] : withoutImages(candidates)
   const firstTaskIndex = projected.findIndex((message) => message.role === 'user' && textOf(message).trim() !== '')
-  if (firstTaskIndex < 0) return { messages: projected, sourceSystem, omittedMessages: 0, orphanedToolCalls: 0 }
-  // `reservedTokens` is the caller's system prompt outside `sourceSystem`; deduct it
+  if (firstTaskIndex < 0) return { messages: projected, omittedMessages: 0, orphanedToolCalls: 0 }
+  // `reservedTokens` is the caller's system prompt outside the transcript; deduct it
   // here or a long evidence attachment silently pushes the request past the window.
   const reserved = Math.max(0, options.reservedTokens ?? 0)
-  const budget = Math.max(1_000, options.contextTokenBudget - options.maxTokens - Math.ceil(sourceSystem.length / 4) - reserved)
+  const budget = Math.max(1_000, options.contextTokenBudget - options.maxTokens - reserved)
   const first = projected[firstTaskIndex]!
   const latest = projected[projected.length - 1]!
   const selected = new Set<Message>([first, latest])
@@ -108,7 +111,6 @@ export function projectAdvisorTranscript(
   const trimmed = repairToolPairs(messages)
   return {
     messages: trimmed.messages,
-    sourceSystem,
     omittedMessages: projected.length - kept.length,
     orphanedToolCalls: repaired.orphaned + trimmed.orphaned,
   }

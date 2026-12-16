@@ -17,11 +17,11 @@ import {
 import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from './language.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
-import { advisorSourceSystem, estimateAdvisorTranscript, projectAdvisorTranscript, type AdvisorTranscriptProjection } from './transcript.ts'
+import { estimateAdvisorTranscript, projectAdvisorTranscript, type AdvisorTranscriptProjection } from './transcript.ts'
 import { requestAdvisor, type AdvisorAttemptAccounting, type AdvisorLlm } from './request.ts'
 import { AdvisorUsageLedger } from './usage-ledger.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
-import { AdvisorSubagentExecutor, type AdvisorSubagentInput } from './subagent.ts'
+import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
 
 export function describeAdvisorResult(result: AdvisorResult): string {
   const route = result.advisor === undefined ? '' : `\n顾问：${result.advisor.provider}/${result.advisor.model}`
@@ -50,7 +50,7 @@ const ADVISOR_OUTPUT = {
 } as const
 
 interface AdvisorTools {
-  restrict?(filter: { deny: readonly string[] }): () => void
+  restrict?(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
 }
 
 /** cordis `FiberState.ACTIVE`; the exported const enum cannot be read under isolatedModules. */
@@ -76,6 +76,40 @@ function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessio
   const id = String(session['id'] ?? record['id'] ?? '')
   const header = session['header']
   return { id, ...(typeof header === 'object' && header !== null ? { header: header as AdvisorSessionHeader } : {}) }
+}
+
+/** The advisor preset has no implicit isolation from globally registered tools. */
+export function advisorSubagentToolRestriction(agent: unknown): (() => void) | undefined {
+  const candidate = agent as AdvisorAgent | undefined
+  if (candidate?.session?.header?.agentPreset !== ADVISOR_SUBAGENT_PRESET) return undefined
+  const tools = candidate.ctx?.tools
+  if (typeof tools?.restrict !== 'function') return undefined
+  return tools.restrict.call(tools, { allow: [...advisorSubagentAllowedToolNames()] })
+}
+
+/** Filter the completed assembly: tools are attached after the system-prompt waterfall. */
+export function installAdvisorAssemblyToolFilter(ctx: Context, isAdvisor: (agent: unknown) => boolean): () => void {
+  let service: { assemble?: unknown } | undefined
+  try {
+    const traced = (ctx as unknown as { systemPrompt?: unknown }).systemPrompt as Record<PropertyKey, unknown> | undefined
+    service = (traced?.[Symbol.for('cordis.original')] ?? traced) as { assemble?: unknown } | undefined
+  } catch { return () => {} }
+  if (service === undefined) return () => {}
+  const original = service.assemble
+  if (typeof original !== 'function') return () => {}
+  const owned = Object.hasOwn(service, 'assemble')
+  const patched = async (context?: { agent?: unknown }): Promise<unknown> => {
+    const assembly = await original.call(service, context) as { tools?: readonly { readonly name?: unknown }[] } | null | undefined
+    if (!isAdvisor(context?.agent) || assembly === null || assembly === undefined || !Array.isArray(assembly.tools)) return assembly
+    const tools = filterAdvisorSubagentTools(assembly.tools)
+    return tools.length === assembly.tools.length ? assembly : { ...assembly, tools }
+  }
+  try { service.assemble = patched } catch { return () => {} }
+  return () => {
+    if (service?.assemble !== patched) return
+    if (owned) service.assemble = original
+    else delete service.assemble
+  }
 }
 
 /**
@@ -384,7 +418,6 @@ export class AdvisorService {
     // an upstream context error before the consultation can say anything.
     const contextTokenBudget = Math.min(state.limits.contextTokenBudget, info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW)
     const messages = session.deriveMessages!()
-    const sourceSystem = advisorSourceSystem(messages)
     const language = this.languageOf()
     const directive = advisorLanguageDirective(language)
     const focusKind = advisorFocusOf(args.focus)
@@ -397,7 +430,7 @@ export class AdvisorService {
     ) + 512
     const evidenceTokens = Math.min(
       ADVISOR_EVIDENCE_MAX_TOKENS,
-      Math.max(0, contextTokenBudget - projectionMaxTokens - estimateAdvisorTokens(sourceSystem) - fixedSystemTokens - 1_000),
+      Math.max(0, contextTokenBudget - projectionMaxTokens - fixedSystemTokens - 1_000),
     )
     const evidence = formatAdvisorEvidence(args.evidence, evidenceTokens)
     const question = evidence === null ? focus : `${focus}\n\n${evidence}`
@@ -409,7 +442,7 @@ export class AdvisorService {
     // Persist a conservative reservation before spending. A crash can then only
     // over-charge the conversation, never reopen a budget whose spend was lost.
     const attempts = 2 + state.limits.maxRetries
-    const attemptInputTokens = capped(reservedTokens + estimateAdvisorTokens(sourceSystem) + estimateAdvisorTranscript(transcript.messages))
+    const attemptInputTokens = capped(reservedTokens + estimateAdvisorTranscript(transcript.messages))
     const reservedInputTokens = capped(attemptInputTokens * attempts)
     const reservedUsage: AdvisorUsage = {
       inputTokens: reservedInputTokens,
@@ -575,6 +608,9 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   // boundary that keeps such a conversation from consulting without touching any other
   // conversation's list.
   const disposeGuard = ctx.tools.guard((execution) => {
+    if (isAdvisorSubagent(execution.agent)) {
+      return advisorSubagentAllowedToolNames().includes(execution.name) ? undefined : 'The advisor may only use its read-only tools.'
+    }
     if (execution.name !== CONSULT_ADVISOR_TOOL_NAME) return undefined
     const agent = execution.agent
     return unmasked.get(advisorIdentityOf(agent).id) === agent
@@ -582,6 +618,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
       : undefined
   })
   const masked = new Map<string, { agent: AdvisorAgent; release: () => void }>()
+  const advisorRestrictions = new Map<string, { agent: unknown; release: () => void }>()
   const generations = new Map<string, { agent: unknown; value: number }>()
   let disposed = false
 
@@ -615,6 +652,29 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     masked.delete(identity.id)
     active.release()
   }
+  const isAdvisorSubagent = (agent: unknown): boolean => {
+    try { return (agent as AdvisorAgent | undefined)?.session?.header?.agentPreset === ADVISOR_SUBAGENT_PRESET } catch { return false }
+  }
+  const disposeAdvisorAssemblyFilter = installAdvisorAssemblyToolFilter(ctx, isAdvisorSubagent)
+  const releaseAdvisorRestriction = (agent: unknown): void => {
+    const identity = advisorIdentityOf(agent)
+    const active = advisorRestrictions.get(identity.id)
+    if (active === undefined || active.agent !== agent) return
+    advisorRestrictions.delete(identity.id)
+    active.release()
+  }
+  const restrictAdvisorSubagent = (agent: unknown): void => {
+    if (!isAdvisorSubagent(agent)) return
+    const identity = advisorIdentityOf(agent)
+    if (advisorRestrictions.get(identity.id)?.agent === agent) return
+    releaseAdvisorRestriction(agent)
+    try {
+      const release = advisorSubagentToolRestriction(agent)
+      if (release !== undefined) advisorRestrictions.set(identity.id, { agent, release })
+    } catch (error) {
+      ctx.logger.warn(`advisor tool restriction failed: ${String(error)}`)
+    }
+  }
   const advance = (agent: unknown): number => {
     const identity = advisorIdentityOf(agent)
     const current = generations.get(identity.id)
@@ -624,6 +684,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   }
   const apply = (agent: unknown, observation: AdvisorObservation | undefined, generation?: number): void => {
     if (disposed) return
+    if (isAdvisorSubagent(agent)) { restrictAdvisorSubagent(agent); return }
     const identity = advisorIdentityOf(agent)
     // A delayed state read from a replaced or disposed Agent must not act for its successor.
     const current = generations.get(identity.id)
@@ -696,6 +757,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     }))
   }
   const observeAgent = (agent: unknown): void => {
+    if (isAdvisorSubagent(agent)) { restrictAdvisorSubagent(agent); return }
     const generation = advance(agent)
     const sessionId = advisorIdentityOf(agent).id
     // Existing Agents are masked until their stored state resolves, so a reload never
@@ -705,6 +767,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   }
 
   const disposeCreated = ctx.on('agent/created', (payload: { agent?: unknown }) => {
+    if (isAdvisorSubagent(payload.agent)) { restrictAdvisorSubagent(payload.agent); return }
     const generation = advance(payload.agent)
     const sessionId = advisorIdentityOf(payload.agent).id
     apply(payload.agent, { sessionId, enabled: false }, generation)
@@ -718,6 +781,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     if (generations.get(identity.id)?.agent === payload.agent) generations.delete(identity.id)
     if (unmasked.get(identity.id) === payload.agent) unmasked.delete(identity.id)
     releaseAgent(payload.agent)
+    releaseAdvisorRestriction(payload.agent)
   })
   for (const agent of agentRegistry()?.list?.() ?? []) observeAgent(agent)
 
@@ -729,8 +793,11 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     disposeRoute()
     disposeCreated()
     disposeDisposed()
+    disposeAdvisorAssemblyFilter()
     for (const active of masked.values()) active.release()
     masked.clear()
+    for (const active of advisorRestrictions.values()) active.release()
+    advisorRestrictions.clear()
     unmasked.clear()
     generations.clear()
     visibility.clear()

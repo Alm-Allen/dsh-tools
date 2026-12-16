@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
   IconCheckOutlineRegular,
@@ -9,6 +9,8 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ADVISOR_STATE_PATH, type AdvisorRoute, type AdvisorStateDto } from '../../shared/advisor-contracts.ts'
 import type { AdvisorLocaleKey } from './locales.ts'
+
+const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 type ProviderGroup = ModelDirectoryState['groups'][number]
 type CatalogModel = ProviderGroup['models'][number]
@@ -77,6 +79,7 @@ const paneStyle: React.CSSProperties = {
   flexDirection: 'column',
   maxHeight: 'min(58vh, 440px)',
   minWidth: 0,
+  outline: 'none',
   overflow: 'auto',
   paddingBottom: 4,
 }
@@ -317,10 +320,15 @@ export function AdvisorMenuPane(props: AdvisorPaneProps): React.JSX.Element {
   const api = props.api ?? advisorApi
   const { state, failed, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
   const [query, setQuery] = useState('')
-  const directory = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
+  const directory = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot(), () => props.directory.getSnapshot())
+  const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => { props.load() }, [props.load])
+  // ModelSelect focuses the tabIndex=-1 menu surface after a drill when no child took
+  // focus; that paints its focus-visible outline around the whole detail card. Take
+  // focus with an outlined-none descendant first, which its contains() check accepts.
+  useClientLayoutEffect(() => { rootRef.current?.focus({ preventScroll: true }) }, [])
   if (state === null || state.sessionId !== sessionId) {
-    return <div style={paneStyle}>
+    return <div ref={rootRef} tabIndex={-1} style={paneStyle}>
       <p style={statusStyle}>{failed ? t('unavailable') : t('loading')}</p>
     </div>
   }
@@ -336,7 +344,7 @@ export function AdvisorMenuPane(props: AdvisorPaneProps): React.JSX.Element {
   })).filter((group: ProviderGroup) => group.models.length > 0)
   const totalModels = directory.groups.reduce((count, group: ProviderGroup) => count + group.models.length, 0)
   const loadingModels = directory.status === 'loading' && totalModels === 0
-  return <div style={paneStyle}>
+  return <div ref={rootRef} tabIndex={-1} style={paneStyle}>
     <div style={rowStyle}>
       <span style={rowLabelStyle}>{t('label')}</span>
       <Switch

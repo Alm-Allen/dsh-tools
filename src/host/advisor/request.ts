@@ -128,7 +128,7 @@ export async function requestAdvisor(options: {
           options.transcript.omittedMessages > 0 ? `${options.transcript.omittedMessages} middle messages were omitted to fit the advisor context window.` : '',
           options.transcript.orphanedToolCalls > 0 ? `${options.transcript.orphanedToolCalls} tool results fell outside that window; their calls carry an explicit placeholder.` : '',
         ].filter(Boolean)
-        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, options.transcript.sourceSystem, ...gaps, ADVISOR_OUTPUT_CONTRACT]
+        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, ...gaps, ADVISOR_OUTPUT_CONTRACT]
           .filter(Boolean).join('\n\n')
         const retryingEmpty = emptyRetryUsed
         const attemptMaxTokens = retryingEmpty ? options.retryMaxTokens ?? options.maxTokens : options.maxTokens
