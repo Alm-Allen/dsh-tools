@@ -23,6 +23,7 @@ describe('dsh-tools host entry', () => {
     }
     apply(context as never, {})
     expect(listeners.some((entry) => entry.event === 'llm/stream')).toBe(true)
+    expect(listeners.some((entry) => entry.event === 'agent/pre-step')).toBe(true)
     expect(routes.map((route) => route.path)).toEqual([
       `${ROUTE_PREFIX}/reasoning-seed`,
       REASONING_SEED_MODELS_PATH,

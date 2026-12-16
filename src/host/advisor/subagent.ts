@@ -5,6 +5,7 @@ import type { AdvisorFocus, AdvisorResult, AdvisorRoute, AdvisorUsage } from '..
 import type { ProgressUpdateLanguage } from './language.ts'
 import { ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
 import type { AdvisorTranscriptProjection } from './transcript.ts'
+import type { AdvisorInjectionCheckpoint, AdvisorInjectionStore } from './context-injection-store.ts'
 
 export const ADVISOR_SUBAGENT_NAME = 'advisor'
 export const ADVISOR_SUBAGENT_LABEL = '顾问'
@@ -105,7 +106,11 @@ function speakerOf(message: unknown): string {
  * its own `Agent lead sent a message:` prefix around this text.
  */
 export function renderAdvisorTranscriptDocument(transcript: AdvisorTranscriptProjection): string {
-  const parts: string[] = ['<<<QUOTED_MAIN_AGENT_CONVERSATION_TRANSCRIPT>>>']
+  const parts: string[] = transcript.incremental
+    ? ['<<<INCREMENTAL_UPDATE_OF_MAIN_AGENT_CONVERSATION_TRANSCRIPT>>>',
+        'This is a follow-up consultation. Only main-agent conversation messages not supplied in an earlier consultation are quoted below; the transcript already supplied in your earlier consultation remains in your conversation history.']
+    : ['<<<QUOTED_MAIN_AGENT_CONVERSATION_TRANSCRIPT>>>']
+  if (transcript.messages.length === 0) parts.push('No new main-agent conversation messages were supplied for this consultation.')
   transcript.messages.forEach((message, index) => {
     const value = record(message)
     const content = (Array.isArray(value['content']) ? value['content'] as ContentBlock[] : []).filter((block) => block.type !== 'reasoning')
@@ -184,7 +189,36 @@ function isAbort(error: unknown): boolean {
 interface WaitingEnd { promise: Promise<RecordLike>; cancel: () => void }
 
 export class AdvisorSubagentExecutor {
-  constructor(private readonly ctx: Context) {}
+  private readonly injections = new Map<string, AdvisorInjectionCheckpoint>()
+
+  constructor(private readonly ctx: Context, private readonly injectionStore?: AdvisorInjectionStore) {}
+
+  /** The last successfully accepted per-parent-session transcript checkpoint, if any. */
+  async injectedContext(sessionId: string): Promise<AdvisorInjectionCheckpoint | undefined> {
+    if (this.injectionStore !== undefined) {
+      try {
+        const stored = await this.injectionStore.state(sessionId)
+        if (stored !== undefined) {
+          this.injections.set(sessionId, stored)
+          return stored
+        }
+      } catch { /* Fall back to this process's accepted delivery memory. */ }
+    }
+    const found = this.injections.get(sessionId)
+    return found === undefined ? undefined : { ...found, messageIds: [...found.messageIds], toolCallIds: [...found.toolCallIds] }
+  }
+
+  private async rememberInjection(sessionId: string, childId: string, transcript: AdvisorTranscriptProjection): Promise<void> {
+    const previous = this.injections.get(sessionId)
+    const sameChild = previous?.childId === childId
+    const next: AdvisorInjectionCheckpoint = {
+      childId,
+      messageIds: [...new Set([...(sameChild ? previous.messageIds : []), ...(transcript.includedMessageIds ?? [])])],
+      toolCallIds: [...new Set([...(sameChild ? previous.toolCallIds : []), ...(transcript.includedToolCallIds ?? [])])],
+    }
+    this.injections.set(sessionId, next)
+    if (this.injectionStore !== undefined) await this.injectionStore.record(sessionId, next).catch(() => undefined)
+  }
 
   runtime(): AdvisorSubagentRuntime | undefined {
     try {
@@ -253,14 +287,17 @@ export class AdvisorSubagentExecutor {
     const unregister = await registry.register(advisorSubagentPresetDefinition() as unknown as RecordLike)
     try { return await operation() } finally { await unregister().catch(() => undefined) }
   }
-  private async consultExisting(runtime: AdvisorSubagentRuntime, parent: unknown, childId: string, text: string, input: AdvisorSubagentInput, signal: AbortSignal): Promise<AdvisorResult> {
+  private async consultExisting(runtime: AdvisorSubagentRuntime, parent: unknown, parentSessionId: string, childId: string, text: string, input: AdvisorSubagentInput, signal: AbortSignal): Promise<AdvisorResult> {
     const before = this.usage(childId)
     const waiting = this.waitForEnd(childId, signal)
     try {
-      if (runtime.selectModel !== undefined) {
-        await runtime.selectModel(childId, input.route, { kind: 'ancestor', agent: parent }, signal)
-      }
-      await this.withInternalPreset(() => runtime.sendMessage(parent, childId, [{ type: 'text', text }], { signal }))
+      await this.withInternalPreset(async () => {
+        if (runtime.selectModel !== undefined) {
+          await runtime.selectModel(childId, input.route, { kind: 'ancestor', agent: parent }, signal)
+        }
+        await runtime.sendMessage(parent, childId, [{ type: 'text', text }], { signal })
+      })
+      await this.rememberInjection(parentSessionId, childId, input.transcript)
       const info = await waiting.promise
       const after = this.usage(childId)
       const usage = subtractUsage(after, before)
@@ -286,7 +323,7 @@ export class AdvisorSubagentExecutor {
       if (found.length === 1) {
         const child = found[0]!
         if (child['mode'] !== 'continuable') return unavailable(input.route, '同名 advisor 子代理不是可继续的顾问子代理。')
-        return await this.consultExisting(runtime, parent, String(child['id']), text, input, gateway.signal)
+        return await this.consultExisting(runtime, parent, parentSessionId, String(child['id']), text, input, gateway.signal)
       }
       const childId = randomUUID()
       let activation: AdvisorSubagentActivation
@@ -298,6 +335,7 @@ export class AdvisorSubagentExecutor {
           agentOptions: { provider: input.route.provider, model: input.route.model, ...(input.route.reasoningEffort === undefined ? {} : { reasoningEffort: input.route.reasoningEffort }), maxTokens: input.maxTokens },
         }))
       } catch (error) { return unavailable(input.route, error instanceof Error ? error.message : String(error)) }
+      await this.rememberInjection(parentSessionId, childId, input.transcript)
       const result = await activation.result
       const usage = this.usage(childId)
       return this.resultOf(input.route, result.output, result.stopReason, result.diagnostic, usage)

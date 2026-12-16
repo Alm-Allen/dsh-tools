@@ -17,11 +17,12 @@ import {
 import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from './language.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
-import { estimateAdvisorTranscript, projectAdvisorTranscript, type AdvisorTranscriptProjection } from './transcript.ts'
+import { estimateAdvisorTranscript, projectAdvisorTranscript, projectAdvisorTranscriptIncrement, type AdvisorTranscriptProjection } from './transcript.ts'
 import { requestAdvisor, type AdvisorAttemptAccounting, type AdvisorLlm } from './request.ts'
 import { AdvisorUsageLedger } from './usage-ledger.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
+import { AdvisorInjectionStore } from './context-injection-store.ts'
 
 export function describeAdvisorResult(result: AdvisorResult): string {
   const route = result.advisor === undefined ? '' : `\n顾问：${result.advisor.provider}/${result.advisor.model}`
@@ -76,6 +77,22 @@ function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessio
   const id = String(session['id'] ?? record['id'] ?? '')
   const header = session['header']
   return { id, ...(typeof header === 'object' && header !== null ? { header: header as AdvisorSessionHeader } : {}) }
+}
+
+/** The child id carried only by DSH's own continuable-subagent settlement notices. */
+export function advisorSettlementChildIdOf(message: unknown): string | undefined {
+  if (typeof message !== 'object' || message === null) return undefined
+  const source = (message as { source?: unknown }).source
+  if (typeof source !== 'object' || source === null) return undefined
+  const value = source as Record<string, unknown>
+  return value['kind'] === 'subagent-settled' && typeof value['senderSessionId'] === 'string'
+    ? value['senderSessionId']
+    : undefined
+}
+
+/** Remove only DSH's automatic settlement notices for this advisor child. */
+export function withoutAdvisorSettlementMessages<T extends { source?: unknown }>(messages: readonly T[], childId: string): T[] {
+  return messages.filter((message) => advisorSettlementChildIdOf(message) !== childId)
 }
 
 /** The advisor preset has no implicit isolation from globally registered tools. */
@@ -435,10 +452,21 @@ export class AdvisorService {
     const evidence = formatAdvisorEvidence(args.evidence, evidenceTokens)
     const question = evidence === null ? focus : `${focus}\n\n${evidence}`
     const reservedTokens = estimateAdvisorTokens([ADVISOR_SYSTEM_PROMPT, directive, focusDirective, question].join('\n')) + 512
-    const transcript = projectAdvisorTranscript(messages, {
+    const injected = this.subagent?.runtime() === undefined ? undefined : await this.subagent.injectedContext(sessionId)
+    const transcriptOptions = {
       contextTokenBudget, maxTokens: projectionMaxTokens, includeImages: info?.inputModalities?.includes('image') ?? true,
       reservedTokens,
-    })
+    }
+    const transcriptMessages = injected === undefined
+      ? messages
+      : withoutAdvisorSettlementMessages(messages, injected.childId)
+    const transcript = injected === undefined
+      ? projectAdvisorTranscript(transcriptMessages, transcriptOptions)
+      : projectAdvisorTranscriptIncrement(transcriptMessages, {
+          ...transcriptOptions,
+          alreadyInjectedMessageIds: injected.messageIds,
+          alreadyInjectedToolCallIds: injected.toolCallIds,
+        })
     // Persist a conservative reservation before spending. A crash can then only
     // over-charge the conversation, never reopen a budget whose spend was lost.
     const attempts = 2 + state.limits.maxRetries
@@ -478,7 +506,29 @@ export class AdvisorService {
     }
   }
 
+  private readonly consultationQueues = new Map<string, Promise<void>>()
+
+  private async withConsultationLock<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.consultationQueues.get(sessionId) ?? Promise.resolve()
+    const current = previous.catch(() => undefined).then(operation)
+    const settled = current.then(() => undefined, () => undefined)
+    this.consultationQueues.set(sessionId, settled)
+    void settled.finally(() => {
+      if (this.consultationQueues.get(sessionId) === settled) this.consultationQueues.delete(sessionId)
+    })
+    return current
+  }
+
   async consult(args: { question: string; focus?: string; evidence?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
+    const agent = agentInput as AdvisorAgent | undefined
+    const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
+    if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
+      return { status: 'unavailable', advice: '', detail: '顾问需要处于活动状态的智能体会话。' }
+    }
+    return await this.withConsultationLock(sessionId, () => this.consultSession(args, agentInput, signal))
+  }
+
+  private async consultSession(args: { question: string; focus?: string; evidence?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
     const agent = agentInput as AdvisorAgent | undefined
     const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
     if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
@@ -571,7 +621,20 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET),
   }), statePath, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
-  const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config), new AdvisorSubagentExecutor(ctx))
+  const contextInjections = new AdvisorInjectionStore(`${store.filePath}.advisor-context.json`)
+  const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config), new AdvisorSubagentExecutor(ctx, contextInjections))
+  // sendMessage() cold-resumes an idle child with DSH's default parent delivery.
+  // Its automatic subagent-settled notice duplicates the advice we already returned,
+  // so drop only notices from this conversation's advisor before the step admits them.
+  const disposeAdvisorSettlementFilter = ctx.on('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    if (!decision.messages.some((message) => advisorSettlementChildIdOf(message) !== undefined)) return decision
+    const childId = (await contextInjections.state(advisorIdentityOf(payload.agent).id))?.childId
+    if (childId === undefined) return decision
+    const messages = withoutAdvisorSettlementMessages(decision.messages, childId)
+    return messages.length === decision.messages.length ? decision : { ...decision, messages }
+  })
   const visibility = createAdvisorVisibility(store)
   const unmasked = new Map<string, AdvisorAgent>()
   // Tool registries already apply scoped restrictions before they expose a definition,
@@ -793,6 +856,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     disposeRoute()
     disposeCreated()
     disposeDisposed()
+    disposeAdvisorSettlementFilter()
     disposeAdvisorAssemblyFilter()
     for (const active of masked.values()) active.release()
     masked.clear()

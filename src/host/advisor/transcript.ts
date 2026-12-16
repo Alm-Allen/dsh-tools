@@ -5,6 +5,12 @@ export interface AdvisorTranscriptProjection {
   messages: Message[]
   omittedMessages: number
   orphanedToolCalls: number
+  /** Stable ids of original parent messages whose visible content this projection carries. */
+  includedMessageIds?: readonly string[]
+  /** Tool-call ids visible in those messages, including calls from earlier increments. */
+  includedToolCallIds?: readonly string[]
+  /** True when this is an append-only update to an existing advisor conversation. */
+  incremental?: true
 }
 
 const TRIM_HEAD_CHARS = 4_000
@@ -30,6 +36,27 @@ function estimate(message: Message): number {
 /** Conservative input estimate for the projected messages the advisor will receive. */
 export function estimateAdvisorTranscript(messages: readonly Message[]): number {
   return messages.reduce((sum, message) => sum + estimate(message), 0)
+}
+
+function projectionWithIds(
+  input: readonly Message[],
+  messages: Message[],
+  omittedMessages: number,
+  orphanedToolCalls: number,
+  incremental = false,
+): AdvisorTranscriptProjection {
+  const sourceIds = new Set(input.map((message) => String(message.id)))
+  const included = messages.filter((message) => sourceIds.has(String(message.id)))
+  return {
+    messages,
+    omittedMessages,
+    orphanedToolCalls,
+    includedMessageIds: included.map((message) => String(message.id)),
+    includedToolCallIds: included.flatMap((message) => message.content
+      .filter((block) => block.type === 'tool-call')
+      .map((block) => String(block.id))),
+    ...(incremental ? { incremental: true as const } : {}),
+  }
 }
 
 function withoutImages(messages: readonly Message[]): Message[] {
@@ -79,7 +106,7 @@ export function projectAdvisorTranscript(
   const candidates = withoutReasoning(input.filter((message) => message.role !== 'system'))
   const projected = options.includeImages ? [...candidates] : withoutImages(candidates)
   const firstTaskIndex = projected.findIndex((message) => message.role === 'user' && textOf(message).trim() !== '')
-  if (firstTaskIndex < 0) return { messages: projected, omittedMessages: 0, orphanedToolCalls: 0 }
+  if (firstTaskIndex < 0) return projectionWithIds(input, projected, 0, 0)
   // `reservedTokens` is the caller's system prompt outside the transcript; deduct it
   // here or a long evidence attachment silently pushes the request past the window.
   const reserved = Math.max(0, options.reservedTokens ?? 0)
@@ -109,18 +136,81 @@ export function projectAdvisorTranscript(
   }
   // Trimming is the only pass that rewrites a body, so re-check the pairing invariant.
   const trimmed = repairToolPairs(messages)
-  return {
-    messages: trimmed.messages,
-    omittedMessages: projected.length - kept.length,
-    orphanedToolCalls: repaired.orphaned + trimmed.orphaned,
+  return projectionWithIds(input, trimmed.messages, projected.length - kept.length, repaired.orphaned + trimmed.orphaned)
+}
+
+/**
+ * Project only parent messages not covered by an earlier advisor consultation.
+ * Previously supplied tool calls stay visible as known ids so a newly appended
+ * result does not become an orphan merely because its call crossed the boundary.
+ */
+export function projectAdvisorTranscriptIncrement(
+  input: readonly Message[],
+  options: {
+    contextTokenBudget: number
+    maxTokens: number
+    includeImages: boolean
+    reservedTokens?: number
+    alreadyInjectedMessageIds: readonly string[]
+    alreadyInjectedToolCallIds?: readonly string[]
+  },
+): AdvisorTranscriptProjection {
+  const already = new Set(options.alreadyInjectedMessageIds.map(String))
+  const knownCalls = new Set((options.alreadyInjectedToolCallIds ?? []).map(String))
+  const candidates = withoutReasoning(input.filter((message) => message.role !== 'system'))
+  const projected = options.includeImages ? [...candidates] : withoutImages(candidates)
+  const pending = projected.filter((message) => !already.has(String(message.id)))
+  if (pending.length === 0) return projectionWithIds(input, [], 0, 0, true)
+
+  const reserved = Math.max(0, options.reservedTokens ?? 0)
+  const budget = Math.max(1_000, options.contextTokenBudget - options.maxTokens - reserved)
+  const callOwners = new Map<string, number>()
+  pending.forEach((message, index) => {
+    for (const block of message.content) {
+      if (block.type === 'tool-call' && !callOwners.has(String(block.id))) callOwners.set(String(block.id), index)
+    }
+  })
+  const selected = new Set<number>()
+  let spent = 0
+  for (let index = pending.length - 1; index >= 0; index--) {
+    if (selected.has(index)) continue
+    const message = pending[index]!
+    const group = [index]
+    if (message.role === 'tool' && !knownCalls.has(String(message.toolCallId))) {
+      const owner = callOwners.get(String(message.toolCallId))
+      if (owner === undefined) continue
+      if (!selected.has(owner)) group.push(owner)
+    }
+    const cost = group.reduce((sum, item) => sum + estimate(pending[item]!), 0)
+    if (selected.size > 0 && spent + cost > budget) continue
+    for (const item of group) selected.add(item)
+    spent += cost
   }
+  // A malformed-only batch can leave nothing selectable; returning an empty
+  // increment is still safer than forwarding an orphaned result out of context.
+  let messages = pending.filter((_message, index) => selected.has(index))
+  const repaired = repairToolPairs(messages, knownCalls)
+  const budgetCharacters = Math.max(600, Math.floor(budget * 4))
+  messages = repaired.messages.map((message) => trimToBudget(message, budgetCharacters))
+  if (spent > budget) {
+    const share = Math.max(600, Math.floor(budgetCharacters / Math.max(1, messages.length)))
+    messages = messages.map((message) => trimToBudget(message, share))
+  }
+  const trimmed = repairToolPairs(messages, knownCalls)
+  return projectionWithIds(
+    input,
+    trimmed.messages,
+    pending.length - selected.size,
+    repaired.orphaned + trimmed.orphaned,
+    true,
+  )
 }
 
 /**
  * Drop orphaned tool results and answer every orphaned call with an explicit
  * placeholder in one forward pass, keeping cost linear.
  */
-function repairToolPairs(messages: readonly Message[]): { messages: Message[]; orphaned: number } {
+function repairToolPairs(messages: readonly Message[], knownCallIds: ReadonlySet<string> = new Set()): { messages: Message[]; orphaned: number } {
   const callIds = new Set<string>()
   const resultIds = new Set<string>()
   for (const message of messages) {
@@ -132,7 +222,7 @@ function repairToolPairs(messages: readonly Message[]): { messages: Message[]; o
   for (let index = 0; index < messages.length; index++) {
     const message = messages[index]!
     if (message.role === 'tool') {
-      if (callIds.has(String(message.toolCallId))) out.push(message)
+      if (callIds.has(String(message.toolCallId)) || knownCallIds.has(String(message.toolCallId))) out.push(message)
       continue
     }
     out.push(message)
@@ -141,7 +231,7 @@ function repairToolPairs(messages: readonly Message[]): { messages: Message[]; o
     // Placeholders go directly after the call; surviving real results follow on the
     // main loop's next iterations.
     for (const block of calls) {
-      if (block.type !== 'tool-call' || resultIds.has(block.id)) continue
+      if (block.type !== 'tool-call' || resultIds.has(block.id) || knownCallIds.has(String(block.id))) continue
       orphaned += 1
       out.push(createToolResultMessage({
         callId: block.id as never,

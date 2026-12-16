@@ -6,8 +6,9 @@ import { createAssistantMessage, createToolResultMessage, createUserMessage, typ
 import { AdvisorService } from '../src/host/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../src/host/advisor/selection-store.ts'
 import { AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, advisorSubagentPresetDefinition, filterAdvisorSubagentTools, type AdvisorSubagentRuntime } from '../src/host/advisor/subagent.ts'
-import { advisorSubagentToolRestriction, installAdvisorAssemblyToolFilter } from '../src/host/advisor/index.ts'
-import { projectAdvisorTranscript } from '../src/host/advisor/transcript.ts'
+import { advisorSettlementChildIdOf, advisorSubagentToolRestriction, installAdvisorAssemblyToolFilter, withoutAdvisorSettlementMessages } from '../src/host/advisor/index.ts'
+import { AdvisorInjectionStore } from '../src/host/advisor/context-injection-store.ts'
+import { projectAdvisorTranscript, projectAdvisorTranscriptIncrement } from '../src/host/advisor/transcript.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../src/shared/advisor-contracts.ts'
 
 const files: string[] = []
@@ -23,6 +24,7 @@ function subagentHost() {
   const starts: Array<Record<string, unknown>> = []
   const sent: Array<{ targetId: string; content: unknown; }> = []
   const selected: unknown[] = []
+  const selectedWhilePreset: boolean[] = []
   const presetRegistrations: Array<Record<string, unknown>> = []
   let presetActive = false
   const presetRegistry = {
@@ -46,7 +48,12 @@ function subagentHost() {
       queueMicrotask(() => { for (const listener of listeners.get('subagent/end') ?? []) listener({ id: targetId, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'Consider the empty-input case.' }] }) })
       return 'message-id'
     },
-    selectModel: async (...args) => { selected.push(args); return undefined },
+    selectModel: async (...args) => {
+      selected.push(args)
+      selectedWhilePreset.push(presetActive)
+      if (!presetActive) throw new Error('subagent is unavailable without its temporary preset')
+      return undefined
+    },
   }
   const ctx = {
     get: (name: string) => name === 'subagents' ? runtime : name === 'agentPresets' ? presetRegistry : undefined,
@@ -56,7 +63,7 @@ function subagentHost() {
       return () => set.delete(listener)
     },
   }
-  return { ctx, starts, sent, selected, children, presetRegistrations, presetActive: () => presetActive }
+  return { ctx, runtime, starts, sent, selected, selectedWhilePreset, children, presetRegistrations, presetActive: () => presetActive }
 }
 
 function fakeLlm() {
@@ -78,7 +85,7 @@ async function makeService(suffix: string) {
     createToolResultMessage({ callId: 'call-1' as never, content: [{ type: 'text', text: 'file body' }], isError: false }),
   ]
   const agent = { id: 'session-a', session: { id: 'session-a', deriveMessages: () => messages } }
-  return { service, store, host, fake, agent }
+  return { service, store, host, fake, agent, messages }
 }
 
 describe('advisor subagent preset', () => {
@@ -129,6 +136,27 @@ describe('advisor transcript projection', () => {
     expect(transcript.messages.some((message) => message.content.some((block) => block.type === 'reasoning'))).toBe(false)
     expect(Object.hasOwn(transcript, 'sourceSystem')).toBe(false)
   })
+
+  it('projects only previously unsent messages while accepting results for already sent tool calls', () => {
+    const user = createUserMessage({ content: [{ type: 'text', text: 'Review this' }], source: { kind: 'user' } })
+    const assistant = createAssistantMessage({
+      content: [{ type: 'text', text: 'OLD CONTEXT' }, { type: 'tool-call', id: 'call-1' as never, name: 'read', arguments: '{}' }],
+      source: { provider: 'demo', model: 'main' },
+    })
+    const result = createToolResultMessage({ callId: 'call-1' as never, content: [{ type: 'text', text: 'new result' }], isError: false })
+    const options = { contextTokenBudget: 100000, maxTokens: 4096, includeImages: true }
+    const first = projectAdvisorTranscript([user, assistant], options)
+    expect(first.includedToolCallIds).toContain('call-1')
+    const increment = projectAdvisorTranscriptIncrement([user, assistant, result], {
+      ...options,
+      alreadyInjectedMessageIds: first.includedMessageIds ?? [],
+      alreadyInjectedToolCallIds: first.includedToolCallIds ?? [],
+    })
+    expect(increment.incremental).toBe(true)
+    expect(increment.includedMessageIds).toEqual([String(result.id)])
+    expect(JSON.stringify(increment)).not.toContain('OLD CONTEXT')
+    expect(JSON.stringify(increment)).toContain('new result')
+  })
 })
 describe('advisor subagent execution', () => {
   it('uses a fresh named subagent preset and quotes the transcript instead of forwarding message roles', async () => {
@@ -162,8 +190,91 @@ describe('advisor subagent execution', () => {
     expect(host.sent).toHaveLength(1)
     expect(host.sent[0]!.targetId).toBe(String(host.starts[0]!['childId']))
     expect(host.selected).toHaveLength(1)
+    expect(host.selectedWhilePreset).toEqual([true])
     expect((host.selected[0] as unknown[])[1]).toMatchObject({ provider: 'demo', model: 'reviewer-2' })
     expect(host.presetRegistrations).toHaveLength(2)
     expect(host.presetActive()).toBe(false)
+  })
+
+  it('sends only messages appended since the last accepted consultation', async () => {
+    const { service, host, agent, messages } = await makeService('incremental')
+    await service.consult({ question: 'First review' }, agent, new AbortController().signal)
+    expect((host.starts[0]!['prompt'] as Array<{ text: string }>)[0]!.text).toContain('Implement the feature')
+
+    messages.push(createAssistantMessage({
+      content: [{ type: 'text', text: 'NEW-EVIDENCE: the parser now regresses.' }],
+      source: { provider: 'demo', model: 'main' },
+    }))
+    await service.consult({ question: 'Second review' }, agent, new AbortController().signal)
+    const secondText = (host.sent[0]!.content as Array<{ text: string }>)[0]!.text
+    expect(secondText).toContain('INCREMENTAL_UPDATE_OF_MAIN_AGENT_CONVERSATION_TRANSCRIPT')
+    expect(secondText).toContain('NEW-EVIDENCE')
+    expect(secondText).not.toContain('Implement the feature')
+    expect(secondText).not.toContain('file body')
+
+    await service.consult({ question: 'Third review' }, agent, new AbortController().signal)
+    const thirdText = (host.sent[1]!.content as Array<{ text: string }>)[0]!.text
+    expect(thirdText).toContain('No new main-agent conversation messages')
+    expect(thirdText).not.toContain('NEW-EVIDENCE')
+    expect(host.starts).toHaveLength(1)
+  })
+
+  it('serializes concurrent consultations for one parent session under a single advisor', async () => {
+    const { service, host, agent } = await makeService('concurrent')
+    const [first, second] = await Promise.all([
+      service.consult({ question: 'First concurrent review' }, agent, new AbortController().signal),
+      service.consult({ question: 'Second concurrent review' }, agent, new AbortController().signal),
+    ])
+    expect(first.status).toBe('ok')
+    expect(second.status).toBe('ok')
+    expect(host.starts).toHaveLength(1)
+    expect(host.sent).toHaveLength(1)
+  })
+
+  it('does not advance the context checkpoint when the advisor delivery is rejected', async () => {
+    const { service, host, agent, messages } = await makeService('rejected-delivery')
+    await service.consult({ question: 'First review' }, agent, new AbortController().signal)
+    messages.push(createAssistantMessage({ content: [{ type: 'text', text: 'RETRY-EVIDENCE' }], source: { provider: 'demo', model: 'main' } }))
+    const original = host.runtime.sendMessage
+    host.runtime.sendMessage = async () => { throw new Error('not accepted') }
+    const failed = await service.consult({ question: 'Failed review' }, agent, new AbortController().signal)
+    expect(failed.status).toBe('unavailable')
+    host.runtime.sendMessage = original
+    await service.consult({ question: 'Retry review' }, agent, new AbortController().signal)
+    expect((host.sent[0]!.content as Array<{ text: string }>)[0]!.text).toContain('RETRY-EVIDENCE')
+  })
+
+  it('persists only opaque message and tool-call ids for reload-safe incremental delivery', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-injection-${process.pid}-${Date.now()}.json`)
+    files.push(file)
+    const first = new AdvisorInjectionStore(file)
+    await first.record('session-a', { childId: 'advisor-child', messageIds: ['message-1'], toolCallIds: ['call-1'] })
+    const reloaded = new AdvisorInjectionStore(file)
+    expect(await reloaded.state('session-a')).toEqual({ childId: 'advisor-child', messageIds: ['message-1'], toolCallIds: ['call-1'] })
+    const raw = await fs.readFile(file, 'utf8')
+    expect(raw).not.toContain('Implement the feature')
+    expect(raw).not.toContain('file body')
+  })
+
+  it('drops only the advisor settlement notice from later transcript projections', async () => {
+    const { service, host, agent, messages } = await makeService('settlement-filter')
+    await service.consult({ question: 'First review' }, agent, new AbortController().signal)
+    const childId = String(host.starts[0]!['childId'])
+    const notice = (senderSessionId: string) => createUserMessage({
+      content: [{ type: 'text', text: senderSessionId === 'other-child' ? 'OTHER-SUBAGENT-SETTLED' : 'ADVISOR-SETTLED-NOTICE' }],
+      source: { kind: 'subagent-settled', form: 'notice', summary: 'settled', senderSessionId },
+    } as never)
+    const otherNotice = notice('other-child')
+    const advisorNotice = notice(childId)
+    messages.push(otherNotice)
+    messages.push(advisorNotice)
+    expect(advisorSettlementChildIdOf(advisorNotice)).toBe(childId)
+    expect(advisorSettlementChildIdOf(createUserMessage({ content: [{ type: 'text', text: 'not a notice' }], source: { kind: 'user' } }))).toBeUndefined()
+    expect(withoutAdvisorSettlementMessages([otherNotice, advisorNotice], childId)).toEqual([otherNotice])
+
+    await service.consult({ question: 'Second review' }, agent, new AbortController().signal)
+    const text = (host.sent[0]!.content as Array<{ text: string }>)[0]!.text
+    expect(text).not.toContain('ADVISOR-SETTLED-NOTICE')
+    expect(text).toContain('OTHER-SUBAGENT-SETTLED')
   })
 })
