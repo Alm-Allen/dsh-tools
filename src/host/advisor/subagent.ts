@@ -50,7 +50,6 @@ export interface AdvisorSubagentInput {
   language: ProgressUpdateLanguage
   transcript: AdvisorTranscriptProjection
   route: AdvisorRoute
-  maxTokens: number
   timeoutMs: number
 }
 
@@ -332,7 +331,10 @@ export class AdvisorSubagentExecutor {
           provider: 'spawn', parent, agentPreset: ADVISOR_SUBAGENT_PRESET, name: ADVISOR_SUBAGENT_NAME,
           label: ADVISOR_SUBAGENT_LABEL, prompt: [{ type: 'text', text }], delivery: 'caller',
           childId, signal: gateway.signal,
-          agentOptions: { provider: input.route.provider, model: input.route.model, ...(input.route.reasoningEffort === undefined ? {} : { reasoningEffort: input.route.reasoningEffort }), maxTokens: input.maxTokens },
+          agentOptions: {
+            provider: input.route.provider, model: input.route.model,
+            ...(input.route.reasoningEffort === undefined ? {} : { reasoningEffort: input.route.reasoningEffort }),
+          },
         }))
       } catch (error) { return unavailable(input.route, error instanceof Error ? error.message : String(error)) }
       await this.rememberInjection(parentSessionId, childId, input.transcript)

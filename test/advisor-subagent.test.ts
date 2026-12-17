@@ -9,13 +9,12 @@ import { AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, advisorSubage
 import { advisorSettlementChildIdOf, advisorSubagentToolRestriction, installAdvisorAssemblyToolFilter, withoutAdvisorSettlementMessages } from '../src/host/advisor/index.ts'
 import { AdvisorInjectionStore } from '../src/host/advisor/context-injection-store.ts'
 import { projectAdvisorTranscript, projectAdvisorTranscriptIncrement } from '../src/host/advisor/transcript.ts'
-import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../src/shared/advisor-contracts.ts'
 
 const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
 
 function defaults(): AdvisorDefaults {
-  return { selection: null, maxTokens: 4096, timeoutMs: 540000, maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET }
+  return { selection: null, timeoutMs: 540000, maxRetries: 1 }
 }
 
 function subagentHost() {
@@ -168,6 +167,7 @@ describe('advisor subagent execution', () => {
     expect(host.starts).toHaveLength(1)
     const spec = host.starts[0]!
     expect(spec).toMatchObject({ provider: 'spawn', agentPreset: 'dsh-tools-advisor', name: 'advisor', label: '顾问', delivery: 'caller' })
+    expect(spec['agentOptions']).not.toHaveProperty('maxTokens')
     expect(spec).not.toHaveProperty('messages')
     const prompt = (spec['prompt'] as Array<{ text: string }>)[0]!.text
     expect(prompt).toContain('HUMAN USER MESSAGE')

@@ -18,10 +18,9 @@
 | `advisorDefaultEnabled` | `false` | 新 Session 是否默认开启顾问；模型菜单可按 Session 覆盖 |
 | `advisorProvider` / `advisorModel` | 空 | 新 Session 的默认顾问线路与模型 |
 | `advisorReasoningEffort` | `auto` | 顾问推理等级 |
-| `advisorMaxTokens` | `4096` | 顾问单次回复上限 |
 | `advisorTimeoutMs` | `540000` | 顾问单次咨询总超时 |
-| `advisorContextTokenBudget` | `100000` | 投影给顾问的对话预算 |
-| `advisorSessionTokenBudget` | `1000000` | 单对话累计顾问 token 上限，`0` 不限 |
+
+顾问没有可配置的 Token 限额：不设累计额度、单次回复上限或上下文预算，请求使用所选模型自身的上下文窗口与默认输出设置。
 
 在 **设置 → 插件 → 工具箱 → 配置** 里可以打开「默认开启精简思考」和「默认开启顾问」两个开关（都默认关闭），也可以按供应商查看当前模型目录，并勾选精简思考对哪些模型生效。列表来自当前模型选择器，包含已启用线路的模型；默认全部生效。
 在某个 Session 的模型菜单里拨动过精简思考开关后，该 Session 以自己保存的选择为准；之后再改变插件页的默认开关不会改写它。Session 开关不继承到子会话（例如子智能体）。

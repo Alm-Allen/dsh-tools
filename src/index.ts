@@ -1,6 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from './shared/advisor-contracts.ts'
 import { installAdvisor } from './host/advisor/index.ts'
 import { installReasoningSeed, resolveReasoningSeedEnabled } from './host/seed/reasoning-seed.ts'
 import { ReasoningSeedSessionStore } from './host/seed/session-store.ts'
@@ -16,11 +15,8 @@ export interface Config {
   advisorProvider?: Volatile<string>
   advisorModel?: Volatile<string>
   advisorReasoningEffort?: Volatile<string>
-  advisorMaxTokens?: Volatile<number>
   advisorTimeoutMs?: Volatile<number>
   advisorMaxRetries?: Volatile<number>
-  advisorContextTokenBudget?: Volatile<number>
-  advisorSessionTokenBudget?: Volatile<number>
   advisorLanguage?: Volatile<'auto' | 'zh' | 'en' | 'ru'>
 }
 
@@ -32,11 +28,8 @@ export interface ConfigInput {
   advisorProvider?: string
   advisorModel?: string
   advisorReasoningEffort?: string
-  advisorMaxTokens?: number
   advisorTimeoutMs?: number
   advisorMaxRetries?: number
-  advisorContextTokenBudget?: number
-  advisorSessionTokenBudget?: number
   advisorLanguage?: 'auto' | 'zh' | 'en' | 'ru'
 }
 
@@ -55,16 +48,10 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('新对话的默认顾问模型。'),
   advisorReasoningEffort: z.string().default('auto').volatile()
     .description('顾问推理强度；auto 使用模型默认值。'),
-  advisorMaxTokens: z.number().min(256).max(32768).step(1).default(4096).volatile()
-    .description('顾问单次回复的最大 token 数。'),
   advisorTimeoutMs: z.number().min(1000).max(540000).step(1).default(540000).volatile()
     .description('顾问单次咨询的总超时毫秒数。'),
   advisorMaxRetries: z.number().min(0).max(3).step(1).default(1).volatile()
     .description('顾问遇到临时错误时的最大追加重试次数。'),
-  advisorContextTokenBudget: z.number().min(8000).max(1000000).step(1).default(100000).volatile()
-    .description('转发给顾问的对话上下文预算。'),
-  advisorSessionTokenBudget: z.number().min(0).max(10000000).step(1).default(ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET).volatile()
-    .description('单个对话累计可消耗的顾问 token 上限；0 表示不限制。'),
   advisorLanguage: z.union([z.const('auto'), z.const('zh'), z.const('en'), z.const('ru')]).default('auto').volatile()
     .description('顾问评语语言；auto 跟随当前对话。'),
 })

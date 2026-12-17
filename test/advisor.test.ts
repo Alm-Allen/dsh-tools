@@ -5,13 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { AdvisorService } from '../src/host/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../src/host/advisor/selection-store.ts'
-import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../src/shared/advisor-contracts.ts'
 
 const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
 
 function defaults(): AdvisorDefaults {
-  return { enabled: false, selection: null, maxTokens: 4096, timeoutMs: 540000, maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET }
+  return { enabled: false, selection: null, timeoutMs: 540000, maxRetries: 1 }
 }
 
 describe('advisor state store', () => {
@@ -22,6 +21,7 @@ describe('advisor state store', () => {
     const initial = await store.state('session-a')
     expect(initial.enabled).toBe(false)
     expect(initial.selection).toBeNull()
+    expect(initial.limits).toEqual({ timeoutMs: 540000, maxRetries: 1 })
     const updated = await store.update('session-a', { enabled: true, selection: { provider: 'demo', model: 'reviewer' } })
     expect(updated.enabled).toBe(true)
     expect(updated.selection).toEqual({ provider: 'demo', model: 'reviewer' })
@@ -99,6 +99,7 @@ describe('advisor state store', () => {
     const result = await service.consult({ question: 'Check completeness', focus: 'completion' }, agent, new AbortController().signal)
     expect(result.status).toBe('ok')
     expect(result.advice).toContain('completion criteria')
+    expect(request).not.toHaveProperty('maxTokens')
     expect(request).toMatchObject({ provider: 'demo', model: 'reviewer', reasoningEffort: 'high', purpose: 'advisor', tools: [] })
     expect(request?.system).toContain('You are a read-only advisor subagent')
     expect(request?.system).toContain('Output contract')

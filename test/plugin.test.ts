@@ -41,6 +41,13 @@ describe('dsh-tools host entry', () => {
     expect(Config({}).advisorDefaultEnabled?.get()).toBe(false)
   })
 
+  it('does not offer advisor token limit settings', () => {
+    const keys = Object.keys(Config({}))
+    expect(keys).not.toContain('advisorSessionTokenBudget')
+    expect(keys).not.toContain('advisorMaxTokens')
+    expect(keys).not.toContain('advisorContextTokenBudget')
+  })
+
   it('does not gate loading with DSH version declarations', () => {
     const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       engines?: Record<string, string>

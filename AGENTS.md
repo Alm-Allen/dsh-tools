@@ -18,7 +18,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | 顾问系统提示、工具描述 | `src/host/advisor/prompt.ts` |
 | 顾问子代理执行、专用预设、转录引用 | `src/host/advisor/subagent.ts` |
 | 顾问请求、超时、重试与用量 | `src/host/advisor/request.ts`、`src/host/advisor/index.ts` |
-| 顾问 Session 状态、历史与持久化 | `src/host/advisor/selection-store.ts`、`src/host/advisor/usage-ledger.ts` |
+| 顾问 Session 状态、历史与持久化 | `src/host/advisor/selection-store.ts` |
 | 顾问工具契约与路由常量 | `src/shared/advisor-contracts.ts` |
 | 客户端插槽注册 | `src/client/index.tsx` |
 | 插件页文档隐藏 | `src/client/plugin-settings.ts` |
@@ -54,7 +54,6 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 顾问工具白名单固定在 `advisorSubagentAllowedToolNames()`：`read`、`read_image`、`glob`、`grep`、`web_search`、`web_fetch`、终端和只用于顾问文档的 `apply_patch`；不要启用 `write` / `edit`。全局注册工具会通过 own scope 注入漏进来，所以 `advisorSubagentToolRestriction()` 的 allow-only 限制、装配后的 `filterAdvisorSubagentTools` 过滤和 `tools.guard` 三处都必须保留。
 - 顾问开关按 Session 覆盖，不继承祖先会话；没有显式选择时使用插件配置的「默认开启顾问」开关（默认关闭）。开启后才会把该对话、截断后的工具结果和支持的图片发给顾问模型，并产生独立用量。
 - 状态修改必须走 `isSameOriginMutation`；不要把凭据、原始 token 或未脱敏的上游错误写进浏览器 DTO。
-- 用量预留在真正发请求之前完成；崩溃时只能多记，不能把已经花掉的额度丢掉。
 - 顾问历史最多 8 条，建议截到 6000 字符，问题和详情各 1000 字符；不要把完整对话投影或 `evidence` 写入状态文件。
 
 ### 精简思考

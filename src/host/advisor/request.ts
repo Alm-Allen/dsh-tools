@@ -17,13 +17,6 @@ export interface AdvisorLlm {
   }>
 }
 
-export interface AdvisorAttemptAccounting {
-  /** Model streams whose request may already have reached the provider. */
-  started: number
-  /** Output ceilings for started attempts that never reported usage. */
-  missingMaxTokens: number[]
-}
-
 /**
  * The advisor's own usage, with absent counters omitted rather than set to
  * `undefined`: an undefined member would overwrite a real cache figure downstream.
@@ -54,15 +47,6 @@ function addUsage(total: TokenUsage | undefined, next: TokenUsage | undefined): 
   }
 }
 
-function spentTokens(usage: TokenUsage | undefined): number {
-  if (usage === undefined) return 0
-  return usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-}
-
-function retryBudgetExhausted(usage: TokenUsage | undefined, budget: number | undefined): boolean {
-  return budget !== undefined && usage !== undefined && spentTokens(usage) >= budget
-}
-
 function retryable(error: unknown): boolean {
   const value = error as { code?: unknown; status?: unknown } | undefined
   return value?.status === 429 || (typeof value?.status === 'number' && value.status >= 500)
@@ -89,10 +73,6 @@ export async function requestAdvisor(options: {
   llm: AdvisorLlm
   route: AdvisorRoute
   transcript: AdvisorTranscriptProjection
-  maxTokens: number
-  retryMaxTokens?: number
-  /** Remaining conversation budget; an empty first attempt never retries past it. */
-  retryTokenBudget?: number
   timeoutMs: number
   maxRetries: number
   sessionId: GenerateOptions['sessionId']
@@ -100,12 +80,8 @@ export async function requestAdvisor(options: {
   focus?: AdvisorFocus
   signal: AbortSignal
   language?: ProgressUpdateLanguage
-  onAccounting?: (accounting: AdvisorAttemptAccounting) => void
 }): Promise<AdvisorResult> {
-  const accounting: AdvisorAttemptAccounting = { started: 0, missingMaxTokens: [] }
-  const report = () => options.onAccounting?.({ started: accounting.started, missingMaxTokens: [...accounting.missingMaxTokens] })
   if (options.signal.aborted) {
-    report()
     return { status: 'cancelled', advice: '', advisor: options.route, detail: 'Advisor consultation was cancelled.' }
   }
   const controller = new AbortController()
@@ -131,17 +107,12 @@ export async function requestAdvisor(options: {
         const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, ...gaps, ADVISOR_OUTPUT_CONTRACT]
           .filter(Boolean).join('\n\n')
         const retryingEmpty = emptyRetryUsed
-        const attemptMaxTokens = retryingEmpty ? options.retryMaxTokens ?? options.maxTokens : options.maxTokens
-        accounting.started += 1
-        accounting.missingMaxTokens.push(attemptMaxTokens)
-        let usageReported = false
         const stream = options.llm.stream({
           provider: options.route.provider, model: options.route.model,
           reasoningEffort: (retryingEmpty && options.route.reasoningEffort !== undefined
             ? 'low'
             : options.route.reasoningEffort) as GenerateOptions['reasoningEffort'],
           system, messages: options.transcript.messages, tools: [],
-          maxTokens: attemptMaxTokens,
           signal: controller.signal, sessionId: options.sessionId, purpose: 'advisor',
         })
         for await (const chunk of stream) {
@@ -149,12 +120,6 @@ export async function requestAdvisor(options: {
           else if (chunk.type === 'block-end' && chunk.block.type === 'text') blocks.push(chunk.block.text)
           else if (chunk.type === 'usage') usage = chunk.usage
           else if (chunk.type === 'finish') {
-            // Usage is trusted only at a terminal finish; a stream cut after a
-            // partial counter keeps its conservative reservation.
-            if (!usageReported) {
-              usageReported = true
-              accounting.missingMaxTokens.pop()
-            }
             finishKind = chunk.reason.kind
             if (chunk.reason.kind === 'error') throw Object.assign(new Error(chunk.reason.failure.message), chunk.reason.failure)
             if (chunk.reason.kind === 'aborted') throw Object.assign(new Error(chunk.reason.failure.message), chunk.reason.failure)
@@ -169,14 +134,6 @@ export async function requestAdvisor(options: {
         const spent = usageOf(totalUsage)
         if (advice === '') {
           if (!emptyRetryUsed) {
-            if (retryBudgetExhausted(totalUsage, options.retryTokenBudget)) {
-              return {
-                status: 'empty-output', advice, advisor: options.route,
-                detail: emptyOutputDetail(emptyFailures, true),
-                ...(spent === undefined ? {} : { usage: spent }),
-                omittedMessages: options.transcript.omittedMessages,
-              }
-            }
             emptyRetryUsed = true
             continue
           }
@@ -202,15 +159,6 @@ export async function requestAdvisor(options: {
           break
         }
         if (empty && !emptyRetryUsed) {
-          const spent = usageOf(totalUsage)
-          if (retryBudgetExhausted(totalUsage, options.retryTokenBudget)) {
-            return {
-              status: 'empty-output', advice: '', advisor: options.route,
-              detail: emptyOutputDetail(emptyFailures, true),
-              ...(spent === undefined ? {} : { usage: spent }),
-              omittedMessages: options.transcript.omittedMessages,
-            }
-          }
           emptyRetryUsed = true
           emptyFailures.push(detailOf(error))
           continue
@@ -252,14 +200,11 @@ export async function requestAdvisor(options: {
   } finally {
     clearTimeout(timer)
     options.signal.removeEventListener('abort', abort)
-    report()
   }
 }
 
-function emptyOutputDetail(failures: readonly string[], retrySkipped = false): string {
+function emptyOutputDetail(failures: readonly string[]): string {
   const attempts = failures.length === 0 ? '' : ` Attempt failures: ${failures.join(' | ')}`
-  const retry = retrySkipped
-    ? 'The retry was skipped because the first attempt exhausted the remaining conversation advisor budget.'
-    : 'The advisor returned no visible answer after one retry; its output may have been consumed by reasoning.'
-  return `${retry}${attempts} Raise the advisor output limit or choose a model or reasoning effort that leaves room for the answer.`
+  const retry = 'The advisor returned no visible answer after one retry; its output may have been consumed by reasoning.'
+  return `${retry}${attempts} Choose a model or reasoning effort that leaves room for the answer.`
 }

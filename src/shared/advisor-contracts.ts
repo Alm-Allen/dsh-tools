@@ -6,9 +6,6 @@ export const ADVISOR_STATE_PATH = '/api/dsh-tools/advisor/state'
  */
 export const ADVISOR_DEFAULT_TIMEOUT_MS = 540_000
 export const ADVISOR_TOOL_TIMEOUT_MS = 600_000
-export const ADVISOR_DEFAULT_MAX_TOKENS = 4_096
-export const ADVISOR_DEFAULT_CONTEXT_TOKENS = 100_000
-export const ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET = 1_000_000
 
 export type AdvisorFocus = 'plan' | 'stuck' | 'direction' | 'completion' | 'other'
 export interface AdvisorRoute {
@@ -17,11 +14,8 @@ export interface AdvisorRoute {
   reasoningEffort?: string
 }
 export interface AdvisorLimits {
-  maxTokens: number
   timeoutMs: number
   maxRetries: number
-  contextTokenBudget: number
-  sessionTokenBudget: number
 }
 export interface AdvisorUsage {
   inputTokens: number
@@ -36,13 +30,12 @@ export interface AdvisorStateDto {
   selection: AdvisorRoute | null
   defaultSelection: AdvisorRoute | null
   limits: AdvisorLimits
-  usage: AdvisorUsage
   /** Newest consultations first; retained in the state DTO. */
   consultations: AdvisorConsultation[]
   /** The consultation currently waiting on the advisor model, if any. */
   activeConsultation: AdvisorActiveConsultation | null
 }
-export type AdvisorResultStatus = 'ok' | 'truncated' | 'declined' | 'empty-output' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled' | 'budget-exhausted'
+export type AdvisorResultStatus = 'ok' | 'truncated' | 'declined' | 'empty-output' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled'
 export interface AdvisorTokenUsage {
   inputTokens?: number
   outputTokens?: number
