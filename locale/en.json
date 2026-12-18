@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Toolbox",
-    "description": "Configure condensed reasoning and an advisor from the model menu, with the consult_advisor tool backed by an independent subagent.",
+    "description": "Optimize prompts in the composer with one-click undo. Configure condensed reasoning and an independent advisor subagent from the model menu.",
     "detail": "docs/DETAIL.md"
   }
 }

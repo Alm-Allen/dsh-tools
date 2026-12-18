@@ -1,7 +1,7 @@
 export const CONSULT_ADVISOR_TOOL_NAME = 'consult_advisor'
 export const ADVISOR_STATE_PATH = '/api/dsh-tools/advisor/state'
 /**
- * 默认预算 9 分钟：PTC 外层硬顶 600 秒，留 60 秒收尾，避免顾问返回时
+ * 默认超时 9 分钟：PTC 外层硬顶 600 秒，留 60 秒收尾，避免顾问返回时
  * 被外层取消。
  */
 export const ADVISOR_DEFAULT_TIMEOUT_MS = 540_000
@@ -65,6 +65,5 @@ export interface AdvisorResult {
   advice: string
   advisor?: AdvisorRoute
   usage?: AdvisorTokenUsage
-  omittedMessages?: number
   detail?: string
 }

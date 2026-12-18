@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "工具箱",
-    "description": "在模型菜单里配置精简思考与顾问，提供 consult_advisor 工具；顾问由独立子代理执行。",
+    "description": "在输入框一键优化提示词并可撤销，在模型菜单配置精简思考与独立顾问子代理。",
     "detail": "docs/DETAIL.md"
   }
 }

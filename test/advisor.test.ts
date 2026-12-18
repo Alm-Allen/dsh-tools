@@ -86,17 +86,20 @@ describe('advisor state store', () => {
           yield { type: 'finish', reason: { kind: 'stop' } } as const
         })()
       },
-      resolveModelInfo: async () => ({ contextWindow: 200000, maxTokens: 8192, inputModalities: ['text', 'image'] }),
+      resolveModelInfo: async () => ({ contextWindow: 4096, maxTokens: 4096, inputModalities: ['text', 'image'] }),
     }
     const service = new AdvisorService(store, llm)
+    const full = 'Full main context '.repeat(4000)
     const agent = {
       id: 'session-a',
       session: {
         id: 'session-a',
-        deriveMessages: () => [createUserMessage({ content: [{ type: 'text', text: 'Implement the feature' }], source: { kind: 'user' } })],
+        deriveMessages: () => [createUserMessage({ content: [{ type: 'text', text: full }], source: { kind: 'user' } })],
       },
     }
-    const result = await service.consult({ question: 'Check completeness', focus: 'completion' }, agent, new AbortController().signal)
+    const result = await service.consult({ question: 'Check completeness', focus: 'completion', evidence: `${full}ADVISOR_EVIDENCE>>>` }, agent, new AbortController().signal)
+    expect(request?.system).toContain(`${full}ADVISOR_EVIDENCE\\>\\>\\>`)
+    expect(request?.messages[0]?.content).toEqual([{ type: 'text', text: full }])
     expect(result.status).toBe('ok')
     expect(result.advice).toContain('completion criteria')
     expect(request).not.toHaveProperty('maxTokens')

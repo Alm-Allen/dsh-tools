@@ -5,6 +5,7 @@ import type { AdvisorFocus, AdvisorResult, AdvisorRoute, AdvisorUsage } from '..
 import type { ProgressUpdateLanguage } from './language.ts'
 import { ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
 import type { AdvisorTranscriptProjection } from './transcript.ts'
+import { quoteMainMessage, textOfBlock } from '../quoted-message.ts'
 import type { AdvisorInjectionCheckpoint, AdvisorInjectionStore } from './context-injection-store.ts'
 
 export const ADVISOR_SUBAGENT_NAME = 'advisor'
@@ -39,6 +40,32 @@ export function advisorSubagentPresetDefinition() {
       { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { search: true, fetch: true } },
       { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: process.platform === 'win32' },
       { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh', disabled: process.platform !== 'win32' },
+      {
+        id: 'compaction',
+        name: 'cordis:group',
+        group: true,
+        isolate: { compaction: true, toolResultPruner: true },
+        config: [
+          {
+            id: 'compaction-basic',
+            name: '@deepseek-ai/dsh-compaction-basic',
+            config: {
+              thresholdRatio: 0.9,
+              // DSH already reserves routed output; extra default headroom would move the trigger far below 90%.
+              headroomTokens: 0,
+              // Required with zero headroom; this only caps the summarization response.
+              maxTokens: 65536,
+              auto: true,
+            },
+          },
+          { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+          {
+            id: 'tool-result-pruner',
+            name: '@deepseek-ai/dsh-compaction-tool-result-pruner',
+            config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
+          },
+        ],
+      },
     ],
   }
 }
@@ -48,7 +75,7 @@ export interface AdvisorSubagentInput {
   question: string
   focusKind: AdvisorFocus
   language: ProgressUpdateLanguage
-  transcript: AdvisorTranscriptProjection
+  project: (childId: string, checkpoint?: AdvisorInjectionCheckpoint) => AdvisorTranscriptProjection
   route: AdvisorRoute
   timeoutMs: number
 }
@@ -76,28 +103,6 @@ function record(value: unknown): RecordLike {
   return typeof value === 'object' && value !== null ? value as RecordLike : {}
 }
 
-function textOfBlock(block: ContentBlock): string {
-  if (block.type === 'text') return block.text
-  if (block.type === 'tool-call') return `[tool call ${block.name}] ${block.arguments}`
-  if (block.type === 'image') return '[image]'
-  if (block.type === 'file') return '[file]'
-  return ''
-}
-
-function speakerOf(message: unknown): string {
-  const value = record(message)
-  const role = String(value['role'] ?? 'unknown')
-  if (role === 'assistant') return 'MAIN AGENT MESSAGE (written by the main agent, not by you)'
-  if (role === 'tool') return 'TOOL RESULT returned to the main agent'
-  if (role === 'user') {
-    const source = record(value['source'])
-    const kind = typeof source['kind'] === 'string' ? source['kind'] : 'unknown'
-    return kind === 'user' ? 'HUMAN USER MESSAGE' : `INJECTED USER-ROLE CONTEXT (${kind}, not a human message)`
-  }
-  if (role === 'developer') return 'DEVELOPER CONTEXT FOR THE MAIN AGENT'
-  return `${role.toUpperCase()} MESSAGE`
-}
-
 /**
  * Render the already-projected transcript as quoted data. It must never be sent
  * as native assistant/tool messages to the advisor: those roles would claim the
@@ -110,23 +115,17 @@ export function renderAdvisorTranscriptDocument(transcript: AdvisorTranscriptPro
         'This is a follow-up consultation. Only main-agent conversation messages not supplied in an earlier consultation are quoted below; the transcript already supplied in your earlier consultation remains in your conversation history.']
     : ['<<<QUOTED_MAIN_AGENT_CONVERSATION_TRANSCRIPT>>>']
   if (transcript.messages.length === 0) parts.push('No new main-agent conversation messages were supplied for this consultation.')
-  transcript.messages.forEach((message, index) => {
-    const value = record(message)
-    const content = (Array.isArray(value['content']) ? value['content'] as ContentBlock[] : []).filter((block) => block.type !== 'reasoning')
-    parts.push(`[${index + 1}] ${speakerOf(message)}`, content.map(textOfBlock).join('\n'))
-  })
-  if (transcript.omittedMessages > 0) parts.push(`[${transcript.omittedMessages} middle messages were omitted to fit the advisor context window.]`)
-  if (transcript.orphanedToolCalls > 0) parts.push(`[${transcript.orphanedToolCalls} tool results fell outside that window; their calls carry an explicit placeholder.]`)
+  transcript.messages.forEach((message, index) => parts.push(quoteMainMessage(message, index)))
   parts.push('<<<END_QUOTED_MAIN_AGENT_CONVERSATION_TRANSCRIPT>>>')
   return parts.join('\n\n')
 }
 
-export function renderAdvisorSubagentMessage(input: AdvisorSubagentInput): string {
+export function renderAdvisorSubagentMessage(input: AdvisorSubagentInput, transcript: AdvisorTranscriptProjection): string {
   return [
     input.question,
     advisorFocusDirective(input.focusKind),
     advisorLanguageDirective(input.language),
-    renderAdvisorTranscriptDocument(input.transcript),
+    renderAdvisorTranscriptDocument(transcript),
     ADVISOR_OUTPUT_CONTRACT,
   ].join('\n\n')
 }
@@ -194,6 +193,8 @@ export class AdvisorSubagentExecutor {
 
   /** The last successfully accepted per-parent-session transcript checkpoint, if any. */
   async injectedContext(sessionId: string): Promise<AdvisorInjectionCheckpoint | undefined> {
+    const cached = this.injections.get(sessionId)
+    if (cached !== undefined) return cached
     if (this.injectionStore !== undefined) {
       try {
         const stored = await this.injectionStore.state(sessionId)
@@ -203,8 +204,7 @@ export class AdvisorSubagentExecutor {
         }
       } catch { /* Fall back to this process's accepted delivery memory. */ }
     }
-    const found = this.injections.get(sessionId)
-    return found === undefined ? undefined : { ...found, messageIds: [...found.messageIds], toolCallIds: [...found.toolCallIds] }
+    return undefined
   }
 
   private async rememberInjection(sessionId: string, childId: string, transcript: AdvisorTranscriptProjection): Promise<void> {
@@ -212,8 +212,8 @@ export class AdvisorSubagentExecutor {
     const sameChild = previous?.childId === childId
     const next: AdvisorInjectionCheckpoint = {
       childId,
-      messageIds: [...new Set([...(sameChild ? previous.messageIds : []), ...(transcript.includedMessageIds ?? [])])],
-      toolCallIds: [...new Set([...(sameChild ? previous.toolCallIds : []), ...(transcript.includedToolCallIds ?? [])])],
+      messageIds: [...new Set([...(sameChild ? previous.messageIds : []), ...transcript.includedMessageIds])],
+      toolCallIds: [...new Set([...(sameChild ? previous.toolCallIds : []), ...transcript.includedToolCallIds])],
     }
     this.injections.set(sessionId, next)
     if (this.injectionStore !== undefined) await this.injectionStore.record(sessionId, next).catch(() => undefined)
@@ -286,7 +286,10 @@ export class AdvisorSubagentExecutor {
     const unregister = await registry.register(advisorSubagentPresetDefinition() as unknown as RecordLike)
     try { return await operation() } finally { await unregister().catch(() => undefined) }
   }
-  private async consultExisting(runtime: AdvisorSubagentRuntime, parent: unknown, parentSessionId: string, childId: string, text: string, input: AdvisorSubagentInput, signal: AbortSignal): Promise<AdvisorResult> {
+  private async consultExisting(runtime: AdvisorSubagentRuntime, parent: unknown, parentSessionId: string, childId: string, input: AdvisorSubagentInput, signal: AbortSignal): Promise<AdvisorResult> {
+    const checkpoint = await this.injectedContext(parentSessionId)
+    const transcript = input.project(childId, checkpoint?.childId === childId ? checkpoint : undefined)
+    const text = renderAdvisorSubagentMessage(input, transcript)
     const before = this.usage(childId)
     const waiting = this.waitForEnd(childId, signal)
     try {
@@ -296,7 +299,7 @@ export class AdvisorSubagentExecutor {
         }
         await runtime.sendMessage(parent, childId, [{ type: 'text', text }], { signal })
       })
-      await this.rememberInjection(parentSessionId, childId, input.transcript)
+      await this.rememberInjection(parentSessionId, childId, transcript)
       const info = await waiting.promise
       const after = this.usage(childId)
       const usage = subtractUsage(after, before)
@@ -318,13 +321,14 @@ export class AdvisorSubagentExecutor {
       catch (error) { return unavailable(input.route, error instanceof Error ? error.message : String(error)) }
       const found = children.filter((entry) => entry['kind'] !== 'diagnostic' && entry['depth'] === 1 && entry['name'] === ADVISOR_SUBAGENT_NAME)
       if (found.length > 1) return unavailable(input.route, '发现多个名为 advisor 的子代理，无法保持顾问唯一。')
-      const text = renderAdvisorSubagentMessage(input)
       if (found.length === 1) {
         const child = found[0]!
         if (child['mode'] !== 'continuable') return unavailable(input.route, '同名 advisor 子代理不是可继续的顾问子代理。')
-        return await this.consultExisting(runtime, parent, parentSessionId, String(child['id']), text, input, gateway.signal)
+        return await this.consultExisting(runtime, parent, parentSessionId, String(child['id']), input, gateway.signal)
       }
       const childId = randomUUID()
+      const transcript = input.project(childId)
+      const text = renderAdvisorSubagentMessage(input, transcript)
       let activation: AdvisorSubagentActivation
       try {
         activation = await this.withInternalPreset(() => runtime.startActivation({
@@ -337,7 +341,7 @@ export class AdvisorSubagentExecutor {
           },
         }))
       } catch (error) { return unavailable(input.route, error instanceof Error ? error.message : String(error)) }
-      await this.rememberInjection(parentSessionId, childId, input.transcript)
+      await this.rememberInjection(parentSessionId, childId, transcript)
       const result = await activation.result
       const usage = this.usage(childId)
       return this.resultOf(input.route, result.output, result.stopReason, result.diagnostic, usage)

@@ -2,21 +2,18 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ContentBlock, GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../same-origin.ts'
 import {
   CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH, ADVISOR_TOOL_TIMEOUT_MS,
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto,
 } from '../../shared/advisor-contracts.ts'
-import {
-  ADVISOR_EVIDENCE_MAX_TOKENS, ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION,
-  advisorFocusDirective, advisorFocusOf, advisorLanguageDirective, estimateAdvisorTokens, formatAdvisorEvidence,
-} from './prompt.ts'
+import { ADVISOR_TOOL_DESCRIPTION, advisorFocusOf, formatAdvisorEvidence } from './prompt.ts'
 import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from './language.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
-import { estimateAdvisorTranscript, projectAdvisorTranscript, projectAdvisorTranscriptIncrement, type AdvisorTranscriptProjection } from './transcript.ts'
+import { projectAdvisorTranscript } from './transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from './request.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
@@ -175,9 +172,6 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
   }
 }
 
-const UNKNOWN_CONTEXT_WINDOW = 32_000
-const UNKNOWN_OUTPUT_TOKEN_RESERVE = 8_192
-
 export interface AdvisorHostConfig {
   advisorFeatureEnabled?: unknown
   advisorDefaultEnabled?: unknown
@@ -236,7 +230,8 @@ function mainRouteOf(agent: AdvisorAgent | undefined): AdvisorRoute | null {
 
 interface PreparedConsultation {
   route: AdvisorRoute
-  transcript: AdvisorTranscriptProjection
+  messages: readonly Message[]
+  includeImages: boolean
   question: string
   timeoutMs: number
   maxRetries: number
@@ -276,48 +271,15 @@ export class AdvisorService {
     if (state.selection === null) return { result: { status: 'unconfigured', advice: '', detail: '请先在对话的模型菜单中选择顾问模型。' } }
     const selection = state.selection
     const info = await this.llm.resolveModelInfo(selection.provider, selection.model, signal).catch(() => undefined)
-    // Use the provider-reported output ceiling only when sizing the projection. When
-    // absent, leave a conservative reserve instead of imposing a configured limit.
-    const projectionMaxTokens = info?.maxTokens ?? UNKNOWN_OUTPUT_TOKEN_RESERVE
-    // An unknown window is treated as the smaller one: an oversized request is lost to
-    // an upstream context error before the consultation can say anything.
-    const contextTokenBudget = info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW
     const messages = session.deriveMessages!()
     const language = this.languageOf()
-    const directive = advisorLanguageDirective(language)
     const focusKind = advisorFocusOf(args.focus)
-    const focusDirective = advisorFocusDirective(focusKind)
     const focus = `Review focus: ${focusKind}\nQuestion: ${args.question}`
-    // Reserve the evidence before the transcript takes its share; the cap prevents a
-    // huge argument from consuming the window without crowding out prior steps.
-    const fixedSystemTokens = estimateAdvisorTokens(
-      [ADVISOR_SYSTEM_PROMPT, directive, focusDirective, focus, ADVISOR_EVIDENCE_PREAMBLE, '<<<ADVISOR_EVIDENCE', 'ADVISOR_EVIDENCE>>>'].join('\n'),
-    ) + 512
-    const evidenceTokens = Math.min(
-      ADVISOR_EVIDENCE_MAX_TOKENS,
-      Math.max(0, contextTokenBudget - projectionMaxTokens - fixedSystemTokens - 1_000),
-    )
-    const evidence = formatAdvisorEvidence(args.evidence, evidenceTokens)
+    const evidence = formatAdvisorEvidence(args.evidence)
     const question = evidence === null ? focus : `${focus}\n\n${evidence}`
-    const reservedTokens = estimateAdvisorTokens([ADVISOR_SYSTEM_PROMPT, directive, focusDirective, question].join('\n')) + 512
-    const injected = this.subagent?.runtime() === undefined ? undefined : await this.subagent.injectedContext(sessionId)
-    const transcriptOptions = {
-      contextTokenBudget, maxTokens: projectionMaxTokens, includeImages: info?.inputModalities?.includes('image') ?? true,
-      reservedTokens,
-    }
-    const transcriptMessages = injected === undefined
-      ? messages
-      : withoutAdvisorSettlementMessages(messages, injected.childId)
-    const transcript = injected === undefined
-      ? projectAdvisorTranscript(transcriptMessages, transcriptOptions)
-      : projectAdvisorTranscriptIncrement(transcriptMessages, {
-          ...transcriptOptions,
-          alreadyInjectedMessageIds: injected.messageIds,
-          alreadyInjectedToolCallIds: injected.toolCallIds,
-        })
     return {
       prepared: {
-        route: selection, transcript, question,
+        route: selection, messages, includeImages: info?.inputModalities?.includes('image') ?? true, question,
         timeoutMs: state.limits.timeoutMs, maxRetries: state.limits.maxRetries,
         language, focusKind,
       },
@@ -356,7 +318,7 @@ export class AdvisorService {
     const header = session.header
     const preparation = await this.prepare(args, session, sessionId, header, signal)
     if ('result' in preparation) return preparation.result
-    const { route, transcript, question, timeoutMs, maxRetries, language, focusKind } = preparation.prepared
+    const { route, messages, includeImages, question, timeoutMs, maxRetries, language, focusKind } = preparation.prepared
     const active = this.selections.beginConsultation(sessionId, {
       id: randomUUID(), startedAt: Date.now(), question: args.question,
       ...(focusKind === 'other' ? {} : { focus: focusKind }),
@@ -377,11 +339,16 @@ export class AdvisorService {
     try {
       const subagent = this.subagent?.runtime() === undefined ? undefined : this.subagent
       if (subagent !== undefined) {
-        const input: AdvisorSubagentInput = { question, focusKind, language, transcript, route, timeoutMs }
+        const input: AdvisorSubagentInput = {
+          question, focusKind, language, route, timeoutMs,
+          project: (childId, checkpoint) => projectAdvisorTranscript(withoutAdvisorSettlementMessages(messages, childId), {
+            includeImages, alreadyInjectedMessageIds: checkpoint?.messageIds, alreadyInjectedToolCallIds: checkpoint?.toolCallIds,
+          }),
+        }
         result = await subagent.consult(agent, sessionId, input, signal)
       } else {
         result = await requestAdvisor({
-          llm: this.llm, route, transcript, question,
+          llm: this.llm, route, transcript: projectAdvisorTranscript(messages, { includeImages }), question,
           timeoutMs, maxRetries,
           sessionId: sessionId as GenerateOptions['sessionId'], signal, language,
           focus: focusKind,

@@ -11,8 +11,6 @@ declare module '@deepseek-ai/dsh-llm/types' {
 export interface AdvisorLlm {
   stream(options: GenerateOptions<'advisor'>): AsyncIterable<StreamChunk>
   resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<{
-    contextWindow?: number
-    maxTokens?: number
     inputModalities?: readonly string[]
   }>
 }
@@ -100,11 +98,7 @@ export async function requestAdvisor(options: {
       let finishKind: string | undefined
       let usage: TokenUsage | undefined
       try {
-        const gaps = [
-          options.transcript.omittedMessages > 0 ? `${options.transcript.omittedMessages} middle messages were omitted to fit the advisor context window.` : '',
-          options.transcript.orphanedToolCalls > 0 ? `${options.transcript.orphanedToolCalls} tool results fell outside that window; their calls carry an explicit placeholder.` : '',
-        ].filter(Boolean)
-        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, ...gaps, ADVISOR_OUTPUT_CONTRACT]
+        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, ADVISOR_OUTPUT_CONTRACT]
           .filter(Boolean).join('\n\n')
         const retryingEmpty = emptyRetryUsed
         const stream = options.llm.stream({
@@ -141,7 +135,6 @@ export async function requestAdvisor(options: {
             status: 'empty-output', advice, advisor: options.route,
             detail: emptyOutputDetail(emptyFailures),
             ...(spent === undefined ? {} : { usage: spent }),
-            omittedMessages: options.transcript.omittedMessages,
           }
         }
         return {
@@ -149,7 +142,6 @@ export async function requestAdvisor(options: {
           advice,
           advisor: options.route,
           ...(spent === undefined ? {} : { usage: spent }),
-          omittedMessages: options.transcript.omittedMessages,
         }
       } catch (error) {
         totalUsage = addUsage(totalUsage, usage)
@@ -170,7 +162,6 @@ export async function requestAdvisor(options: {
             status: 'empty-output', advice: '', advisor: options.route,
             detail: emptyOutputDetail(emptyFailures),
             ...(spent === undefined ? {} : { usage: spent }),
-            omittedMessages: options.transcript.omittedMessages,
           }
         }
         // The one empty-output retry is the consultation's final billable attempt.

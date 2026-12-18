@@ -1,23 +1,24 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
+  Button,
   IconCheckOutlineRegular,
   IconChevronRightOutlineRegular,
   Input,
-  SegmentedControl,
+  StateDot,
   Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ADVISOR_STATE_PATH, type AdvisorRoute, type AdvisorStateDto } from '../../shared/advisor-contracts.ts'
+import { selectableEfforts } from '../reasoning.ts'
 import type { AdvisorLocaleKey } from './locales.ts'
 
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 type ProviderGroup = ModelDirectoryState['groups'][number]
 type CatalogModel = ProviderGroup['models'][number]
-type ReasoningEffort = NonNullable<CatalogModel['reasoning']>['efforts'][number]
 type Translate = (key: AdvisorLocaleKey, params?: Record<string, string>) => string
 type AdvisorPatch = { enabled?: boolean; selection?: AdvisorRoute | null; default?: boolean }
-type AdvisorUpdate = (patch: AdvisorPatch) => void
+type AdvisorUpdate = (patch: AdvisorPatch, onSaved?: () => void) => void
 
 export const ADVISOR_MENU_PANE_KEY = 'advisor'
 
@@ -74,14 +75,12 @@ const summaryChevronStyle: React.CSSProperties = {
   width: 12,
 }
 
+// 原生模型菜单已包裹可滚动区域，详情和模型列表不再各自截留滚轮
 const paneStyle: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  maxHeight: 'min(58vh, 440px)',
   minWidth: 0,
   outline: 'none',
-  overflow: 'auto',
-  paddingBottom: 4,
 }
 
 const rowStyle: React.CSSProperties = {
@@ -99,7 +98,9 @@ const rowStyle: React.CSSProperties = {
 }
 
 const rowLabelStyle: React.CSSProperties = { minWidth: 0, overflowWrap: 'anywhere' }
-const rowValueStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', flex: 'none' }
+const effortRowStyle: React.CSSProperties = {
+  width: '100%', height: 34, padding: '0 8px', gap: 6, fontSize: 13, lineHeight: '20px', fontWeight: 400, textAlign: 'start',
+}
 
 const descriptionStyle: React.CSSProperties = {
   color: 'var(--dsw-alias-label-secondary)',
@@ -114,7 +115,7 @@ const sectionStyle: React.CSSProperties = { display: 'flex', flexDirection: 'col
 const sectionHeadStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', padding: '4px 0' }
 const searchStyle: React.CSSProperties = { marginBottom: 6, width: '100%' }
 const statusStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '18px', margin: '4px 0', padding: '0 2px' }
-const modelsStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 240, overflow: 'auto', overscrollBehavior: 'contain' }
+const modelsStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 2 }
 const groupStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }
 const groupTitleStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, fontWeight: 500, lineHeight: '18px', padding: '8px 8px 3px' }
 
@@ -201,7 +202,7 @@ function useAdvisorState(
 ) {
   const [state, setState] = useState<AdvisorStateDto | null>(() => advisorStateCache.get(sessionId) ?? null)
   const [failed, setFailed] = useState(false)
-  const [pending, setPending] = useState(false)
+  const [saving, setSaving] = useState<AdvisorPatch | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -227,17 +228,18 @@ function useAdvisorState(
     window.addEventListener('dsh-advisor-changed', changed)
     return () => window.removeEventListener('dsh-advisor-changed', changed)
   }, [sessionId])
-  const update = useCallback((patch: AdvisorPatch): void => {
-    setPending(true)
+  const update = useCallback<AdvisorUpdate>((patch, onSaved) => {
+    setSaving(patch)
     void api.write(sessionId, patch).then((value) => {
       rememberAdvisorState(value)
       if (mounted.current) setState(value)
       window.dispatchEvent(new CustomEvent('dsh-advisor-changed', { detail: value }))
+      if (mounted.current) onSaved?.()
     }, (error: unknown) => {
       if (mounted.current) reportFailure(t('failed', { message: error instanceof Error ? error.message : String(error) }))
-    }).finally(() => { if (mounted.current) setPending(false) })
+    }).finally(() => { if (mounted.current) setSaving(null) })
   }, [api, reportFailure, sessionId, t])
-  return { state, failed, pending, update }
+  return { state, failed, pending: saving !== null, saving, update }
 }
 
 /** 模型菜单根行：只显示当前顾问状态，详情在原生菜单面板里编辑。 */
@@ -267,59 +269,95 @@ export function AdvisorMenuSummary(props: AdvisorSummaryProps): React.JSX.Elemen
   </button>
 }
 
-function AdvisorEffort({
-  selection, model, locked, pending, update, t,
-}: {
-  selection: AdvisorRoute
-  model: CatalogModel | undefined
-  locked: boolean
-  pending: boolean
+interface AdvisorMenuControls extends Pick<AdvisorPaneProps, 'locked' | 'dismiss' | 't'> {
+  effortOpen: boolean
+  setEffortOpen: (open: boolean) => void
+  saving: AdvisorPatch | null
   update: AdvisorUpdate
-  t: Translate
-}): React.JSX.Element | null {
-  const id = useId()
-  const efforts = model?.reasoning?.efforts ?? []
-  if (efforts.length === 0) return null
-  const defaultEffort = model?.reasoning?.defaultEffort
-  const useDefaultChoice = defaultEffort === undefined
-  const options = [
-    ...(useDefaultChoice ? [{ value: 'default', label: t('defaultReasoning') }] : []),
-    ...efforts.map((effort: ReasoningEffort) => ({ value: effort.id, label: effort.name })),
-  ]
-  const value = useDefaultChoice && selection.reasoningEffort === undefined
-    ? 'default'
-    : selection.reasoningEffort ?? defaultEffort ?? efforts[0]!.id
-  if (options.length === 1) {
-    return <div style={rowStyle}>
-      <span style={rowLabelStyle}>{t('reasoning')}</span>
-      <span style={rowValueStyle}>{options[0]!.label}</span>
-    </div>
+}
+
+function AdvisorEffort({
+  selection, reasoning, effortOpen, setEffortOpen, locked, saving, update, dismiss, t,
+}: AdvisorMenuControls & {
+  selection: AdvisorRoute
+  reasoning: NonNullable<CatalogModel['reasoning']>
+}): React.JSX.Element {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const returning = useRef(false)
+  const disabled = locked || saving !== null
+  const { provider, model } = selection
+  const current = selection.reasoningEffort ?? reasoning.defaultEffort
+  const choices: { effort: string | undefined; label: string }[] = []
+  if (reasoning.defaultEffort === undefined) choices.push({ effort: undefined, label: t('defaultReasoning') })
+  for (const effort of selectableEfforts(provider, reasoning)) {
+    choices.push({ effort: effort.id, label: effort.name })
   }
-  return <section style={sectionStyle}>
-    <div style={sectionHeadStyle}>{t('reasoning')}</div>
-    <SegmentedControl
-      id={id}
-      value={value}
-      options={options}
-      onChange={(next) => {
-        update({
-          selection: next === 'default'
-            ? { provider: selection.provider, model: selection.model }
-            : { provider: selection.provider, model: selection.model, reasoningEffort: next },
-        })
-      }}
-      label={t('reasoning')}
-      disabled={locked || pending}
-    />
-  </section>
+  const label = choices.find(choice => choice.effort === current)?.label ?? current
+
+  useClientLayoutEffect(() => {
+    if (effortOpen && menu.current) {
+      const target = menu.current.querySelector<HTMLButtonElement>('button[aria-checked="true"]:enabled')
+        ?? menu.current.querySelector<HTMLButtonElement>('button:enabled')
+        ?? menu.current
+      target.focus()
+    }
+    if (!effortOpen && returning.current && !disabled) {
+      returning.current = false
+      trigger.current?.focus()
+    }
+  }, [effortOpen, disabled])
+
+  if (!effortOpen) return <Button ref={trigger} role="menuitem" aria-haspopup="menu" style={effortRowStyle}
+    disabled={disabled} onClick={() => setEffortOpen(true)} onKeyDown={event => {
+      if (event.key !== 'Tab' || event.shiftKey || event.nativeEvent.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      setEffortOpen(true)
+    }}>
+    <span style={{ flex: 'none' }}>{t('reasoning')}</span>
+    <span style={{ ...summaryLabelStyle, textAlign: 'end', color: summaryValueStyle.color }} title={label}>{label}</span>
+    <span style={summaryChevronStyle}><IconChevronRightOutlineRegular size={12} aria-hidden="true" /></span>
+  </Button>
+
+  return <div ref={menu} role="menu" aria-label={t('reasoning')} aria-busy={saving !== null} tabIndex={-1} style={paneStyle}
+    onKeyDown={event => {
+      // 上下键由父菜单处理，详情页的 Tab 和 Escape 则需要先在本层消费
+      if (event.nativeEvent.isComposing || (event.key !== 'Escape' && event.key !== 'Tab')) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Escape' || event.shiftKey) {
+        returning.current = true
+        setEffortOpen(false)
+        return
+      }
+      event.currentTarget.querySelector<HTMLButtonElement>('button:focus')?.click()
+    }}>
+    {choices.map(({ effort, label }) => {
+      const checked = effort === current
+      const busy = saving?.selection != null && saving.selection.reasoningEffort === effort
+      return <Button key={effort === undefined ? 'default' : `effort:${effort}`} role="menuitemradio" aria-checked={checked}
+        style={effortRowStyle} disabled={disabled} onClick={() => {
+          if (checked) return dismiss()
+          update({ selection: effort === undefined ? { provider, model } : { provider, model, reasoningEffort: effort } }, () => {
+            if (menu.current) dismiss()
+          })
+        }}>
+        <span style={optionNameStyle} title={label}>{label}</span>
+        <span style={{ display: 'inline-flex', flex: '0 0 14px' }}>
+          {busy ? <StateDot state="ongoing" /> : checked ? <IconCheckOutlineRegular size={14} aria-hidden="true" /> : null}
+        </span>
+      </Button>
+    })}
+  </div>
 }
 
 /** 模型菜单详情页：顾问开关、模型列表和推理等级都在平台菜单面板内。 */
 export function AdvisorMenuPane(props: AdvisorPaneProps): React.JSX.Element {
   const { sessionId, locked, reportFailure, t } = props
   const api = props.api ?? advisorApi
-  const { state, failed, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
-  const [query, setQuery] = useState('')
+  const { state, failed, saving, update } = useAdvisorState(sessionId, api, reportFailure, t)
+  const [effortOpen, setEffortOpen] = useState(false)
   const directory = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot(), () => props.directory.getSnapshot())
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => { props.load() }, [props.load])
@@ -327,11 +365,26 @@ export function AdvisorMenuPane(props: AdvisorPaneProps): React.JSX.Element {
   // focus; that paints its focus-visible outline around the whole detail card. Take
   // focus with an outlined-none descendant first, which its contains() check accepts.
   useClientLayoutEffect(() => { rootRef.current?.focus({ preventScroll: true }) }, [])
-  if (state === null || state.sessionId !== sessionId) {
-    return <div ref={rootRef} tabIndex={-1} style={paneStyle}>
-      <p style={statusStyle}>{failed ? t('unavailable') : t('loading')}</p>
-    </div>
+  const changeEffortPane = (open: boolean) => {
+    // 保存中返回时摘要按钮仍不可聚焦，先让详情页接收后续按键
+    if (!open && (locked || saving !== null)) rootRef.current?.focus({ preventScroll: true })
+    setEffortOpen(open)
   }
+  return <div ref={rootRef} tabIndex={-1} style={paneStyle}>
+    {state === null || state.sessionId !== sessionId
+      ? <p style={statusStyle}>{failed ? t('unavailable') : t('loading')}</p>
+      : <AdvisorMenuContent state={state} directory={directory} locked={locked} saving={saving} update={update}
+          effortOpen={effortOpen} setEffortOpen={changeEffortPane} dismiss={props.dismiss} t={t} />}
+  </div>
+}
+
+export function AdvisorMenuContent({ state, directory, ...controls }: AdvisorMenuControls & {
+  state: Pick<AdvisorStateDto, 'enabled' | 'selection'>
+  directory: ModelDirectoryState
+}): React.JSX.Element {
+  const [query, setQuery] = useState('')
+  const { locked, saving, update, t } = controls
+  const disabled = locked || saving !== null
   const selected = state.selection
   const selectedModel = selected === null
     ? undefined
@@ -344,12 +397,16 @@ export function AdvisorMenuPane(props: AdvisorPaneProps): React.JSX.Element {
   })).filter((group: ProviderGroup) => group.models.length > 0)
   const totalModels = directory.groups.reduce((count, group: ProviderGroup) => count + group.models.length, 0)
   const loadingModels = directory.status === 'loading' && totalModels === 0
-  return <div ref={rootRef} tabIndex={-1} style={paneStyle}>
+  const reasoning = selectedModel?.reasoning
+  const effort = state.enabled && selected && reasoning && reasoning.efforts.length > 0
+    ? <AdvisorEffort {...controls} selection={selected} reasoning={reasoning} />
+    : null
+  const overview = (!controls.effortOpen || effort === null) && <>
     <div style={rowStyle}>
       <span style={rowLabelStyle}>{t('label')}</span>
       <Switch
         checked={state.enabled}
-        disabled={locked || pending}
+        disabled={disabled}
         label={t('label')}
         onChange={(enabled) => { update({ enabled }) }}
       />
@@ -376,9 +433,9 @@ export function AdvisorMenuPane(props: AdvisorPaneProps): React.JSX.Element {
               return <button
                 key={model.id}
                 type="button"
-                style={{ ...optionStyle, color: checked ? 'var(--dsw-alias-brand-primary)' : undefined, cursor: locked || pending ? 'default' : 'pointer', opacity: locked || pending ? 0.5 : undefined }}
+                style={{ ...optionStyle, color: checked ? 'var(--dsw-alias-brand-primary)' : undefined, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1 }}
                 aria-pressed={checked}
-                disabled={locked || pending}
+                disabled={disabled}
                 onClick={() => {
                   update({
                     selection: {
@@ -398,14 +455,7 @@ export function AdvisorMenuPane(props: AdvisorPaneProps): React.JSX.Element {
           </div>)}
         </div>}
       </section>
-      {selected !== null && <AdvisorEffort
-        selection={selected}
-        model={selectedModel}
-        locked={locked}
-        pending={pending}
-        update={update}
-        t={t}
-      />}
     </>}
-  </div>
+  </>
+  return <>{overview}{effort}</>
 }

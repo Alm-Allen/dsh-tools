@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Checkbox, Input, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, Switch, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { OPTIMIZER_FIELD, OPTIMIZER_PATH, optimizerModelOf, type OptimizerEfforts, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import {
   REASONING_SEED_MODELS_PATH,
   type ReasoningSeedModelFilterDto,
   type ReasoningSeedProviderGroupDto,
 } from '../../shared/seed-contracts.ts'
 import type { SeedLocaleKey } from './locales.ts'
+import { selectableEfforts } from '../reasoning.ts'
 import {
   ADVISOR_DEFAULT_ENABLED_FIELD,
   DEFAULT_ADVISOR_DEFAULT_ENABLED,
@@ -283,6 +285,159 @@ function sameSelection(left: ReadonlySet<string>, right: ReadonlySet<string>): b
   return true
 }
 
+function matchingGroups(groups: readonly ReasoningSeedProviderGroupDto[], query: string): readonly ReasoningSeedProviderGroupDto[] {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') return groups
+  const matched: ReasoningSeedProviderGroupDto[] = []
+  for (const group of groups) {
+    const providerMatch = `${group.name} ${group.id}`.toLowerCase().includes(needle)
+    const models = providerMatch
+      ? group.models
+      : group.models.filter((model) => `${model.name} ${model.id}`.toLowerCase().includes(needle))
+    if (models.length > 0) matched.push({ ...group, models })
+  }
+  return matched
+}
+
+export function OptimizerEffortRow({ t, selected, levels, disabled, saving, failed, save, retry }: {
+  t: Translate
+  selected: OptimizerModel
+  levels: OptimizerEfforts | null | undefined
+  disabled: boolean
+  saving: boolean
+  failed: boolean
+  save: (route: OptimizerModel) => void
+  retry: () => void
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const { provider, model, reasoningEffort } = selected
+  const current = levels?.provider === provider && levels.model === model ? levels : undefined
+  const efforts = current ? selectableEfforts(provider, current) : []
+  // 官方线路隐藏的 off 仍可能是已保存且可用的档位
+  const selectedName = current?.efforts.find(effort => effort.id === reasoningEffort)?.name
+  const defaultName = current?.efforts.find(effort => effort.id === current.defaultEffort)?.name
+  const defaultLabel = defaultName ? t('optimizerEffortDefaultName', { name: defaultName }) : t('optimizerEffortDefault')
+  const items = [{ id: '', label: defaultLabel }, ...efforts.map(({ id, name }) => ({ id, label: name }))]
+  const selectedId = reasoningEffort ?? ''
+  const unsupported = current !== undefined && !efforts.length && !reasoningEffort
+  const locked = disabled || saving || !current || unsupported
+  let label = selectedName ?? reasoningEffort ?? defaultLabel
+  if (unsupported) label = t('optimizerEffortUnsupported')
+  if (!current) label = t('seedLoading')
+  if (saving) label = t('filterSaving')
+
+  return <div style={{ ...settingRowStyle, flexWrap: 'wrap', gap: 8 }}>
+    <div style={{ ...settingTextStyle, flex: '1 1 280px' }}>
+      <span style={settingLabelStyle}>{t('optimizerEffortLabel')}</span>
+      <p style={settingHintStyle}>{t('optimizerEffortHint')}</p>
+      {levels === null && <p style={settingHintStyle} role="alert">{t('optimizerEffortLoadFailed')}</p>}
+      {current && reasoningEffort && !selectedName && <p style={settingHintStyle} role="status">{t('optimizerEffortStale')}</p>}
+      {failed && <p style={settingHintStyle} role="alert">{t('optimizerEffortSaveFailed')}</p>}
+    </div>
+    {levels === null ? <Button variant="outline" size="sm" disabled={disabled} onClick={retry}>{t('filterRetry')}</Button>
+      : <Menu open={open && !locked} portal align="end" autoFocus maxVisibleRows={9}
+        anchor={<Button variant="outline" size="sm" aria-haspopup="menu" aria-expanded={open && !locked}
+          aria-label={`${t('optimizerEffortLabel')}: ${label}`} title={label} disabled={locked} onClick={() => setOpen(!open)}>
+          <span style={{ maxWidth: 'min(230px, 50vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+          <IconChevronDownOutlineRegular size={14} />
+        </Button>}
+        items={items} selectedId={selectedId} onClose={() => setOpen(false)} onSelect={id => {
+          setOpen(false)
+          if (locked || id === selectedId) return
+          save(id === '' ? { provider, model } : { provider, model, reasoningEffort: id })
+        }} />}
+  </div>
+}
+
+function OptimizerModelRow({ configForm, t, groups, loading, loadFailed }: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
+  groups: readonly ReasoningSeedProviderGroupDto[]
+  loading: boolean
+  loadFailed: boolean
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [saving, setSaving] = useState<'model' | 'effort'>()
+  const [failed, setFailed] = useState<'model' | 'effort'>()
+  const [levels, setLevels] = useState<OptimizerEfforts | null>()
+  const [retry, setRetry] = useState(0)
+  const subscribe = useCallback((notify: () => void) => configForm?.subscribe(notify) ?? (() => {}), [configForm])
+  const snapshot = useSyncExternalStore(subscribe, () => configForm?.getSnapshot(), () => undefined)
+  const selected = optimizerModelOf(snapshot?.value?.[OPTIMIZER_FIELD])
+  const provider = groups.find(group => group.id === selected?.provider)
+  const model = provider?.models.find(row => row.id === selected?.model)
+  const selectedId = selected && JSON.stringify([selected.provider, selected.model])
+  const label = selected ? `${provider?.name ?? selected.provider} / ${model?.name ?? selected.model}` : t('optimizerChoose')
+  const disabled = loading || loadFailed || saving !== undefined || !snapshot || snapshot.status !== 'ready' || !snapshot.writable
+  useEffect(() => {
+    setLevels(undefined)
+    if (!provider || !model || loading || loadFailed) return
+    const controller = new AbortController()
+    void fetch(OPTIMIZER_PATH, { credentials: 'same-origin', signal: controller.signal }).then(async response => {
+      const { ok, value } = await response.json() as ApiEnvelope<OptimizerEfforts>
+      if (controller.signal.aborted) return
+      setLevels(response.ok && ok && value?.provider === provider.id && value.model === model.id ? value : null)
+    }).catch(() => {
+      if (!controller.signal.aborted) setLevels(null)
+    })
+    return () => controller.abort()
+  }, [provider, model, loading, loadFailed, retry])
+
+  const items: MenuEntry[] = []
+  const routes = new Map<string, OptimizerModel>()
+  if (open) {
+    for (const group of matchingGroups(groups, query)) {
+      items.push({ type: 'label', id: `provider:${group.id}`, text: group.name })
+      for (const row of group.models) {
+        const id = JSON.stringify([group.id, row.id])
+        routes.set(id, { provider: group.id, model: row.id })
+        items.push({ id, label: row.name === row.id ? row.name : `${row.name} · ${row.id}` })
+      }
+    }
+  }
+  const close = () => { setOpen(false); setQuery('') }
+  const save = async (field: 'model' | 'effort', route: OptimizerModel | undefined) => {
+    close()
+    if (!configForm || !route || disabled) return
+    if (field === 'model' && route.provider === selected?.provider && route.model === selected.model) return
+    setFailed(undefined)
+    setSaving(field)
+    try {
+      if (!await configForm.set(OPTIMIZER_FIELD, route)) setFailed(field)
+    } catch {
+      setFailed(field)
+    } finally {
+      setSaving(undefined)
+    }
+  }
+  const modelRow = <div style={{ ...settingRowStyle, flexWrap: 'wrap', gap: 8 }}>
+    <div style={{ ...settingTextStyle, flex: '1 1 280px' }}>
+      <span style={settingLabelStyle}>{t('optimizerLabel')}</span>
+      <p style={settingHintStyle}>{t('optimizerHint')}</p>
+      {!loading && !loadFailed && !groups.length && <p style={settingHintStyle}>{t('filterNoModels')}</p>}
+      {!loading && !loadFailed && selected && !model && <p style={settingHintStyle} role="status">{t('optimizerUnavailable')}</p>}
+      {failed === 'model' && <p style={settingHintStyle} role="alert">{t('optimizerSaveFailed')}</p>}
+    </div>
+    <Menu open={open && !disabled} portal align="end" maxVisibleRows={9}
+      anchor={<Button variant="outline" size="sm" aria-haspopup="menu" aria-expanded={open && !disabled}
+        aria-label={`${t('optimizerLabel')}: ${label}`} title={label}
+        disabled={disabled || !groups.length} onClick={() => open ? close() : setOpen(true)}>
+        <span style={{ maxWidth: 'min(230px, 50vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {saving === 'model' ? t('filterSaving') : loading ? t('seedLoading') : label}
+        </span>
+        <IconChevronDownOutlineRegular size={14} />
+      </Button>}
+      items={items} selectedId={selectedId}
+      search={{ value: query, onChange: setQuery, label: t('filterSearch'), emptyMessage: t('filterNoMatch') }}
+      onSelect={id => { void save('model', routes.get(id)) }} onClose={close} />
+  </div>
+  return <>
+    {modelRow}
+    {!loading && !loadFailed && selected && model && <OptimizerEffortRow key={selectedId} t={t} selected={selected}
+      levels={levels} disabled={disabled} saving={saving === 'effort'} failed={failed === 'effort'}
+      save={route => { void save('effort', route) }} retry={() => setRetry(count => count + 1)} />}
+  </>
+}
+
 function ConfigSwitchRow({
   configForm, field, fallback, label, hint, failedText,
 }: {
@@ -419,19 +574,7 @@ function SeedModelFilterPage({ t, configForm }: {
     for (const id of allIds) if (!draft.has(id)) count += 1
     return count
   }, [allIds, draft])
-  const visibleGroups = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    if (needle === '') return groups
-    const matched: ReasoningSeedProviderGroupDto[] = []
-    for (const group of groups) {
-      const providerMatch = `${group.name} ${group.id}`.toLowerCase().includes(needle)
-      const models = providerMatch
-        ? group.models
-        : group.models.filter((model) => `${model.name} ${model.id}`.toLowerCase().includes(needle))
-      if (models.length > 0) matched.push({ ...group, models })
-    }
-    return matched
-  }, [groups, query])
+  const visibleGroups = useMemo(() => matchingGroups(groups, query), [groups, query])
   const dirty = useMemo(() => !sameSelection(draft, saved), [draft, saved])
 
   const editDraft = useCallback((change: (next: Set<string>) => void): void => {
@@ -488,6 +631,7 @@ function SeedModelFilterPage({ t, configForm }: {
 
   return <div style={pageStyle}>
     <section style={settingCardStyle}>
+      <OptimizerModelRow configForm={configForm} t={t} groups={groups} loading={loading} loadFailed={loadError !== null} />
       <ConfigSwitchRow
         configForm={configForm}
         field={REASONING_SEED_FIELD}

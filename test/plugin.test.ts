@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { apply, Config } from '../src/index.ts'
 import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
+import { OPTIMIZER_PATH } from '../src/shared/prompt-optimizer.ts'
 import { REASONING_SEED_MODELS_PATH } from '../src/shared/seed-contracts.ts'
 import { ROUTE_PREFIX } from '../src/compat.ts'
 
@@ -28,8 +29,17 @@ describe('dsh-tools host entry', () => {
       `${ROUTE_PREFIX}/reasoning-seed`,
       REASONING_SEED_MODELS_PATH,
       ADVISOR_STATE_PATH,
+      OPTIMIZER_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
+  })
+
+  it('keeps old optimizer routes and reads an optional effort with the provider and model atomically', () => {
+    expect(Config({}).promptOptimizer?.get()).toEqual({ provider: '', model: '' })
+    const promptOptimizer = { provider: 'demo', model: 'writer' }
+    expect(Config({ promptOptimizer }).promptOptimizer?.get()).toEqual(promptOptimizer)
+    const withEffort = { ...promptOptimizer, reasoningEffort: 'xhigh' }
+    expect(Config({ promptOptimizer: withEffort }).promptOptimizer?.get()).toEqual(withEffort)
   })
 
   it('ships with the plugin page document hidden by default', () => {

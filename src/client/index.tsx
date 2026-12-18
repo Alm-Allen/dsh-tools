@@ -3,6 +3,7 @@ import type { SessionId } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
@@ -13,6 +14,7 @@ import {
 } from './advisor/AdvisorMenuOption.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './advisor/locales.ts'
 import { SeedMenuSwitch } from './seed/SeedMenuSwitch.tsx'
+import { PromptOptimizer } from './prompt-optimizer/PromptOptimizer.tsx'
 import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
 import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/locales.ts'
 import { PACKAGE_ID } from '../compat.ts'
@@ -42,6 +44,10 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_ADVISOR, advisorDicts), 'dsh-tools: advisor dictionaries')
   ctx.effect(() => ctx.locale.register(NS_SEED, seedDicts), 'dsh-tools: seed dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
+
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'dsh-tools-prompt-optimizer', locale: NS_SEED,
+  }, PromptOptimizer))
 
   const advisorInjected = (sessionId: SessionId): AdvisorInjected => {
     const directory = ctx.modelDirectories.directoryFor(sessionId)

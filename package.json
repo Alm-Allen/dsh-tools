@@ -1,7 +1,7 @@
 {
   "name": "@alm-allen/dsh-tools",
   "version": "0.1.8",
-  "description": "Toolbox: condensed reasoning, an independent advisor subagent, and plugin page display preferences for DeepSeek Harness.",
+  "description": "Toolbox: prompt optimization, condensed reasoning, an independent advisor subagent, and plugin page display preferences for DeepSeek Harness.",
   "type": "module",
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
@@ -48,6 +48,7 @@
     "@deepseek-ai/cordis": "4.2.0",
     "@deepseek-ai/dsh-client-connection": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-model-selection": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-plugin-manager": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-primitives": "^0.3.0-rc.2",
@@ -58,6 +59,7 @@
     "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-llm": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-query": "0.3.0-rc.2",
     "@deepseek-ai/dsh-tools": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-util-values": "^0.3.0-rc.2",
     "@deepseek-ai/schemastery": "3.20.0",

@@ -4,8 +4,10 @@ import { JsonPreferencesStore } from './json-preferences.ts'
 const CHECKPOINT_SCHEMA = zod.object({
   childId: zod.string(),
   // Only opaque message/call ids are persisted; never transcript text or evidence.
-  messageIds: zod.array(zod.string()).max(10_000).default([]),
-  toolCallIds: zod.array(zod.string()).max(10_000).default([]),
+  messageIds: zod.array(zod.string()).default([]),
+  toolCallIds: zod.array(zod.string()).default([]),
+  // 旧版即使只发送节选也会记录消息 ID，首次恢复时需要重新投影
+  fullText: zod.boolean().default(false),
 })
 const DOCUMENT_SCHEMA = zod.object({
   sessions: zod.record(zod.string(), CHECKPOINT_SCHEMA).default({}),
@@ -18,7 +20,7 @@ export interface AdvisorInjectionCheckpoint {
 }
 
 interface AdvisorInjectionDocument {
-  sessions: Record<string, AdvisorInjectionCheckpoint>
+  sessions: Record<string, AdvisorInjectionCheckpoint & { fullText: boolean }>
 }
 
 const validateDocument = ((input: unknown) => DOCUMENT_SCHEMA.parse(input) as AdvisorInjectionDocument) as (input: unknown) => AdvisorInjectionDocument
@@ -35,15 +37,16 @@ export class AdvisorInjectionStore {
   async state(sessionId: string): Promise<AdvisorInjectionCheckpoint | undefined> {
     await this.store.hydrate()
     const found = this.store.get().sessions[sessionId]
-    return found === undefined ? undefined : { childId: found.childId, messageIds: [...found.messageIds], toolCallIds: [...found.toolCallIds] }
+    return found === undefined ? undefined : { childId: found.childId, messageIds: found.fullText ? [...found.messageIds] : [], toolCallIds: found.fullText ? [...found.toolCallIds] : [] }
   }
 
   record(sessionId: string, checkpoint: AdvisorInjectionCheckpoint): Promise<void> {
     const operation = this.pending.then(async () => {
       await this.store.hydrate()
       const previous = this.store.get().sessions[sessionId]
-      const sameChild = previous?.childId === checkpoint.childId
-      const next: AdvisorInjectionCheckpoint = {
+      const sameChild = previous?.childId === checkpoint.childId && previous.fullText
+      const next = {
+        fullText: true,
         childId: checkpoint.childId,
         messageIds: [...new Set([...(sameChild ? previous.messageIds : []), ...checkpoint.messageIds])],
         toolCallIds: [...new Set([...(sameChild ? previous.toolCallIds : []), ...checkpoint.toolCallIds])],

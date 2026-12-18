@@ -11,7 +11,7 @@ const host: UserConfig = {
   name: packageId,
   entry: { index: 'src/index.ts' },
   outDir: 'lib', format: ['esm'], fixedExtension: false, platform: 'node', target: 'es2024', dts: false, clean: false,
-  deps: { neverBundle: ['@deepseek-ai/cordis', '@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-util-values', '@deepseek-ai/schemastery', 'zod'] },
+  deps: { neverBundle: ['@deepseek-ai/cordis', '@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-store', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-util-values', '@deepseek-ai/schemastery', 'zod'] },
 }
 
 const client: UserConfig = {
