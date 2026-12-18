@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { insertReasoningSeed, resolveReasoningSeedEnabled, shouldSeedRequest, REASONING_SEED_EXCHANGES } from '../src/host/seed/reasoning-seed.ts'
+import { insertReasoningSeed, resolveReasoningSeedEnabled, shouldSeedLocalRequest, shouldSeedRequest, REASONING_SEED_EXCHANGES } from '../src/host/seed/reasoning-seed.ts'
 
 describe('reasoning seed', () => {
   it('only seeds a tool-carrying main request that still has thinking enabled', () => {
@@ -7,6 +7,15 @@ describe('reasoning seed', () => {
     expect(shouldSeedRequest({ provider: 'demo', model: 'model', tools: [] })).toBe(false)
     expect(shouldSeedRequest({ provider: 'demo', model: 'model', tools: [{}], purpose: 'title' })).toBe(false)
     expect(shouldSeedRequest({ provider: 'demo', model: 'model', tools: [{}], reasoningEffort: 'none' })).toBe(false)
+  })
+
+  it('只按模型 ID 排除任意位置的 GPT，普通和适配器请求使用同一规则', () => {
+    for (const model of ['GPT', 'gpt-5', 'vendor/chatGpT-mini', 'notgpt']) {
+      expect(shouldSeedRequest({ provider: 'demo', model, tools: [{}] })).toBe(false)
+      expect(shouldSeedLocalRequest({ provider: 'sub2api', model, tools: [{}] })).toBe(false)
+    }
+    expect(shouldSeedRequest({ provider: 'gpt-route', model: 'g-pt', tools: [{}] })).toBe(true)
+    expect(shouldSeedLocalRequest({ provider: 'sub2api', model: 'deepseek', tools: [{}] })).toBe(true)
   })
 
   it('inserts the fixed exchanges without mutating the original messages', () => {

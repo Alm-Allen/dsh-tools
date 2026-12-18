@@ -18,6 +18,7 @@ function form(value: Record<string, unknown> | undefined, writable = true): Conf
     getSnapshot: () => ({ status: 'ready', value, writable }),
     subscribe: () => () => undefined,
     set: async () => true,
+    unset: async () => true,
   }
 }
 
@@ -59,6 +60,7 @@ describe('plugin page document visibility', () => {
       getSnapshot: () => ({ status: 'ready', value, writable: true }),
       subscribe: (listener) => { notify = listener; return () => undefined },
       set: async () => true,
+      unset: async () => true,
     }
     const dispose = installPluginReadmeVisibility(form)
     expect(attached.has(style)).toBe(true)

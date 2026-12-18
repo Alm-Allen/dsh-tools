@@ -12,6 +12,7 @@ export const DEFAULT_ADVISOR_DEFAULT_ENABLED = false
 export interface ConfigFormSnapshotLike<T> {
   readonly status?: 'loading' | 'ready' | 'unavailable'
   readonly value?: T
+  readonly user?: unknown
   readonly writable?: boolean
   readonly revision?: number
 }
@@ -21,6 +22,7 @@ export interface ConfigFormLike<T> {
   getSnapshot(): ConfigFormSnapshotLike<T>
   subscribe(listener: () => void): () => void
   set(field: string, value: unknown): Promise<boolean>
+  unset(field: string): Promise<boolean>
 }
 
 type ToolboxConfig = Record<string, unknown>

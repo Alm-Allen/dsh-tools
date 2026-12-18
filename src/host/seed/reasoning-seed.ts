@@ -5,7 +5,7 @@
  * 插入固定的示范对话，让模型把精简的笔记式思考当作自己的先例。示范只改本次请求、
  * 不写入会话；正文逐字节恒定，前缀缓存每步都能命中。
  *
- * **默认对所有模型与所有线路生效**，也可以由插件页面按模型 id 收窄范围；剩下还要问的是
+ * 模型 id 含 GPT 时跳过示范，其他模型可以由插件页面按 id 收窄范围；剩下还要问的是
  * "这条线路的适配器会不会把示范的思考块发出去"。示范的思考装在一个 `reasoning` 块里，各线路的
  * mapper 各自决定回放不回放它：能回放的线路把示范送达模型；不能回放的线路会静默丢掉
  * 这个块，示范在那里等于不生效——这是承载能力的事实，不是本模块的开关。
@@ -15,6 +15,7 @@
  *
  * @module dsh-tools/seed/reasoning-seed
  */
+import { isExcludedSeedModel } from '../../shared/seed-contracts.ts'
 import { REASONING_SEED_SOURCE_KIND } from './reasoning-seed-replay.ts'
 
 export { REASONING_SEED_SOURCE_KIND }
@@ -119,7 +120,7 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
 /**
  * 示范的 assistant 回合要不要带"回放信封"——这是承载方式**唯一**的职责。
  *
- * 示范本身对所有线路、所有模型都插入，这里不再回答"这条线路收不收示范"。
+ * 请求是否插入示范由请求过滤决定，与信封形状无关。
  * 差别只在这一小块元数据的形状上：
  * - `native`：适配器把任何历史 reasoning 原样作为思考发送，不需要信封；
  * - `envelope`：适配器只回放本线路本模型的思考，需附上同线路同模型的回放信封；
@@ -384,7 +385,7 @@ export interface ReasoningSeedOptions {
   readonly enabled?: (sessionId?: string) => boolean | Promise<boolean>
   /** 线路运行时附加门控，例如 Command Code 只有 ZDR 路由才转发历史思考。 */
   readonly allowProvider?: (provider: string) => boolean
-  /** 模型级过滤；未提供时所有模型都生效。 */
+  /** 用户按模型 id 设置的额外过滤，不能覆盖内置排除规则。 */
   readonly allowModel?: (model: string) => boolean | Promise<boolean>
 }
 
@@ -393,8 +394,7 @@ const THINKING_OFF: ReadonlySet<string> = new Set(['off', 'none', 'disabled'])
 /**
  * 判断一次请求是否应插入示范。
  *
- * 这里只判断"示范发出去有没有意义"；线路的额外门控由 `allowProvider` 提供，模型级
- * 过滤由监听器在安装选项的 `allowModel` 中另行应用。
+ * 线路的额外门控由 `allowProvider` 提供，用户的模型勾选由监听器通过 `allowModel` 读取。
  * @param options - `llm/stream` 请求。
  * @param allowProvider - 线路运行时的附加门控（例如 Command Code 只有 ZDR 路由才转发历史思考）。
  * @returns 应插入时返回 true。
@@ -424,6 +424,7 @@ function shouldSeedRequestBase(
 ): boolean {
   // 摘要、标题等辅助请求不是对话；它们的提示词自成一体。
   if (options.purpose !== undefined) return false
+  if (isExcludedSeedModel(options.model)) return false
   if (typeof options.provider !== 'string' || options.provider.trim() === '') return false
   const provider = options.provider.trim().toLowerCase()
   if (allowProvider !== undefined && !allowProvider(provider)) return false

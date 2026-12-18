@@ -136,7 +136,7 @@ export class ReasoningSeedSessionStore {
     return { enabled: this.enabled(id, defaultEnabled), defaultEnabled }
   }
 
-  /** Every model id the filter page has switched off; absent means all models run the seed. */
+  // 只保存用户手动停用的模型，内置排除规则不写入偏好
   async disabledModels(): Promise<string[]> {
     await this.hydrate()
     return [...this.disabledModelIds].sort((left, right) => left.localeCompare(right))

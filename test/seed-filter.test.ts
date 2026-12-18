@@ -60,7 +60,7 @@ describe('reasoning seed model filter', () => {
       on: (_event, listener) => { listeners.push(listener as never); return () => undefined },
     }, {
       enabled: async () => true,
-      allowModel: async (model) => model === 'allowed',
+      allowModel: async (model) => model !== 'blocked',
     })
     const run = async (model: string) => {
       const request = {
@@ -77,6 +77,9 @@ describe('reasoning seed model filter', () => {
     const blocked = await run('blocked')
     expect(blocked.nextCalls).toBe(1)
     expect(blocked.messages).toHaveLength(1)
+    const excluded = await run('custom-GpT-model')
+    expect(excluded.nextCalls).toBe(1)
+    expect(excluded.messages).toHaveLength(1)
     const allowed = await run('allowed')
     expect(allowed.nextCalls).toBe(1)
     expect(allowed.messages.length).toBeGreaterThan(1)

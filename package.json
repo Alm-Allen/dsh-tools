@@ -1,6 +1,6 @@
 {
   "name": "@alm-allen/dsh-tools",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "description": "Toolbox: prompt optimization, condensed reasoning, an independent advisor subagent, and plugin page display preferences for DeepSeek Harness.",
   "type": "module",
   "engines": {
@@ -59,7 +59,9 @@
     "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-llm": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.2",
     "@deepseek-ai/dsh-session-query": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.2",
     "@deepseek-ai/dsh-tools": "^0.3.0-rc.2",
     "@deepseek-ai/dsh-util-values": "^0.3.0-rc.2",
     "@deepseek-ai/schemastery": "3.20.0",

@@ -10,17 +10,63 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Checkbox: () => null,
   Input: () => null,
   Switch: () => null,
+  Tag: 'span',
 }))
 
-import { OptimizerEffortRow, SeedModelFilterSettings } from '../src/client/seed/SeedModelFilterSettings.tsx'
+import { matchingGroups, OptimizerEffortRow, SeedModelFilterSettings, seedModelGroups } from '../src/client/seed/SeedModelFilterSettings.tsx'
 import { zh } from '../src/client/seed/locales.ts'
 
 describe('seed model filter page', () => {
+  it('精简思考去掉 GPT 和空分组，保留优化器使用的完整目录', () => {
+    const gpt = { id: 'myGpT-mini', name: 'Writer' }
+    const other = { id: 'deepseek', name: 'DeepSeek' }
+    const groups = [
+      { id: 'only', name: 'Only', models: [gpt] },
+      { id: 'mixed', name: 'Mixed', models: [gpt, other] },
+    ]
+    expect(seedModelGroups(groups)).toEqual([{ id: 'mixed', name: 'Mixed', models: [other] }])
+    expect(groups.map(group => group.models)).toEqual([[gpt], [gpt, other]])
+  })
+
+  it('搜索按供应商或模型筛选，批量操作不包含其他模型或 GPT', () => {
+    const alpha = { id: 'alpha', name: 'Alpha' }
+    const beta = { id: 'beta', name: 'Beta' }
+    const groups = seedModelGroups([{ id: 'vendor', name: 'Demo', models: [alpha, beta, { id: 'GPT', name: 'Alpha' }] }])
+    expect(matchingGroups(groups, 'ALPHA')[0]?.models).toEqual([alpha])
+    expect(matchingGroups(groups, ' Demo ')[0]?.models).toEqual([alpha, beta])
+    expect(matchingGroups(groups, 'GPT')).toEqual([])
+  })
+
+  it('显式覆盖即使与默认值相同也可重置，继承的字段不显示重置', () => {
+    const configForm = {
+      getSnapshot: () => ({ status: 'ready' as const, writable: true, user: { reasoningSeed: false }, value: { reasoningSeed: false, advisorDefaultEnabled: false } }),
+      subscribe: () => () => {}, set: vi.fn(), unset: vi.fn(),
+    }
+    const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, {
+      view: 'page', configForm, t: (key, params) => zh[key].replace('{label}', params?.label ?? ''),
+    }))
+    expect(page.match(/已覆盖/g)).toHaveLength(1)
+    expect(page).toContain('重置默认开启精简思考')
+    expect(page).not.toContain('重置默认开启顾问')
+    expect(page.indexOf('精简思考生效范围')).toBeLessThan(page.indexOf('默认开启顾问'))
+  })
+
+  it('配置只读时说明禁用原因，保留独立的模型范围入口', () => {
+    const configForm = {
+      getSnapshot: () => ({ status: 'ready' as const, writable: false }),
+      subscribe: () => () => {}, set: vi.fn(), unset: vi.fn(),
+    }
+    const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
+    expect(page).toContain(zh.configReadOnly)
+    expect(page).not.toContain(zh.configUnavailable)
+    expect(page).toContain(zh.filterTitle)
+  })
+
   it('renders the filter page loading state and stays out of summary views', () => {
     const t = (key: string) => key
     const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', t }))
     expect(page).toContain('filterTitle')
-    expect(page).toContain('filterIntro')
+    expect(page).not.toContain('filterIntro')
     expect(page).toContain('filterNote')
     expect(page).toContain('filterLoading')
     expect(page).toContain('seedDefaultLabel')

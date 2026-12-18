@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供三项主要能力，另带一个插件页显示偏好：
 
-- **提示词优化**：在工具箱配置选择专用模型和思考强度，点输入框模型选择器右侧的星星，会结合当前草稿和主会话上下文生成润色结果并回填；不自动发送，可撤销。对复杂任务，只会按用户提供的信息整理目标、约束和预期结果，不编造需求、决定、示例或事实。
+- **提示词优化**：在工具箱配置选择专用模型和思考强度，点输入框模型选择器右侧的星星，结合草稿和主会话上下文按意图简短改写或整理成执行文档。结果只回填，不自动发送，可撤销。
 - **精简思考**：在带工具的对话请求前插入固定示范，按 Session 开关，并可在插件管理页按模型 id 过滤，不写会话记录。
 - **顾问**：注册 `consult_advisor` 工具，把当前对话投影后交给独立的「顾问」子代理评审；模型菜单里按 Session 配置开关、模型和推理等级，顾问对话显示在 DSH 原生子智能体界面。
 - **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
@@ -61,7 +61,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 ### 提示词优化
 
-- `src/host/prompt-optimizer.ts` 的 `SYSTEM` 提示词保持英文；复杂任务只按用户提供的信息整理目标、约束和预期结果，不编造需求、决定、示例或事实。
+- `src/host/prompt-optimizer.ts` 的 `SYSTEM` 提示词保持英文。区分咨询与实施，复杂任务可补充排查方法、条件判断和结果验证。目标、约束和授权以用户提供的信息为准，不编造需求、决定、示例或事实。
 
 ### 精简思考
 
@@ -69,7 +69,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 示范正文是前缀缓存的一部分，没有明确理由不要改字；改字会让所有已开启 Session 的前缀缓存失效一次。
 - Session 覆盖保存在 `$DSH_HOME/storages/dsh-tools-reasoning-seed.json`，路由是 `/api/dsh-tools/reasoning-seed`。
 - 插入按原始消息位置和固定节奏进行，不要改成“每次都插在最新消息前”，否则旧示范会移动。
-- 模型过滤默认全部生效，保存的是停用模型 id 集合；目录必须从当前 `ctx.llm.listProviders()` / `listModels()` 读取，不要扫描 multi-provider 的私有存储文件。过滤只按模型 id，不按供应商，同一 id 跨线路共用勾选。
+- 精简思考始终跳过 ID 中含 `GPT` 的模型（不区分大小写），不能从共享目录中移除这些模型或影响优化器、顾问。其他模型默认勾选，只保存用户停用的 ID 集合，同一 ID 跨线路共用勾选。目录必须从当前 `ctx.llm.listProviders()` / `listModels()` 读取，不要扫描 multi-provider 的私有存储文件。
 - 精简思考默认关闭；插件配置的「默认开启精简思考」开关（默认关闭）只决定新 Session 的默认值，Session 覆盖优先。Session 的显式选择必须持久保存，不能因为值等于当前插件默认就删除，否则改默认会重新开启用户已经关掉的 Session。
 - 监听器缺省不能注入：`installReasoningSeed` 未提供 `enabled` 读取器时必须视为关闭。
 
@@ -102,7 +102,7 @@ npm pack --dry-run
 - 改客户端后必须重新 build；当前没有浏览器自动化测试，UI 需要真实打开 DSH 页面确认。
 - 提交前检查 `git status` 和 `git diff --check`，不要把 `lib/`、`node_modules/`、临时 `.tgz` 或无关文件带进提交。
 - 推送 `vX.Y.Z` tag 会触发 `.github/workflows/release.yml`；tag 必须与 `package.json` 的 version 完全一致。工作流只创建 GitHub Release，不发布 npm。已有 tag 可用 workflow_dispatch 填写 tag 重跑。
-- 需要发版、改版本号或发布 npm 时，使用当前可用的 `release-plugin` 技能；没有就先询问用户。
+- 发版直接使用仓库工作流：同步 `package.json` 和 `package-lock.json` 的根版本，更新 `CHANGELOG.md`，通过上述检查后提交。推送前确认目标 tag 尚未占用，推送后核实 Actions 结果和 GitHub Release。仅在用户单独要求时发布 npm。
 
 ## 代码风格
 

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, Switch, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, Switch, Tag, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import { OPTIMIZER_FIELD, OPTIMIZER_PATH, optimizerModelOf, type OptimizerEfforts, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import {
+  isExcludedSeedModel,
   REASONING_SEED_MODELS_PATH,
   type ReasoningSeedModelFilterDto,
   type ReasoningSeedProviderGroupDto,
@@ -15,12 +16,13 @@ import {
   DEFAULT_REASONING_SEED,
   HIDE_PLUGIN_README_FIELD,
   REASONING_SEED_FIELD,
-  readConfigBoolean,
   type ConfigFormLike,
+  type ConfigFormSnapshotLike,
 } from '../plugin-settings.ts'
 
 type Translate = (key: SeedLocaleKey, params?: Record<string, string>) => string
 type FilterView = 'summary' | 'page'
+type SettingsSnapshot = ConfigFormSnapshotLike<Record<string, unknown>> | undefined
 
 export interface SeedModelFilterProps {
   readonly view: FilterView
@@ -36,111 +38,53 @@ interface ApiEnvelope<T> {
 
 interface SaveValue { readonly disabledModelIds: readonly string[] }
 
-const pageStyle: React.CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 12,
-  maxWidth: 880,
-  minWidth: 0,
-}
-
-const introStyle: React.CSSProperties = {
-  color: 'var(--dsw-alias-label-secondary)',
-  fontSize: 13,
-  lineHeight: '20px',
-  margin: 0,
-}
-
-const noteStyle: React.CSSProperties = {
-  color: 'var(--dsw-alias-label-tertiary)',
-  fontSize: 12,
-  lineHeight: '18px',
-  margin: 0,
-}
+const divider = '0.5px solid var(--dsw-alias-border-l2)'
 
 const toolbarStyle: React.CSSProperties = {
   display: 'flex',
-  flexDirection: 'column',
+  alignItems: 'center',
+  flexWrap: 'wrap',
   gap: 8,
   minWidth: 0,
 }
 
 const toolbarActionsStyle: React.CSSProperties = {
   display: 'flex',
-  gap: 6,
+  flexWrap: 'wrap',
+  gap: 4,
   justifyContent: 'flex-end',
 }
 
-const summaryStyle: React.CSSProperties = {
-  color: 'var(--dsw-alias-label-secondary)',
-  flex: 'none',
-  fontSize: 12,
-  lineHeight: '18px',
-  paddingTop: 2,
-  whiteSpace: 'nowrap',
-}
-
-const searchStyle: React.CSSProperties = {
-  minWidth: 0,
-  width: '100%',
-}
-
-const filterCardStyle: React.CSSProperties = {
-  border: '1px solid var(--dsw-alias-border-secondary)',
-  borderRadius: 'var(--dsw-radius-md)',
+const childStyle: React.CSSProperties = {
+  borderInlineStart: divider,
+  paddingInlineStart: 16,
+  marginBottom: 12,
   display: 'flex',
   flexDirection: 'column',
-  gap: 12,
-  minWidth: 0,
-  padding: 14,
-}
-
-const filterHeadStyle: React.CSSProperties = {
-  alignItems: 'flex-start',
-  display: 'flex',
-  flexWrap: 'wrap',
   gap: 10,
-  justifyContent: 'space-between',
   minWidth: 0,
-}
-
-const filterTextStyle: React.CSSProperties = {
-  display: 'flex',
-  flex: '1 1 320px',
-  flexDirection: 'column',
-  gap: 4,
-  minWidth: 0,
-}
-
-const filterTitleStyle: React.CSSProperties = {
-  color: 'var(--dsw-alias-label-primary)',
-  fontSize: 15,
-  fontWeight: 600,
-  lineHeight: '22px',
-  margin: 0,
-}
-
-const settingCardStyle: React.CSSProperties = {
-  border: '1px solid var(--dsw-alias-border-secondary)',
-  borderRadius: 'var(--dsw-radius-md)',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-  padding: '10px 12px',
 }
 
 const settingRowStyle: React.CSSProperties = {
   alignItems: 'center',
   display: 'flex',
-  gap: 16,
+  gap: 12,
   justifyContent: 'space-between',
-  minWidth: 0,
+  padding: '12px 0',
+}
+
+const childRowStyle: React.CSSProperties = {
+  ...settingRowStyle,
+  padding: '2px 0',
+  flexWrap: 'wrap',
+  gap: 8,
 }
 
 const settingTextStyle: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  gap: 3,
+  gap: 4,
+  flex: 1,
   minWidth: 0,
 }
 
@@ -159,16 +103,17 @@ const settingHintStyle: React.CSSProperties = {
 }
 
 const groupsStyle: React.CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  minWidth: 0,
+  maxHeight: 'min(44vh, 400px)',
+  overflowY: 'auto',
+  overflowWrap: 'anywhere',
+  paddingInline: 4,
 }
 
 const groupStyle: React.CSSProperties = {
-  borderTop: '1px solid var(--dsw-alias-border-secondary)',
+  borderTop: divider,
   display: 'flex',
   flexDirection: 'column',
-  gap: 3,
+  gap: 8,
   minWidth: 0,
   padding: '8px 0 6px',
 }
@@ -191,9 +136,10 @@ const groupCountStyle: React.CSSProperties = {
 }
 
 const modelsStyle: React.CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 2,
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
+  gap: '8px 16px',
+  paddingInlineStart: 24,
   minWidth: 0,
 }
 
@@ -201,7 +147,7 @@ const modelRowStyle: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   minWidth: 0,
-  padding: '2px 0 2px 4px',
+  gap: 2,
 }
 
 const modelIdStyle: React.CSSProperties = {
@@ -233,7 +179,7 @@ const failureStyle: React.CSSProperties = {
 
 const footerStyle: React.CSSProperties = {
   alignItems: 'center',
-  borderTop: '1px solid var(--dsw-alias-border-secondary)',
+  borderTop: divider,
   display: 'flex',
   flexWrap: 'wrap',
   gap: 8,
@@ -285,7 +231,12 @@ function sameSelection(left: ReadonlySet<string>, right: ReadonlySet<string>): b
   return true
 }
 
-function matchingGroups(groups: readonly ReasoningSeedProviderGroupDto[], query: string): readonly ReasoningSeedProviderGroupDto[] {
+export function seedModelGroups(groups: readonly ReasoningSeedProviderGroupDto[]): ReasoningSeedProviderGroupDto[] {
+  return groups.map(group => ({ ...group, models: group.models.filter(model => !isExcludedSeedModel(model.id)) }))
+    .filter(group => group.models.length > 0)
+}
+
+export function matchingGroups(groups: readonly ReasoningSeedProviderGroupDto[], query: string): readonly ReasoningSeedProviderGroupDto[] {
   const needle = query.trim().toLowerCase()
   if (needle === '') return groups
   const matched: ReasoningSeedProviderGroupDto[] = []
@@ -297,6 +248,25 @@ function matchingGroups(groups: readonly ReasoningSeedProviderGroupDto[], query:
     if (models.length > 0) matched.push({ ...group, models })
   }
   return matched
+}
+
+function SettingLabel({ label, t, user, field, disabled, reset }: {
+  label: string
+  t: Translate
+  user: unknown
+  field: string
+  disabled: boolean
+  reset: () => void
+}): React.JSX.Element {
+  const overridden = user !== null && typeof user === 'object' && Object.hasOwn(user, field)
+  return <div style={{ ...toolbarStyle, gap: 6 }}>
+    <span style={settingLabelStyle}>{label}</span>
+    {overridden && <>
+      <Tag tone="neutral">{t('configOverridden')}</Tag>
+      <Button variant="ghost" size="sm" disabled={disabled} onClick={reset}
+        aria-label={t('configResetLabel', { label })}>{t('configReset')}</Button>
+    </>}
+  </div>
 }
 
 export function OptimizerEffortRow({ t, selected, levels, disabled, saving, failed, save, retry }: {
@@ -326,7 +296,7 @@ export function OptimizerEffortRow({ t, selected, levels, disabled, saving, fail
   if (!current) label = t('seedLoading')
   if (saving) label = t('filterSaving')
 
-  return <div style={{ ...settingRowStyle, flexWrap: 'wrap', gap: 8 }}>
+  return <div style={{ ...childRowStyle, borderInlineStart: divider, paddingInlineStart: 16, marginBottom: 12 }}>
     <div style={{ ...settingTextStyle, flex: '1 1 280px' }}>
       <span style={settingLabelStyle}>{t('optimizerEffortLabel')}</span>
       <p style={settingHintStyle}>{t('optimizerEffortHint')}</p>
@@ -349,7 +319,8 @@ export function OptimizerEffortRow({ t, selected, levels, disabled, saving, fail
   </div>
 }
 
-function OptimizerModelRow({ configForm, t, groups, loading, loadFailed }: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
+function OptimizerModelRow({ configForm, snapshot, t, groups, loading, loadFailed }: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
+  snapshot: SettingsSnapshot
   groups: readonly ReasoningSeedProviderGroupDto[]
   loading: boolean
   loadFailed: boolean
@@ -360,14 +331,13 @@ function OptimizerModelRow({ configForm, t, groups, loading, loadFailed }: Pick<
   const [failed, setFailed] = useState<'model' | 'effort'>()
   const [levels, setLevels] = useState<OptimizerEfforts | null>()
   const [retry, setRetry] = useState(0)
-  const subscribe = useCallback((notify: () => void) => configForm?.subscribe(notify) ?? (() => {}), [configForm])
-  const snapshot = useSyncExternalStore(subscribe, () => configForm?.getSnapshot(), () => undefined)
   const selected = optimizerModelOf(snapshot?.value?.[OPTIMIZER_FIELD])
   const provider = groups.find(group => group.id === selected?.provider)
   const model = provider?.models.find(row => row.id === selected?.model)
   const selectedId = selected && JSON.stringify([selected.provider, selected.model])
   const label = selected ? `${provider?.name ?? selected.provider} / ${model?.name ?? selected.model}` : t('optimizerChoose')
-  const disabled = loading || loadFailed || saving !== undefined || !snapshot || snapshot.status !== 'ready' || !snapshot.writable
+  const locked = saving !== undefined || snapshot?.status !== 'ready' || !snapshot.writable
+  const disabled = loading || loadFailed || locked
   useEffect(() => {
     setLevels(undefined)
     if (!provider || !model || loading || loadFailed) return
@@ -395,14 +365,15 @@ function OptimizerModelRow({ configForm, t, groups, loading, loadFailed }: Pick<
     }
   }
   const close = () => { setOpen(false); setQuery('') }
-  const save = async (field: 'model' | 'effort', route: OptimizerModel | undefined) => {
+  const save = async (field: 'model' | 'effort', route: OptimizerModel | null | undefined) => {
     close()
-    if (!configForm || !route || disabled) return
-    if (field === 'model' && route.provider === selected?.provider && route.model === selected.model) return
+    if (!configForm || locked || route === undefined || (route && disabled)) return
+    if (field === 'model' && route && route.provider === selected?.provider && route.model === selected.model) return
     setFailed(undefined)
     setSaving(field)
     try {
-      if (!await configForm.set(OPTIMIZER_FIELD, route)) setFailed(field)
+      const accepted = route === null ? await configForm.unset(OPTIMIZER_FIELD) : await configForm.set(OPTIMIZER_FIELD, route)
+      if (!accepted) setFailed(field)
     } catch {
       setFailed(field)
     } finally {
@@ -411,7 +382,8 @@ function OptimizerModelRow({ configForm, t, groups, loading, loadFailed }: Pick<
   }
   const modelRow = <div style={{ ...settingRowStyle, flexWrap: 'wrap', gap: 8 }}>
     <div style={{ ...settingTextStyle, flex: '1 1 280px' }}>
-      <span style={settingLabelStyle}>{t('optimizerLabel')}</span>
+      <SettingLabel label={t('optimizerLabel')} t={t} user={snapshot?.user} field={OPTIMIZER_FIELD}
+        disabled={locked} reset={() => { void save('model', null) }} />
       <p style={settingHintStyle}>{t('optimizerHint')}</p>
       {!loading && !loadFailed && !groups.length && <p style={settingHintStyle}>{t('filterNoModels')}</p>}
       {!loading && !loadFailed && selected && !model && <p style={settingHintStyle} role="status">{t('optimizerUnavailable')}</p>}
@@ -439,79 +411,39 @@ function OptimizerModelRow({ configForm, t, groups, loading, loadFailed }: Pick<
 }
 
 function ConfigSwitchRow({
-  configForm, field, fallback, label, hint, failedText,
-}: {
-  readonly configForm: ConfigFormLike<Record<string, unknown>> | undefined
+  configForm, snapshot, field, fallback, label, hint, t,
+}: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
+  readonly snapshot: SettingsSnapshot
   readonly field: string
   readonly fallback: boolean
   readonly label: string
   readonly hint: string
-  readonly failedText: string
 }): React.JSX.Element {
-  const [checked, setChecked] = useState<boolean>(() => readConfigBoolean(configForm, field, fallback))
-  const [writable, setWritable] = useState<boolean>(() => {
-    try {
-      return configForm?.getSnapshot().writable !== false
-    } catch {
-      return false
-    }
-  })
-  const [saving, setSaving] = useState(false)
+  const [pending, setPending] = useState<boolean | null>()
   const [failed, setFailed] = useState(false)
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
-  useEffect(() => {
-    if (configForm === undefined) return
-    const sync = (): void => {
-      setChecked(readConfigBoolean(configForm, field, fallback))
-      try {
-        setWritable(configForm.getSnapshot().writable !== false)
-      } catch {
-        setWritable(false)
-      }
-    }
-    sync()
-    return configForm.subscribe(sync)
-  }, [configForm, fallback, field])
-  const toggle = useCallback((next: boolean): void => {
-    if (configForm === undefined || saving) return
-    setChecked(next)
-    setSaving(true)
+  const stored = snapshot?.value?.[field]
+  const checked = pending ?? (typeof stored === 'boolean' ? stored : fallback)
+  const disabled = pending !== undefined || snapshot?.status !== 'ready' || !snapshot.writable
+  const save = async (next: boolean | null) => {
+    if (!configForm || disabled) return
+    setPending(next)
     setFailed(false)
-    void (async () => {
-      try {
-        const accepted = await configForm.set(field, next)
-        if (!mounted.current) return
-        if (!accepted) {
-          setChecked(readConfigBoolean(configForm, field, fallback))
-          setFailed(true)
-        }
-      } catch {
-        if (!mounted.current) return
-        setChecked(readConfigBoolean(configForm, field, fallback))
-        setFailed(true)
-      } finally {
-        if (mounted.current) setSaving(false)
-      }
-    })()
-  }, [configForm, fallback, field, saving])
-  return <div>
-    <div style={settingRowStyle}>
-      <div style={settingTextStyle}>
-        <span style={settingLabelStyle}>{label}</span>
-        <p style={settingHintStyle}>{hint}</p>
-      </div>
-      <Switch
-        checked={checked}
-        disabled={saving || writable === false || configForm === undefined}
-        label={label}
-        onChange={toggle}
-      />
+    try {
+      const accepted = next === null ? await configForm.unset(field) : await configForm.set(field, next)
+      if (!accepted) setFailed(true)
+    } catch {
+      setFailed(true)
+    } finally {
+      setPending(undefined)
+    }
+  }
+  return <div style={{ ...settingRowStyle, borderTop: divider }}>
+    <div style={settingTextStyle}>
+      <SettingLabel label={label} t={t} user={snapshot?.user} field={field} disabled={disabled} reset={() => { void save(null) }} />
+      <p style={settingHintStyle}>{hint}</p>
+      {failed && <p style={settingHintStyle} role="alert">{t('configSaveFailed')}</p>}
     </div>
-    {failed && <p style={settingHintStyle} role="status">{failedText}</p>}
+    <Switch checked={checked} disabled={disabled} label={label} onChange={next => { void save(next) }} />
   </div>
 }
 
@@ -525,6 +457,11 @@ function SeedModelFilterPage({ t, configForm }: {
   readonly t: Translate
   readonly configForm?: ConfigFormLike<Record<string, unknown>> | undefined
 }): React.JSX.Element {
+  const subscribe = useCallback((notify: () => void) => configForm?.subscribe(notify) ?? (() => {}), [configForm])
+  const settings = useSyncExternalStore(subscribe, () => configForm?.getSnapshot(), () => configForm?.getSnapshot())
+  const rowProps = { configForm, snapshot: settings, t }
+  const listId = useId()
+  const [expanded, setExpanded] = useState(false)
   const [snapshot, setSnapshot] = useState<ReasoningSeedModelFilterDto | null>(null)
   const [draft, setDraft] = useState<ReadonlySet<string>>(() => new Set())
   const [saved, setSaved] = useState<ReadonlySet<string>>(() => new Set())
@@ -562,7 +499,7 @@ function SeedModelFilterPage({ t, configForm }: {
     return () => { controller.abort() }
   }, [reload])
 
-  const groups = snapshot?.groups ?? []
+  const groups = useMemo(() => seedModelGroups(snapshot?.groups ?? []), [snapshot])
   const failures = snapshot?.failures ?? []
   const allIds = useMemo(() => {
     const ids = new Set<string>()
@@ -575,6 +512,10 @@ function SeedModelFilterPage({ t, configForm }: {
     return count
   }, [allIds, draft])
   const visibleGroups = useMemo(() => matchingGroups(groups, query), [groups, query])
+  const visibleIds = useMemo(() => {
+    if (visibleGroups === groups) return allIds
+    return new Set(visibleGroups.flatMap(group => group.models.map(model => model.id)))
+  }, [visibleGroups, groups, allIds])
   const dirty = useMemo(() => !sameSelection(draft, saved), [draft, saved])
 
   const editDraft = useCallback((change: (next: Set<string>) => void): void => {
@@ -591,19 +532,11 @@ function SeedModelFilterPage({ t, configForm }: {
     editDraft((next) => { if (enabled) next.delete(id); else next.add(id) })
   }, [editDraft])
 
-  const toggleGroup = useCallback((ids: readonly string[], enabled: boolean): void => {
+  const toggleGroup = useCallback((ids: Iterable<string>, enabled: boolean): void => {
     editDraft((next) => {
       for (const id of ids) { if (enabled) next.delete(id); else next.add(id) }
     })
   }, [editDraft])
-
-  const selectAll = useCallback((): void => {
-    editDraft((next) => { next.clear() })
-  }, [editDraft])
-
-  const selectNone = useCallback((): void => {
-    editDraft((next) => { for (const id of allIds) next.add(id) })
-  }, [allIds, editDraft])
 
   const revert = useCallback((): void => {
     setDraft(new Set(saved))
@@ -629,45 +562,29 @@ function SeedModelFilterPage({ t, configForm }: {
     })
   }, [dirty, draft, saving])
 
-  return <div style={pageStyle}>
-    <section style={settingCardStyle}>
-      <OptimizerModelRow configForm={configForm} t={t} groups={groups} loading={loading} loadFailed={loadError !== null} />
-      <ConfigSwitchRow
-        configForm={configForm}
-        field={REASONING_SEED_FIELD}
-        fallback={DEFAULT_REASONING_SEED}
-        label={t('seedDefaultLabel')}
-        hint={t('seedDefaultHint')}
-        failedText={t('configSaveFailed')}
-      />
-      <ConfigSwitchRow
-        configForm={configForm}
-        field={ADVISOR_DEFAULT_ENABLED_FIELD}
-        fallback={DEFAULT_ADVISOR_DEFAULT_ENABLED}
-        label={t('advisorDefaultLabel')}
-        hint={t('advisorDefaultHint')}
-        failedText={t('configSaveFailed')}
-      />
-      <ConfigSwitchRow
-        configForm={configForm}
-        field={HIDE_PLUGIN_README_FIELD}
-        fallback={DEFAULT_HIDE_PLUGIN_README}
-        label={t('readmeHideLabel')}
-        hint={t('readmeHideHint')}
-        failedText={t('configSaveFailed')}
-      />
-      {configForm === undefined && <p style={settingHintStyle} role="status">{t('configUnavailable')}</p>}
-    </section>
-    <section style={filterCardStyle}>
-      <div style={filterHeadStyle}>
-        <div style={filterTextStyle}>
-          <h3 style={filterTitleStyle}>{t('filterTitle')}</h3>
-          <p style={introStyle}>{t('filterIntro')}</p>
-          <p style={noteStyle}>{t('filterNote')}</p>
+  return <div style={{ minWidth: 0 }}>
+    {(!settings || settings.status === 'unavailable') && <p style={settingHintStyle} role="status">{t('configUnavailable')}</p>}
+    {settings?.status === 'ready' && !settings.writable && <p style={settingHintStyle} role="status">{t('configReadOnly')}</p>}
+    <OptimizerModelRow {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
+    <ConfigSwitchRow {...rowProps} field={REASONING_SEED_FIELD} fallback={DEFAULT_REASONING_SEED}
+      label={t('seedDefaultLabel')} hint={t('seedDefaultHint')} />
+    <section style={childStyle} aria-label={t('filterTitle')}>
+      <div style={childRowStyle}>
+        <div style={{ ...settingTextStyle, flex: '1 1 240px' }}>
+          <div style={toolbarStyle}>
+            <span style={settingLabelStyle}>{t('filterTitle')}</span>
+            {!loading && loadError === null && allIds.size > 0 && <Tag tone="neutral">{t('filterSummary', { enabled: String(enabledCount), total: String(allIds.size) })}</Tag>}
+            {!expanded && dirty && <Tag tone="warning">{t('filterUnsaved')}</Tag>}
+          </div>
+          <p style={settingHintStyle}>{t('filterNote')}</p>
         </div>
-        {!loading && loadError === null && snapshot !== null && <span style={summaryStyle}>
-          {t('filterSummary', { enabled: String(enabledCount), total: String(allIds.size) })}
-        </span>}
+        {!loading && loadError === null && snapshot && allIds.size === 0 && <Button variant="outline" size="sm"
+          onClick={() => setReload(value => value + 1)}>{t('filterRefresh')}</Button>}
+        {!loading && loadError === null && allIds.size > 0 && <Button variant="outline" size="sm" aria-controls={listId}
+          disabled={saving} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {t(expanded ? 'filterCollapse' : 'filterExpand')}
+          <span style={{ display: 'inline-flex', transform: expanded ? 'rotate(180deg)' : undefined }}><IconChevronDownOutlineRegular size={14} /></span>
+        </Button>}
       </div>
       {loading && <p style={statusStyle} role="status">{t('filterLoading')}</p>}
       {!loading && loadError !== null && <div style={failureStyle} role="alert">
@@ -675,27 +592,24 @@ function SeedModelFilterPage({ t, configForm }: {
         <span>{loadError}</span>
         <span><Button variant="outline" size="sm" onClick={() => { setReload((value) => value + 1) }}>{t('filterRetry')}</Button></span>
       </div>}
-      {!loading && loadError === null && snapshot !== null && <>
+      {!loading && loadError === null && snapshot && allIds.size === 0 && <p style={statusStyle}>{t(snapshot.groups.length ? 'filterAllExcluded' : 'filterNoModels')}</p>}
+      {!loading && loadError === null && failures.length > 0 && <div style={failureStyle} role="status">
+        {failures.map((failure) => <span key={failure.id}>{t('filterFailure', { provider: failure.name, message: failure.message })}</span>)}
+      </div>}
+      {expanded && !loading && loadError === null && allIds.size > 0 && <div id={listId} style={{ display: 'grid', gap: 10, gridTemplateColumns: 'minmax(0, 1fr)' }}>
+        <p style={settingHintStyle}>{t('filterIntro')}</p>
         <div style={toolbarStyle}>
-          <Input
-            style={searchStyle}
-            type="search"
-            value={query}
-            placeholder={t('filterSearch')}
-            aria-label={t('filterSearch')}
-            onChange={(event) => { setQuery(event.target.value) }}
-          />
+          <div style={{ display: 'grid', flex: '1 1 220px', minWidth: 0 }}>
+            <Input type="search" value={query} placeholder={t('filterSearch')} aria-label={t('filterSearch')}
+              onChange={(event) => { setQuery(event.target.value) }} />
+          </div>
           <div style={toolbarActionsStyle}>
             <Button variant="ghost" size="sm" disabled={saving || dirty} onClick={() => { setReload((value) => value + 1) }}>{t('filterRefresh')}</Button>
-            <Button variant="outline" size="sm" disabled={saving || allIds.size === 0} onClick={selectAll}>{t('filterAll')}</Button>
-            <Button variant="outline" size="sm" disabled={saving || allIds.size === 0} onClick={selectNone}>{t('filterNone')}</Button>
+            <Button variant="outline" size="sm" disabled={saving || !visibleIds.size} onClick={() => toggleGroup(visibleIds, true)}>{t(query.trim() ? 'filterMatchAll' : 'filterAll')}</Button>
+            <Button variant="outline" size="sm" disabled={saving || !visibleIds.size} onClick={() => toggleGroup(visibleIds, false)}>{t(query.trim() ? 'filterMatchNone' : 'filterNone')}</Button>
           </div>
         </div>
-        {failures.length > 0 && <div style={failureStyle} role="status">
-          {failures.map((failure) => <span key={failure.id}>{t('filterFailure', { provider: failure.name, message: failure.message })}</span>)}
-        </div>}
-        {allIds.size === 0 && <p style={statusStyle}>{t('filterNoModels')}</p>}
-        {allIds.size > 0 && visibleGroups.length === 0 && <p style={statusStyle}>{t('filterNoMatch')}</p>}
+        {visibleGroups.length === 0 && <p style={statusStyle}>{t('filterNoMatch')}</p>}
         {visibleGroups.length > 0 && <div style={groupsStyle}>
           {visibleGroups.map((group) => {
             const ids = group.models.map((model) => model.id)
@@ -704,6 +618,7 @@ function SeedModelFilterPage({ t, configForm }: {
               <div style={groupHeadStyle}>
                 <Checkbox
                   checked={checked === ids.length}
+                  indeterminate={checked > 0 && checked < ids.length}
                   disabled={saving}
                   label={group.name}
                   title={group.id}
@@ -733,11 +648,15 @@ function SeedModelFilterPage({ t, configForm }: {
               : dirty ? t('filterUnsaved') : savedNotice ? t('filterSaved') : ''}
           </span>
           <Button variant="outline" size="sm" disabled={saving || !dirty} onClick={revert}>{t('filterReset')}</Button>
-          <Button variant="primary" size="sm" disabled={saving || !dirty || allIds.size === 0} onClick={save}>
+          <Button variant="primary" size="sm" disabled={saving || !dirty} onClick={save}>
             {saving ? t('filterSaving') : t('filterSave')}
           </Button>
         </div>
-      </>}
+      </div>}
     </section>
+    <ConfigSwitchRow {...rowProps} field={ADVISOR_DEFAULT_ENABLED_FIELD} fallback={DEFAULT_ADVISOR_DEFAULT_ENABLED}
+      label={t('advisorDefaultLabel')} hint={t('advisorDefaultHint')} />
+    <ConfigSwitchRow {...rowProps} field={HIDE_PLUGIN_README_FIELD} fallback={DEFAULT_HIDE_PLUGIN_README}
+      label={t('readmeHideLabel')} hint={t('readmeHideHint')} />
   </div>
 }
