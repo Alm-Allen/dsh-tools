@@ -5,6 +5,7 @@ import { Button, IconSparkleRegular, Toast, Tooltip } from '@deepseek-ai/dsh-cli
 import { OPTIMIZER_PATH, type OptimizerResponse } from '../../shared/prompt-optimizer.ts'
 import type { NS_SEED, SeedLocaleKey } from '../seed/locales.ts'
 import { applyRewrite, editableDraft, type DraftEdit } from './draft.ts'
+import { OptimizerRipple } from './OptimizerRipple.tsx'
 
 type Props = Pick<PropsRuntime<'conversation.input.right'>, 'sessionId' | 'useInput' | 'inputActions'> & PropsLocale<typeof NS_SEED>
 
@@ -102,7 +103,7 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, t }: Props)
     if (disabled || request.current) return
     const original = editableDraft(input)
     // 选文引用与文件引用不同，公开的 InputState 不含它的位置，不能把它当作普通文本覆盖
-    const card = button.closest('[data-composer-card]')
+    const card = button.closest<HTMLElement>('[data-composer-card]')
     if (!original || card?.querySelector('[data-composer-quote]')) return notify('optimizerReferences')
     if (inputActions.captureInsertion().draftRev !== original.span.draftRev) return notify('optimizerChanged')
 
@@ -110,7 +111,24 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, t }: Props)
     request.current = controller
     setNotice(undefined)
     setPending(true)
+    const editor = card?.querySelector<HTMLElement>('[data-composer-input]')
+    const restoreFocus = document.activeElement === editor || document.activeElement === button
+    const lock = new AbortController()
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.target !== card) return
+      event.preventDefault()
+      event.stopPropagation()
+      controller.abort()
+    }
+    // Lexical 的 contenteditable 由宿主管理。仅在请求期间隔离当前编辑区，保留原生停止按钮
     try {
+      if (card && editor && !editor.inert) {
+        if (restoreFocus) card.focus({ preventScroll: true })
+        editor.inert = true
+        lock.signal.addEventListener('abort', () => { editor.inert = false }, { once: true })
+        controller.signal.addEventListener('abort', () => lock.abort(), { once: true })
+        card.addEventListener('keydown', cancel, { signal: lock.signal })
+      }
       const response = await fetch(OPTIMIZER_PATH, {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
         headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, draft: original.text }),
@@ -127,15 +145,18 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, t }: Props)
       if (!response.ok || typeof result.text !== 'string' || !result.text.trim() || /[\uE100-\uE11D\uFFFC]/u.test(result.text)) return notify('optimizerFailed')
       if (inputActions.captureInsertion().draftRev !== original.span.draftRev) return notify('optimizerChanged')
       if (original.text === result.text) return notify('optimizerUnchanged')
+      lock.abort()
       const undo = applyRewrite(inputActions, original, result.text)
       if (!undo) return notify('optimizerChanged')
       notify('optimizerDone', undo)
     } catch {
       if (!controller.signal.aborted) notify('optimizerFailed')
     } finally {
+      lock.abort()
       if (request.current === controller) {
         request.current = undefined
         setPending(false)
+        if (restoreFocus && document.activeElement === card && editor?.isContentEditable) editor.focus({ preventScroll: true })
       }
     }
   }
@@ -152,6 +173,7 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, t }: Props)
         <Button size="sm" variant="ghost" style={{ width: 28, padding: 0 }} aria-label={title} aria-busy={pending}
           disabled={disabled} onMouseDown={event => event.preventDefault()} onClick={event => { void optimize(event.currentTarget) }}>
           {pending ? <OptimizerSparkle active hopping /> : <OptimizerSparkle active={!disabled} />}
+          <OptimizerRipple active={pending} />
         </Button>
       </span>
     </Tooltip>

@@ -16,6 +16,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | Host 配置、注册入口 | `src/index.ts` |
 | 提示词优化请求、上下文引用与草稿回填 | `src/host/prompt-optimizer.ts`、`src/host/quoted-message.ts`、`src/shared/prompt-optimizer.ts` |
 | 提示词优化按钮、草稿编辑与逐颗弹跳 | `src/client/prompt-optimizer/PromptOptimizer.tsx`、`src/client/prompt-optimizer/draft.ts` |
+| 提示词优化波纹、局部折射和流动边框 | `src/client/prompt-optimizer/OptimizerRipple.tsx`、`src/client/prompt-optimizer/ripple.ts`、`test/optimizer-ripple.test.ts` |
 | 精简思考示范、插入规则 | `src/host/seed/reasoning-seed.ts`、`src/host/seed/reasoning-seed-replay.ts` |
 | 精简思考 Session 存储、模型过滤与路由 | `src/host/seed/session-store.ts`、`src/host/seed/model-catalog.ts`、`src/host/seed/routes.ts` |
 | 顾问系统提示、工具描述 | `src/host/advisor/prompt.ts` |
