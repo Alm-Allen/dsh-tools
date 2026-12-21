@@ -4,7 +4,7 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import { Button, IconSparkleRegular, Toast, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { OPTIMIZER_PATH, type OptimizerRequest, type OptimizerResponse } from '../../shared/prompt-optimizer.ts'
 import type { NS_SEED, SeedLocaleKey } from '../seed/locales.ts'
-import { applyRewrite, editableDraft, readDraftQuotes, type DraftEdit } from './draft.ts'
+import { applyRewrite, editableDraft, planRewrite, readDraftQuotes, type DraftEdit } from './draft.ts'
 import { OptimizerRipple } from './OptimizerRipple.tsx'
 
 type Props = Pick<PropsRuntime<'conversation.input.right'>, 'sessionId' | 'useInput' | 'inputActions'> & PropsLocale<typeof NS_SEED> & {
@@ -117,7 +117,7 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, getSessionI
     }
     const original = editableDraft(input, quotes)
     if (!original) return notify('optimizerReferences')
-    if (inputActions.captureInsertion().draftRev !== original.span.draftRev) return notify('optimizerChanged')
+    if (inputActions.captureInsertion().draftRev !== original.draftRev) return notify('optimizerChanged')
 
     const controller = new AbortController()
     request.current = controller
@@ -155,11 +155,12 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, getSessionI
         if (result.error === 'timeout') return notify('optimizerTimeout')
         return notify('optimizerFailed')
       }
-      if (!response.ok || typeof result.text !== 'string' || !result.text.trim() || /[\uE100-\uE11D\uFFFC]/u.test(result.text)) return notify('optimizerFailed')
-      if (inputActions.captureInsertion().draftRev !== original.span.draftRev) return notify('optimizerChanged')
-      if (original.text === result.text) return notify('optimizerUnchanged')
+      const edit = planRewrite(original, result.text)
+      if (!response.ok || !edit) return notify('optimizerFailed')
+      if (inputActions.captureInsertion().draftRev !== original.draftRev) return notify('optimizerChanged')
+      if (!edit.changes.length) return notify('optimizerUnchanged')
       lock.abort()
-      const undo = applyRewrite(inputActions, original, result.text)
+      const undo = applyRewrite(inputActions, edit)
       if (!undo) return notify('optimizerChanged')
       notify('optimizerDone', undo)
     } catch {
@@ -176,7 +177,7 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, getSessionI
 
   const undo = notice?.undo
   const restore = () => {
-    if (undo && inputActions.insertText(undo.text, undo.span)) setNotice(undefined)
+    if (undo && applyRewrite(inputActions, undo)) setNotice(undefined)
     else notify('optimizerChanged')
   }
   return <>

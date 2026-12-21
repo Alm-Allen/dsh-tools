@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../same-origin.ts'
 import {
@@ -54,13 +55,23 @@ const FIBER_STATE_ACTIVE = 2
 
 interface AdvisorAgent {
   id?: unknown
+  options?: { readonly subagentDepth?: number }
   ctx?: { tools?: AdvisorTools; fiber?: { readonly state?: unknown } }
   session?: {
     id?: unknown
-    header?: AdvisorSessionHeader
+    header?: SessionHeader
     deriveMessages?: () => Parameters<typeof projectAdvisorTranscript>[0]
     requestHeader?: () => { config?: { provider?: unknown; model?: unknown } } | undefined
   }
+}
+
+function isMainAgent(input: unknown): boolean {
+  const agent = input as AdvisorAgent | undefined
+  if (!agent?.session) return false
+  // 侧对话和回退会话也有 parentSession，不能据此判断委派关系
+  const header = agent.session.header
+  return header?.origin !== 'subagent' && header?.agentPreset !== ADVISOR_SUBAGENT_PRESET
+    && (header?.delegationDepth ?? 0) === 0 && (agent.options?.subagentDepth ?? 0) === 0
 }
 
 function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessionHeader } {
@@ -112,8 +123,12 @@ export function installAdvisorAssemblyToolFilter(ctx: Context, isAdvisor: (agent
   const owned = Object.hasOwn(service, 'assemble')
   const patched = async (context?: { agent?: unknown }): Promise<unknown> => {
     const assembly = await original.call(service, context) as { tools?: readonly { readonly name?: unknown }[] } | null | undefined
-    if (!isAdvisor(context?.agent) || assembly === null || assembly === undefined || !Array.isArray(assembly.tools)) return assembly
-    const tools = filterAdvisorSubagentTools(assembly.tools)
+    if (!Array.isArray(assembly?.tools)) return assembly
+    const advisor = isAdvisor(context?.agent)
+    if (!advisor && isMainAgent(context?.agent)) return assembly
+    const tools = advisor
+      ? filterAdvisorSubagentTools(assembly.tools)
+      : assembly.tools.filter((tool) => tool.name !== CONSULT_ADVISOR_TOOL_NAME)
     return tools.length === assembly.tools.length ? assembly : { ...assembly, tools }
   }
   try { service.assemble = patched } catch { return () => {} }
@@ -142,7 +157,7 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
   }
   return {
     remember,
-    isVisible: (agent: unknown): boolean => enabled.get(advisorIdentityOf(agent).id) ?? false,
+    isVisible: (agent: unknown): boolean => isMainAgent(agent) && enabled.get(advisorIdentityOf(agent).id) === true,
     commit: (observation: AdvisorObservation): void => {
       remember(observation)
     },
@@ -153,6 +168,7 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
      */
     async observe(agent: unknown): Promise<AdvisorObservation | undefined> {
       const identity = advisorIdentityOf(agent)
+      if (!isMainAgent(agent)) return { sessionId: identity.id, enabled: false }
       const revision = revisions.get(identity.id) ?? 0
       try {
         const state = await store.state(identity.id, identity.header)
@@ -305,6 +321,7 @@ export class AdvisorService {
     if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
       return { status: 'unavailable', advice: '', detail: '顾问需要处于活动状态的智能体会话。' }
     }
+    if (!isMainAgent(agent)) return { status: 'unavailable', advice: '', detail: '只有主代理可以咨询顾问。' }
     return await this.withConsultationLock(sessionId, () => this.consultSession(args, agentInput, signal))
   }
 
@@ -431,6 +448,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     }
     if (execution.name !== CONSULT_ADVISOR_TOOL_NAME) return undefined
     const agent = execution.agent
+    if (!isMainAgent(agent)) return 'Only the main agent can consult the advisor.'
     return unmasked.get(advisorIdentityOf(agent).id) === agent
       ? 'Advisor is disabled for this conversation.'
       : undefined

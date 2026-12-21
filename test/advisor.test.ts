@@ -1,10 +1,14 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { AdvisorService } from '../src/host/advisor/index.ts'
+import type { ToolDefinition, ToolGuard } from '@deepseek-ai/dsh-tools'
+import { AdvisorService, installAdvisor, type createAdvisorStateHandler } from '../src/host/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../src/host/advisor/selection-store.ts'
+import { isToolNameVisible, isToolVisible } from '../src/host/advisor/tool-visibility.ts'
+import { CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
 
 const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
@@ -12,6 +16,88 @@ afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlin
 function defaults(): AdvisorDefaults {
   return { enabled: false, selection: null, timeoutMs: 540000, maxRetries: 1 }
 }
+
+describe('advisor access', () => {
+  it('keeps the advisor hidden from existing and new subagents across switch updates', async ({ onTestFinished }) => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-access.json`)
+    files.push(file)
+    const makeAgent = (id: string, header: object) => {
+      const release = vi.fn()
+      const restrict = vi.fn(() => release)
+      return { id, session: { id, header }, ctx: { tools: { restrict } }, release }
+    }
+    const main = makeAgent('main', { parentSession: 'previous', origin: 'rewind' })
+    const child = makeAgent('child', { parentSession: 'main', origin: 'subagent' })
+    const nested = makeAgent('nested', { delegationDepth: 2 })
+    const unmasked = makeAgent('unmasked', { origin: 'subagent' })
+    unmasked.ctx.tools.restrict.mockImplementation(() => { throw new Error('scope unavailable') })
+    const agents = [nested, unmasked]
+    let created: (payload: { agent: unknown }) => Promise<void>
+    let tool: ToolDefinition
+    let guard: ToolGuard
+    let update: ReturnType<typeof createAdvisorStateHandler>
+    const systemPrompt = {
+      assemble: async (_context: { agent: unknown }) => ({ tools: [{ name: 'write' }, { name: CONSULT_ADVISOR_TOOL_NAME }] }),
+    }
+    const dispose = installAdvisor({
+      get: (key: string) => key === 'agents' ? { list: () => agents } : undefined,
+      on(event: string, listener: typeof created) {
+        if (event === 'agent/created') created = listener
+        return () => {}
+      },
+      tools: {
+        register(definition: ToolDefinition) { tool = definition; return () => {} },
+        guard(check: ToolGuard) { guard = check; return () => {} },
+      },
+      systemPrompt,
+      webServer: { register(route: { handler: typeof update }) { update = route.handler; return () => {} } },
+    } as never, { advisorDefaultEnabled: true, advisorProvider: 'demo', advisorModel: 'reviewer' }, file)
+    onTestFinished(dispose)
+    agents.push(main, child)
+    await created!({ agent: main })
+    await created!({ agent: child })
+    expect(isToolVisible(tool!, main)).toBe(true)
+    expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME, agent: main } as never)).toBeUndefined()
+    expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME } as never)).toBeTruthy()
+    expect(isToolVisible(tool!, child)).toBe(false)
+
+    const body = { sessionId: child.id, enabled: true, default: true }
+    const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST', headers: { host: 'localhost' } })
+    const response = { writeHead: vi.fn(), end: vi.fn() }
+    await update!(request as never, response as never)
+    expect(response.writeHead).toHaveBeenCalledWith(200, expect.anything())
+    for (const agent of [child, nested, unmasked]) {
+      expect(agent.ctx.tools.restrict).toHaveBeenCalledWith({ deny: [CONSULT_ADVISOR_TOOL_NAME] })
+      expect(agent.release).not.toHaveBeenCalled()
+      expect(isToolNameVisible(CONSULT_ADVISOR_TOOL_NAME, agent)).toBe(false)
+      expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME, agent } as never)).toBeTruthy()
+      expect(guard!({ name: 'write', agent } as never)).toBeUndefined()
+      expect((await systemPrompt.assemble({ agent })).tools).toEqual([{ name: 'write' }])
+    }
+    expect(isToolVisible(tool!, main)).toBe(true)
+    expect((await systemPrompt.assemble({ agent: main })).tools).toHaveLength(2)
+  })
+
+  it.each([
+    { header: { origin: 'subagent' }, options: {} },
+    { header: { delegationDepth: 2 }, options: {} },
+    { header: {}, options: { subagentDepth: 1 } },
+    { header: { agentPreset: 'dsh-tools-advisor' }, options: {} },
+  ])('rejects direct subagent requests before reading the transcript or starting a consultation: %o', async ({ header, options }) => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-denied.json`)
+    files.push(file)
+    const store = new AdvisorSelectionStore(() => ({ ...defaults(), enabled: true, selection: { provider: 'demo', model: 'reviewer' } }), file)
+    const llm = { stream: vi.fn(), resolveModelInfo: vi.fn(async () => ({})) }
+    const service = new AdvisorService(store, llm)
+    const session = { id: 'child', header, deriveMessages: vi.fn(() => []) }
+    const result = await service.consult({ question: 'Review' }, { session, options }, new AbortController().signal)
+    expect(result.status).toBe('unavailable')
+    expect(session.deriveMessages).not.toHaveBeenCalled()
+    expect(llm.resolveModelInfo).not.toHaveBeenCalled()
+    expect(llm.stream).not.toHaveBeenCalled()
+    expect(await store.state(session.id)).toMatchObject({ activeConsultation: null, consultations: [] })
+  })
+})
 
 describe('advisor state store', () => {
   it('starts off and keeps the switch local to one session', async () => {
