@@ -52,7 +52,7 @@ function fakeSubprocess(fixture: SpawnFixture = {}) {
       done,
       collected: { stdout: reader(fixture.stdout), stderr: reader(fixture.stderr) },
       terminate: vi.fn(),
-      waitForExit: async () => true,
+      waitForExit: vi.fn(async () => true),
     }
     return handle as unknown as SubprocessHandle
   })
@@ -103,6 +103,14 @@ describe('Git Bash foreground runner', () => {
       stdout: { text: 'hello\n', truncated: false },
       stderr: { text: 'warning\n', truncated: false },
     })
+  })
+
+  it('settles on the direct command exit without waiting for surviving managed descendants', async () => {
+    const subprocess = fakeSubprocess()
+    const result = await runGitBashForeground(subprocess, request())
+    const handle = subprocess.spawn.mock.results[0].value as SubprocessHandle
+    expect(result.exitCode).toBe(0)
+    expect(handle.waitForExit).not.toHaveBeenCalled()
   })
 
   it('returns non-zero exits as a normal foreground result with truncated output spill metadata', async () => {
@@ -341,6 +349,15 @@ describe('Git Bash jobs', () => {
     drained.resolve(true)
     await expect(hooks().done).resolves.toMatchObject({ status: 'killed' })
     expect(jobs.remove).not.toHaveBeenCalled()
+  })
+
+  it('settles a successful background job on the direct command exit', async () => {
+    const { run, hooks, subprocess } = jobContext()
+    const started = await run({ run_in_background: true })
+    expect(started).toMatchObject({ kind: 'background', jobId: 'bash-1' })
+    await expect(hooks().done).resolves.toMatchObject({ status: 'completed', exitCode: 0 })
+    const handle = subprocess.spawn.mock.results[0].value as SubprocessHandle
+    expect(handle.waitForExit).not.toHaveBeenCalled()
   })
 
   it('finishes an external stop instead of promoting a stopping foreground job', async () => {

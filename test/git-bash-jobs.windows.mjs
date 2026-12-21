@@ -163,6 +163,14 @@ test('Git Bash on Windows with the native job registry and PTC bindings', { time
   for (const pid of pids) assert.ok(!livePid(pid), `still running after job_kill: ${pid} (${body})`)
   assert.equal(notices.length, 1)
 
+  const withDaemon = await run('sleep 6 </dev/null >/dev/null 2>&1 & ps -p "$!"', background)
+  const exited = await output(withDaemon.jobId, true)
+  assert.equal(exited.job.status, 'completed')
+  assert.equal(exited.job.detail, 'exit code: 0')
+  const daemonPid = /^\s*\d+\s+\d+\s+\d+\s+(\d+)\s+.*\/sleep\s*$/m.exec(exited.text)?.[1]
+  assert.ok(daemonPid, exited.text)
+  assert.ok(livePid(daemonPid), `job did not finish before its child exited: ${daemonPid}`)
+
   const visible = waitForText('foreground-ready')
   const pending = run('echo foreground-ready; sleep 30')
   const live = await visible

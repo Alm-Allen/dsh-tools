@@ -46,7 +46,7 @@ export async function runGitBashJob(
           try {
             const bashPath = request.background ? request.bashPath : await request.resolveBashPath(signal)
             handle = spawnGitBash(ctx.subprocess, { ...request, bashPath, signal })
-            outcome = await waitForGitBash(handle)
+            outcome = await waitForGitBash(handle, signal)
             if (signal.aborted || outcome.signal !== null) {
               return { status: 'killed', detail: outcome.signal === null ? 'killed before exit' : `signal: ${outcome.signal}` }
             }

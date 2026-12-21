@@ -80,13 +80,13 @@ export function spawnGitBash(subprocess: GitBashSubprocess, request: GitBashRunR
   })
 }
 
-export async function waitForGitBash(handle: SubprocessHandle): Promise<SubprocessOutcome> {
-  let outcome: SubprocessOutcome
+export async function waitForGitBash(handle: SubprocessHandle, signal: AbortSignal): Promise<SubprocessOutcome> {
+  let outcome: SubprocessOutcome | undefined
   try {
     outcome = await handle.done
   } finally {
-    // Windows 上直接子进程退出时，管道和子 shell 仍可能存活
-    await handle.waitForExit()
+    // 命令退出后 Gradle 等守护进程可能继续运行，只有取消、超时或等待失败时才等整棵进程树退出
+    if (signal.aborted || outcome === undefined) await handle.waitForExit()
   }
   if (process.platform === 'win32' && outcome.exitCode === 256) {
     throw new Error(handle.collected.stderr?.readFrom(0).text.trim() || 'Git Bash launcher failed')
@@ -121,7 +121,7 @@ export async function runGitBashForeground(subprocess: GitBashSubprocess, reques
     const handle = spawnGitBash(subprocess, { ...request, signal: d.signal })
     let outcome: SubprocessOutcome | undefined
     try {
-      outcome = await waitForGitBash(handle)
+      outcome = await waitForGitBash(handle, d.signal)
     } catch (error) {
       if (!d.signal.aborted) throw error
     }
