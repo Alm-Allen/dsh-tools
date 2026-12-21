@@ -38,6 +38,18 @@
 
 顾问设置只影响当前对话；默认关闭，除非打开插件配置页的「默认开启顾问」开关。
 
+## Git Bash 接管
+
+Windows 上安装了 Git for Windows 并检测成功时，主 Agent 的 `danger-full-access` 会话会看到 `bash` 工具，内置 `pwsh` 被隐藏。`bash` 用 Git Bash 的 `bash -c` 执行，命令使用 Bash 语法和 POSIX 风格路径，`workdir` 参数仍传 Windows 路径。`workspace-write`、`read-only`、子代理和未检测到 Git Bash 的环境继续使用 `pwsh`。
+
+插件配置的 `gitBashShellTakeover` 默认开启，`gitBashPath` 留空时自动检测，也可填 Git Bash 的 `bash.exe` 绝对路径。显式路径和自动候选都会验证 GNU bash 的 Git Bash 版本，不接受 System32 的 WSL `bash.exe`。
+
+当前会话可用原生任务工具时，`run_in_background: true` 会立即返回任务 ID。默认前台等待，超过 `timeoutMs` 且仍在运行的命令会转入后台，返回任务 ID 和已有输出。
+
+对话回复后，任务仍可继续运行。在右侧「后台任务」中展开命令即可查看最新输出。模型可用 `job_list` 查看任务、`job_output` 续读、`job_kill` 停止整棵进程树。
+
+没有任务服务或控制器时，`bash` 只支持前台执行；任务注册被拒绝也会改为前台执行。这两种情况下超时都会终止命令。`bash` 不提供 `sandbox_permissions` 或 `justification`。
+
 ## 插件页
 
 开关、提示词优化模型和思考强度更改后立即保存。标有「已覆盖」的配置项可点「重置」恢复默认设置，重置提示词优化模型时也会重置思考强度。

@@ -1,19 +1,22 @@
 # dsh-tools
 
-DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供三项主要能力，另带一个插件页显示偏好：
+DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供四项主要能力，另带一个插件页显示偏好：
 
 - **提示词优化**：在工具箱配置选择专用模型和思考强度，点输入框模型选择器右侧的星星，结合草稿和主会话上下文按意图简短改写或整理成执行文档。结果只回填，不自动发送，可撤销。
 - **精简思考**：在带工具的对话请求前插入固定示范，按 Session 开关，并可在插件管理页按模型 id 过滤，不写会话记录。
 - **顾问**：注册 `consult_advisor` 工具，把当前对话投影后交给独立的「顾问」子代理评审；模型菜单里按 Session 配置开关、模型和推理等级，顾问对话显示在 DSH 原生子智能体界面。
+- **Git Bash 接管**：Windows 上仅为完全权限的主 Agent 提供 `bash`，有原生任务服务和控制器时支持后台执行。
 - **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
 
-不声明 DSH 版本白名单：`package.json` 不写 `engines.dsh`，也不在 `peerDependencies` 里声明 `@deepseek-ai/dsh-*` 的版本范围，避免版本校验拒绝加载。开发依赖仍对齐 DSH `0.3.0-rc.2`，只用于类型检查和构建，详见“兼容性”一节。
+不声明 DSH 版本白名单：`package.json` 不写 `engines.dsh`，也不在 `peerDependencies` 里声明 `@deepseek-ai/dsh-*` 的版本范围，避免版本校验拒绝加载。Git Bash 相关的 DSH 开发依赖对齐 `0.3.0-rc.4`，其他模块仍有 `0.3.0-rc.2` 依赖，只用于类型检查和构建，详见“兼容性”一节。
 
 ## 先看哪里
 
 | 要改什么 | 先读 |
 | --- | --- |
 | Host 配置、注册入口 | `src/index.ts` |
+| Git Bash 检测、权限与工具切换 | `src/host/git-bash-detect.ts`、`src/host/git-bash-takeover.ts` |
+| Git Bash 工具契约、后台任务和 Windows 进程树 | `src/host/git-bash-tool.ts`、`src/host/git-bash-jobs.ts`、`src/host/git-bash-process.ts`、`src/host/git-bash-launcher.js` |
 | 提示词优化请求、上下文引用与草稿回填 | `src/host/prompt-optimizer.ts`、`src/host/quoted-message.ts`、`src/shared/prompt-optimizer.ts` |
 | 提示词优化按钮、草稿编辑与逐颗弹跳 | `src/client/prompt-optimizer/PromptOptimizer.tsx`、`src/client/prompt-optimizer/draft.ts` |
 | 提示词优化波纹、局部折射和流动边框 | `src/client/prompt-optimizer/OptimizerRipple.tsx`、`src/client/prompt-optimizer/ripple.ts`、`test/optimizer-ripple.test.ts` |
@@ -48,6 +51,12 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 顾问模型菜单详情页的根节点必须 `tabIndex={-1}`、`outline: none`，并在客户端 layout effect 中主动聚焦自身；否则原生 ModelSelect 的聚焦回退会给整个详情页画出 focus-visible 白边。
 - 原生 `Switch` 不接受 `style`；需要布局时放在带有 `style` 的父元素里。原生图标组件的 `IconProps` 也不接受 `style`，需要时用 `span` 包住。
 - 不要再恢复已经删除的 `AdvisorModelOption.tsx`、`skin-effort-card.ts`，也不要依赖 `dsh-claude-style` 皮肤。
+
+### Git Bash 接管
+
+- 不替换 `ctx.shell`。仅在 Windows 检测到 Git for Windows 时接管，排除 WSL 启动器。按 Agent 切换 `bash` / `pwsh`，执行前再次检查主 Agent 身份和 Session 的 `danger-full-access` 模式。
+- 只在本会话可用原生任务控制器时提供 `run_in_background`。后台任务交给 `ctx.jobs` 管理；超时转后台后从已读位置续读，不能重新执行命令。
+- 保留独立启动器的构建入口和打包清单。限制 MSYS 子进程脱离时只约束启动器，不能把 DSH 宿主放入嵌套 Windows Job。
 
 ### 顾问
 
@@ -84,7 +93,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 - 不为旧 DSH 版本保留兼容层、本地平台类型补丁或回退分支；插槽与服务直接使用 `@deepseek-ai/dsh-*` 开发依赖的类型。
 - 不要在清单里重新加入 DSH 版本限制：`engines.dsh` 和 `@deepseek-ai/dsh-*` 的 `peerDependencies` 版本范围都会被 DSH 当作加载门槛。
-- 新 API 的行为以 `E:\Study\typescript\deepseek-harness`（tag `dsh-v0.3.0-rc.2`）或当前安装的 DSH 源码为准；不要凭记忆猜 slot props。
+- 新 API 的行为以当前安装的 DSH 源码或 `../deepseek-harness` 中的对应版本为准；不要凭记忆猜 slot props。
 - 当前桌面 profile 通过 Junction 指向本目录：`C:\Users\alm\.dsh\profiles\desktop\node_modules\@alm-allen\dsh-tools`。改完执行 `npm run build`，刷新页面或重载插件即可；不需要重新安装。
 - 本机同时使用 `dsh-agent-preset`：它必须把 `dsh-tools-advisor` 排除在子代理按模型自动选预设及汉化、引导注入之外，否则顾问会被切回 `ptc` 或其提示词被改写。相关豁免在它的 `plugins/agent-preset.mjs` 与 `plugins/zh-common.mjs`。
 - `lib/` 是构建产物，已被 gitignore；不要提交 `lib/`、`node_modules/` 或临时 tarball。
@@ -100,6 +109,7 @@ npm pack --dry-run
 ```
 
 - 改 Host 配置、顾问请求或 seed 插入规则后，至少跑 typecheck、test、build。
+- 改 Git Bash 任务或进程管理后，在 Windows 运行 `test/git-bash-jobs.windows.mjs`；桌面版和 Web 版命令见 [Git Bash 验收记录](./docs/git-bash-shell-takeover-todo.md#二期实施和验证记录2026-12-21)。
 - 改客户端后必须重新 build；当前没有浏览器自动化测试，UI 需要真实打开 DSH 页面确认。
 - 提交前检查 `git status` 和 `git diff --check`，不要把 `lib/`、`node_modules/`、临时 `.tgz` 或无关文件带进提交。
 - 推送 `vX.Y.Z` tag 会触发 `.github/workflows/release.yml`；tag 必须与 `package.json` 的 version 完全一致。工作流只创建 GitHub Release，不发布 npm。已有 tag 可用 workflow_dispatch 填写 tag 重跑。

@@ -1,5 +1,14 @@
 # 更新记录
 
+## 未发布
+
+### 新增
+
+- Windows 上检测到 Git for Windows 时，主 Agent 的 `danger-full-access` 会话可用 `bash` 工具通过 Git Bash 执行命令，并隐藏内置 `pwsh`；其他模式、子代理及未检测到 Git Bash 的环境保持 `pwsh`。
+- 新增 `gitBashShellTakeover` 和 `gitBashPath` 配置，支持显式路径与自动检测，并排除 System32 的 WSL 启动器。
+- Git Bash 支持直接在后台启动命令，或在前台等待超时后转入后台。可在右侧「后台任务」中查看实时输出，也可通过 `job_list`、`job_output`、`job_kill` 查看、续读和停止任务。
+- 原生任务服务或控制器不可用时，命令在前台运行，超时即终止。停止后台任务或终止前台命令时，一并清理管道中的子 shell 和 `sleep` 等子进程。
+
 ## 0.2.1
 
 ### 变更

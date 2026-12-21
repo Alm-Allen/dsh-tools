@@ -11,9 +11,11 @@ describe('dsh-tools host entry', () => {
     const listeners: Array<{ event: string; listener: unknown; options?: unknown }> = []
     const routes: Array<{ path: string; handler: unknown }> = []
     const tools: Array<{ name: string }> = []
+    const injected: string[][] = []
     const context = {
       effect: (run: () => unknown) => { run(); return () => undefined },
       on: (event: string, listener: unknown, options?: unknown) => { listeners.push({ event, listener, options }); return () => undefined },
+      inject: (names: string[]) => { injected.push(names); return () => undefined },
       get: () => undefined,
       tools: {
         register: (tool: { name: string }) => { tools.push(tool); return () => undefined },
@@ -32,6 +34,7 @@ describe('dsh-tools host entry', () => {
       OPTIMIZER_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
+    expect(injected).toContainEqual(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'])
   })
 
   it('keeps old optimizer routes and reads an optional effort with the provider and model atomically', () => {
@@ -49,6 +52,13 @@ describe('dsh-tools host entry', () => {
   it('ships with condensed reasoning and the advisor default switches off', () => {
     expect(Config({}).reasoningSeed?.get()).toBe(false)
     expect(Config({}).advisorDefaultEnabled?.get()).toBe(false)
+  })
+
+  it('ships Git Bash takeover enabled with automatic path detection', () => {
+    expect(Config({}).gitBashShellTakeover?.get()).toBe(true)
+    expect(Config({}).gitBashPath?.get()).toBe('')
+    expect(Config({ gitBashShellTakeover: false, gitBashPath: 'C:\\Git\\bin\\bash.exe' }).gitBashShellTakeover?.get()).toBe(false)
+    expect(Config({ gitBashPath: 'C:\\Git\\bin\\bash.exe' }).gitBashPath?.get()).toBe('C:\\Git\\bin\\bash.exe')
   })
 
   it('does not offer advisor token limit settings', () => {
