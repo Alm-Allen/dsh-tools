@@ -1,7 +1,7 @@
 export const NS_SEED = 'dsh-tools-seed'
 export const zh = {
   optimizerLabel: '提示词优化模型',
-  optimizerHint: '点击输入框的星星，将模糊需求整理成执行文档，只回填不发送。所选模型会收到草稿和当前对话（含工具交互及支持的图片，不含思考），单独计费。',
+  optimizerHint: '点击星星优化正文，只回填不发送。所选模型会收到正文、选文引用和当前对话（含工具交互及支持的图片，不含思考），单独计费。',
   optimizerChoose: '选择供应商和模型',
   optimizerSaveFailed: '未能保存优化模型，请重试。',
   optimizerEffortLabel: '提示词优化思考强度',
@@ -21,7 +21,8 @@ export const zh = {
   optimizerUndo: '撤销',
   optimizerUnchanged: '提示词无需修改',
   optimizerChanged: '草稿已变动，保留了你的编辑',
-  optimizerReferences: '为保留引用，请把文件或会话引用放在正文两端，并移除选文引用后再试',
+  optimizerReferences: '请输入要优化的正文，并将选文、文件或会话引用放在正文开头或末尾',
+  optimizerQuoteUnavailable: '无法确认选文引用的位置，未进行优化。请重新引用后再试',
   optimizerFailed: '未能完成优化，原稿未变。请检查模型或稍后重试',
   optimizerTimeout: '优化超时，原稿未变。请稍后重试',
   seedTitle: '精简思考',
@@ -71,7 +72,7 @@ export const zh = {
 export type SeedLocaleKey = keyof typeof zh
 export const en: Record<SeedLocaleKey, string> = {
   optimizerLabel: 'Prompt optimization model',
-  optimizerHint: 'Use the stars to turn a rough request into an execution brief without sending it. This model receives the draft and conversation, including tools and supported images but not reasoning. Billed separately.',
+  optimizerHint: 'Use the stars to rewrite the draft without sending it. This model receives the draft body, selected quotes and conversation, including tools and supported images but not reasoning. Billed separately.',
   optimizerChoose: 'Choose provider and model',
   optimizerSaveFailed: 'Could not save the optimization model. Try again.',
   optimizerEffortLabel: 'Prompt optimization reasoning effort',
@@ -91,7 +92,8 @@ export const en: Record<SeedLocaleKey, string> = {
   optimizerUndo: 'Undo',
   optimizerUnchanged: 'No changes needed.',
   optimizerChanged: 'The draft changed. Your edits were kept.',
-  optimizerReferences: 'Move references to the beginning or end and remove inline quotes before optimizing.',
+  optimizerReferences: 'Enter text to optimize and keep quotes and references before or after that text.',
+  optimizerQuoteUnavailable: 'Could not verify the quoted text. Nothing was changed. Try quoting it again.',
   optimizerFailed: 'Could not finish optimizing. Your draft is unchanged. Check the model or try again later.',
   optimizerTimeout: 'Optimization timed out. Your draft is unchanged. Try again later.',
   seedTitle: 'Condensed reasoning',

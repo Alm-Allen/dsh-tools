@@ -1,13 +1,15 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { DraftQuote, InputState, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, IconSparkleRegular, Toast, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import { OPTIMIZER_PATH, type OptimizerResponse } from '../../shared/prompt-optimizer.ts'
+import { OPTIMIZER_PATH, type OptimizerRequest, type OptimizerResponse } from '../../shared/prompt-optimizer.ts'
 import type { NS_SEED, SeedLocaleKey } from '../seed/locales.ts'
-import { applyRewrite, editableDraft, type DraftEdit } from './draft.ts'
+import { applyRewrite, editableDraft, readDraftQuotes, type DraftEdit } from './draft.ts'
 import { OptimizerRipple } from './OptimizerRipple.tsx'
 
-type Props = Pick<PropsRuntime<'conversation.input.right'>, 'sessionId' | 'useInput' | 'inputActions'> & PropsLocale<typeof NS_SEED>
+type Props = Pick<PropsRuntime<'conversation.input.right'>, 'sessionId' | 'useInput' | 'inputActions'> & PropsLocale<typeof NS_SEED> & {
+  getSessionInput: () => SessionInput | undefined
+}
 
 interface Notice {
   id: number
@@ -80,7 +82,7 @@ export function OptimizerSparkle({ active, hopping = false }: { active: boolean;
   </span>
 }
 
-export function PromptOptimizer({ sessionId, useInput, inputActions, t }: Props): React.JSX.Element {
+export function PromptOptimizer({ sessionId, useInput, inputActions, getSessionInput, t }: Props): React.JSX.Element {
   const input: InputState = useInput((state: InputState) => state)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<Notice>()
@@ -101,17 +103,27 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, t }: Props)
   const notify = (message: SeedLocaleKey, undo?: DraftEdit) => setNotice({ id: ++sequence.current, message, undo })
   const optimize = async (button: HTMLButtonElement) => {
     if (disabled || request.current) return
-    const original = editableDraft(input)
-    // 选文引用与文件引用不同，公开的 InputState 不含它的位置，不能把它当作普通文本覆盖
     const card = button.closest<HTMLElement>('[data-composer-card]')
-    if (!original || card?.querySelector('[data-composer-quote]')) return notify('optimizerReferences')
+    if (!card) return notify('optimizerChanged')
+    const quoteCount = card.querySelectorAll('[data-composer-quote]').length
+    let quotes: readonly DraftQuote[] | undefined
+    if (quoteCount) {
+      try {
+        quotes = readDraftQuotes(getSessionInput(), input, quoteCount)
+      } catch {
+        return notify('optimizerQuoteUnavailable')
+      }
+      if (!quotes) return notify('optimizerQuoteUnavailable')
+    }
+    const original = editableDraft(input, quotes)
+    if (!original) return notify('optimizerReferences')
     if (inputActions.captureInsertion().draftRev !== original.span.draftRev) return notify('optimizerChanged')
 
     const controller = new AbortController()
     request.current = controller
     setNotice(undefined)
     setPending(true)
-    const editor = card?.querySelector<HTMLElement>('[data-composer-input]')
+    const editor = card.querySelector<HTMLElement>('[data-composer-input]')
     const restoreFocus = document.activeElement === editor || document.activeElement === button
     const lock = new AbortController()
     const cancel = (event: KeyboardEvent) => {
@@ -122,7 +134,7 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, t }: Props)
     }
     // Lexical 的 contenteditable 由宿主管理。仅在请求期间隔离当前编辑区，保留原生停止按钮
     try {
-      if (card && editor && !editor.inert) {
+      if (editor && !editor.inert) {
         if (restoreFocus) card.focus({ preventScroll: true })
         editor.inert = true
         lock.signal.addEventListener('abort', () => { editor.inert = false }, { once: true })
@@ -131,10 +143,11 @@ export function PromptOptimizer({ sessionId, useInput, inputActions, t }: Props)
       }
       const response = await fetch(OPTIMIZER_PATH, {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, draft: original.text }),
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, draft: original.text, quotes: quotes?.map(quote => quote.text) } satisfies OptimizerRequest),
       })
       const result = await response.json() as OptimizerResponse
-      if (controller.signal.aborted || !button.isConnected || card?.checkVisibility() === false) return
+      if (controller.signal.aborted || !button.isConnected || !card.checkVisibility()) return
       if (!result.ok) {
         if (result.error === 'unconfigured') return notify('optimizerSetup')
         if (result.error === 'unavailable') return notify('optimizerUnavailable')

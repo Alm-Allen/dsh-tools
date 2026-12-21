@@ -3,6 +3,12 @@ import { ROUTE_PREFIX } from '../compat.ts'
 export const OPTIMIZER_PATH = `${ROUTE_PREFIX}/prompt-optimizer`
 export const OPTIMIZER_FIELD = 'promptOptimizer'
 
+export interface OptimizerRequest {
+  sessionId: string
+  draft: string
+  quotes?: readonly string[]
+}
+
 export interface OptimizerModel {
   provider: string
   model: string

@@ -47,6 +47,12 @@ export function apply(ctx: ClientContext): void {
 
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'dsh-tools-prompt-optimizer', locale: NS_SEED,
+    inject: (sessionId: SessionId) => ({
+      getSessionInput: () => {
+        const scope: ClientContext | undefined = ctx.get('sessions')?.scope(sessionId)
+        return scope?.get('conversation')?.input.for(scope)
+      },
+    }),
   }, PromptOptimizer))
 
   const advisorInjected = (sessionId: SessionId): AdvisorInjected => {
