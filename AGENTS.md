@@ -8,7 +8,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - **Git Bash 接管**：Windows 上仅为完全权限的主 Agent 提供 `bash`，有原生任务服务和控制器时支持后台执行。
 - **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
 
-不声明 DSH 版本白名单：`package.json` 不写 `engines.dsh`，也不在 `peerDependencies` 里声明 `@deepseek-ai/dsh-*` 的版本范围，避免版本校验拒绝加载。Git Bash 相关的 DSH 开发依赖对齐 `0.3.0-rc.4`，其他模块仍有 `0.3.0-rc.2` 依赖，只用于类型检查和构建，详见“兼容性”一节。
+不声明 DSH 版本白名单：`package.json` 不写 `engines.dsh`，也不在 `peerDependencies` 里声明 `@deepseek-ai/dsh-*` 的版本范围，避免版本校验拒绝加载。DSH 开发依赖统一对齐 `0.3.0-rc.4`，配套 `@deepseek-ai/cordis@4.2.1` 和 `@deepseek-ai/schemastery@3.20.1`，只用于类型检查和构建，详见“兼容性”一节。
 
 ## 先看哪里
 

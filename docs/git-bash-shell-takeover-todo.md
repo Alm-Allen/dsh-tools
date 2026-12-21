@@ -325,3 +325,4 @@ node test/git-bash-jobs.windows.mjs "$(npm root -g)/@deepseek-ai/dsh"
 
 - 按暂存内容在临时目录验证，排除独立的顾问权限改动及其 5 项测试。使用已有开发依赖，`npm test` 通过 17 个文件、121 项用例；`npm run build`（含类型检查）通过，`npm pack --dry-run` 确认包内含 `lib/git-bash-launcher.js`。
 - **发版前需解决对等依赖冲突**：npm 12.2.2 离线执行 `npm ci --dry-run --ignore-scripts --offline` 时报告 `ERESOLVE`。项目固定 `@deepseek-ai/cordis@4.2.0`，但 `@deepseek-ai/dsh-agent@0.3.0-rc.4` 要求 `~4.2.1`，部分 DSH 包也仍为 `0.3.0-rc.2`。加 `--legacy-peer-deps` 仅验证了安装计划能解析，未做全新安装。发布工作流使用普通 `npm ci`，打标签前应统一开发依赖并验证全新安装。
+- 发版前已解决上述对等依赖冲突：全部 DSH 开发依赖统一为 `0.3.0-rc.4`，`@deepseek-ai/cordis` 升至 `4.2.1`，`@deepseek-ai/schemastery` 升至 `3.20.1`，并重新生成 `package-lock.json` 和 `pnpm-lock.yaml`。全新 `npm ci`、typecheck、test、build 和 `npm pack --dry-run` 均通过。
