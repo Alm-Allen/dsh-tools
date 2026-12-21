@@ -1,4 +1,4 @@
-import { isAbsolute, sep } from 'node:path'
+import { win32 } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, TerminalCallView, ToolDefinition, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
@@ -59,7 +59,7 @@ export function renderGitBashResult(result: GitBashResult): string {
 
 export function resolveGitBashWorkdir(modelWorkdir: string | undefined, sessionCwd: string): string {
   if (modelWorkdir === undefined) return sessionCwd
-  if (!isAbsolute(modelWorkdir)) return `${sessionCwd}${sep}${modelWorkdir}`
+  if (!win32.isAbsolute(modelWorkdir)) return `${sessionCwd}${win32.sep}${modelWorkdir}`
   return modelWorkdir
 }
 
