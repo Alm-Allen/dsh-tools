@@ -288,11 +288,34 @@ describe('advisor subagent execution', () => {
     messages.push(human(full + '!'))
     await service.consult({ question: 'Above boundary' }, agent, signal)
     expect(fake.stream).toHaveBeenCalledTimes(1)
-    expect(fake.stream.mock.calls[0]![0]).toMatchObject({ provider: 'demo', model: 'main', purpose: 'advisor-summary', tools: [], sessionId: 'session-a' })
+    expect(fake.stream.mock.calls[0]![0]).toMatchObject({ provider: 'demo', model: 'main', purpose: 'advisor-summary' })
     const delivery = JSON.stringify(host.sent[0]!.content)
     expect(delivery).toContain('Verified summary.')
     expect(delivery).not.toContain('Partial draft')
     expect(delivery).not.toContain(full)
+  })
+
+  it('replays the main-session request prefix for cache reuse without mutating main history', async () => {
+    const { service, fake, agent, messages } = await makeService('prefix-cache')
+    messages.unshift({ role: 'system', content: [{ type: 'text', text: 'MAIN-SYSTEM-PREFIX' }], source: { kind: 'system-prompt' } } as never)
+    messages.push(human('字'.repeat(71_000)))
+    const tools = [{ name: 'read', description: 'Read files', parameters: {} }] as never
+    const toolHistory = { tools: [], updates: [] } as never
+    const before = JSON.stringify(messages)
+    const session = { ...agent.session, requestHeader: () => ({ config: { provider: 'demo', model: 'main', reasoningEffort: 'high' }, tools }), toolHistory: () => toolHistory }
+    const result = await service.consult({ question: 'Review' }, { ...agent, session }, new AbortController().signal)
+    expect(result.status).toBe('ok')
+    const request = fake.stream.mock.calls[0]![0]
+    expect(request).toMatchObject({ provider: 'demo', model: 'main', purpose: 'advisor-summary' })
+    expect(request.sessionId).toBeUndefined()
+    expect(request.tools).toEqual(tools)
+    expect(request.toolHistory).toBe(toolHistory)
+    expect(request.reasoningEffort).toBe('high')
+    expect(request.system).toBeUndefined()
+    expect(request.messages.slice(0, messages.length)).toEqual(messages)
+    expect(request.messages).toHaveLength(messages.length + 1)
+    expect(JSON.stringify(request.messages.at(-1)!.content)).toContain('Summarize the main-agent conversation above')
+    expect(JSON.stringify(messages)).toBe(before)
   })
 
   it('reuses the main checkpoint, summarizes only pending quotes and accepts a late tool result once', async () => {
@@ -309,10 +332,11 @@ describe('advisor subagent execution', () => {
     await service.consult({ question: 'Inspect this', evidence: 'Decisive evidence' }, agent, signal)
     expect(fake.stream).toHaveBeenCalledTimes(1)
     const material = JSON.stringify(fake.stream.mock.calls[0]![0].messages)
+    expect(fake.stream.mock.calls[0]![0].messages.slice(0, messages.length)).toEqual(messages)
     expect(material).toContain('Retained tail')
     expect(material).toContain(big)
-    expect(material).not.toContain('Native checkpoint')
-    expect(material).not.toContain('PRIVATE')
+    expect(material).toContain('Native checkpoint')
+    expect(material).toContain('PRIVATE')
     expect(material).not.toContain('Decisive evidence')
     const first = JSON.stringify(host.starts[0]!['prompt'])
     expect(first).toContain('Native checkpoint')
@@ -428,7 +452,7 @@ describe('advisor subagent execution', () => {
     await service.consult({ question: 'Retry' }, agent, signal)
     expect(host.sent).toHaveLength(1)
     expect(fake.stream).toHaveBeenCalledTimes(5)
-    for (const [request] of fake.stream.mock.calls) expect(JSON.stringify(request.messages)).not.toContain('Implement the feature')
+    for (const [request] of fake.stream.mock.calls) expect(request.messages.slice(0, messages.length)).toEqual(messages)
   })
 
   it('cancels the summary together with the consultation and retries from the same material', async () => {

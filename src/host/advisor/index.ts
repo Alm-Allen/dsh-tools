@@ -15,7 +15,7 @@ import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from './langua
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
 import { omitCoveredCheckpoints, projectAdvisorTranscript } from './transcript.ts'
-import { AdvisorContextError, prepareAdvisorDelivery } from './compression.ts'
+import { AdvisorContextError, prepareAdvisorDelivery, type MainSummaryReplay } from './compression.ts'
 import { requestAdvisor, type AdvisorLlm, type AdvisorModelInfo } from './request.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
@@ -63,7 +63,8 @@ interface AdvisorAgent {
     header?: SessionHeader
     readEvents?: Session['readEvents']
     deriveMessages?: () => Parameters<typeof projectAdvisorTranscript>[0]
-    requestHeader?: () => { config?: { provider?: unknown; model?: unknown } } | undefined
+    requestHeader?: () => { config?: { provider?: unknown; model?: unknown; reasoningEffort?: unknown }; tools?: GenerateOptions['tools'] } | undefined
+    toolHistory?: () => GenerateOptions['toolHistory']
   }
 }
 
@@ -243,7 +244,8 @@ function mainRouteOf(agent: AdvisorAgent | undefined): AdvisorRoute | null {
   const config = agent?.session?.requestHeader?.()?.config
   const provider = typeof config?.provider === 'string' ? config.provider : ''
   const model = typeof config?.model === 'string' ? config.model : ''
-  return provider === '' || model === '' ? null : { provider, model }
+  const reasoningEffort = typeof config?.reasoningEffort === 'string' && config.reasoningEffort !== '' ? config.reasoningEffort : undefined
+  return provider === '' || model === '' ? null : { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
 }
 
 interface PreparedConsultation {
@@ -369,8 +371,15 @@ export class AdvisorService {
       } catch {
         throw new AdvisorContextError('无法确认顾问上下文，请重试。')
       }
+      const requestHeader = session.requestHeader?.()
+      const replay: MainSummaryReplay = {
+        messages: [...messages],
+        ...(requestHeader?.tools === undefined ? {} : { tools: [...requestHeader.tools] }),
+        ...(session.toolHistory === undefined ? {} : { toolHistory: session.toolHistory() }),
+      }
       return prepareAdvisorDelivery(transcript, {
-        llm: this.llm, main, route, info, question, historyTokens, sessionId: sessionId as GenerateOptions['sessionId'], signal: abort,
+        llm: this.llm, main, route, info, question, historyTokens, signal: abort,
+        replay,
       })
     }
     let result: AdvisorResult
