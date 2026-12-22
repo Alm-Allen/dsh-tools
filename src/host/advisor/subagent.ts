@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { deriveEventMessage, SessionId } from '@deepseek-ai/dsh-session'
 import type { AdvisorFocus, AdvisorResult, AdvisorRoute, AdvisorUsage } from '../../shared/advisor-contracts.ts'
 import type { ProgressUpdateLanguage } from './language.ts'
 import { ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
 import type { AdvisorTranscriptProjection } from './transcript.ts'
-import { quoteMainMessage, textOfBlock } from '../quoted-message.ts'
+import { estimateAdvisorTokens, type AdvisorDelivery } from './compression.ts'
+import { textOfBlock } from '../quoted-message.ts'
 import type { AdvisorInjectionCheckpoint, AdvisorInjectionStore } from './context-injection-store.ts'
 
 export const ADVISOR_SUBAGENT_NAME = 'advisor'
@@ -75,7 +77,11 @@ export interface AdvisorSubagentInput {
   question: string
   focusKind: AdvisorFocus
   language: ProgressUpdateLanguage
-  project: (childId: string, checkpoint?: AdvisorInjectionCheckpoint) => AdvisorTranscriptProjection
+  project: (signal: AbortSignal, child?: {
+    id: string
+    checkpoint?: AdvisorInjectionCheckpoint
+    historyTokens?: () => Promise<number>
+  }) => Promise<AdvisorDelivery>
   route: AdvisorRoute
   timeoutMs: number
 }
@@ -103,29 +109,12 @@ function record(value: unknown): RecordLike {
   return typeof value === 'object' && value !== null ? value as RecordLike : {}
 }
 
-/**
- * Render the already-projected transcript as quoted data. It must never be sent
- * as native assistant/tool messages to the advisor: those roles would claim the
- * main agent's history is the advisor's own. The subagent message carrier adds
- * its own `Agent lead sent a message:` prefix around this text.
- */
-export function renderAdvisorTranscriptDocument(transcript: AdvisorTranscriptProjection): string {
-  const parts: string[] = transcript.incremental
-    ? ['<<<INCREMENTAL_UPDATE_OF_MAIN_AGENT_CONVERSATION_TRANSCRIPT>>>',
-        'This is a follow-up consultation. Only main-agent conversation messages not supplied in an earlier consultation are quoted below; the transcript already supplied in your earlier consultation remains in your conversation history.']
-    : ['<<<QUOTED_MAIN_AGENT_CONVERSATION_TRANSCRIPT>>>']
-  if (transcript.messages.length === 0) parts.push('No new main-agent conversation messages were supplied for this consultation.')
-  transcript.messages.forEach((message, index) => parts.push(quoteMainMessage(message, index)))
-  parts.push('<<<END_QUOTED_MAIN_AGENT_CONVERSATION_TRANSCRIPT>>>')
-  return parts.join('\n\n')
-}
-
-export function renderAdvisorSubagentMessage(input: AdvisorSubagentInput, transcript: AdvisorTranscriptProjection): string {
+export function renderAdvisorSubagentMessage(input: AdvisorSubagentInput, transcript: AdvisorDelivery): string {
   return [
     input.question,
     advisorFocusDirective(input.focusKind),
     advisorLanguageDirective(input.language),
-    renderAdvisorTranscriptDocument(transcript),
+    transcript.document,
     ADVISOR_OUTPUT_CONTRACT,
   ].join('\n\n')
 }
@@ -231,6 +220,22 @@ export class AdvisorSubagentExecutor {
     try { return (this.ctx as unknown as { get(name: string): unknown }).get('agents') as { get?: (id: string) => unknown } | undefined } catch { return undefined }
   }
 
+  private async historyTokens(childId: string): Promise<number> {
+    const id = SessionId(childId)
+    const session = this.ctx.sessions?.get(id)
+    const meter = this.ctx.get('tokenMeter')
+    if (session && meter) return meter.measure(session).totalTokens
+
+    // 冷会话只读当前有效消息，不为估算唤醒顾问，也不把已压缩的历史计入窗口
+    const messages = session?.deriveMessages() ?? (await this.ctx.sessionQuery?.readSurface(id))?.events.map(event => deriveEventMessage(event))
+    if (!messages) return 0
+    let tokens = 2048
+    for (const message of messages) {
+      if (message) tokens += estimateAdvisorTokens(JSON.stringify(message.content)) + 4
+    }
+    return tokens
+  }
+
   private usage(sessionId: string): AdvisorUsage | undefined {
     try {
       const sessions = (this.ctx as unknown as { get(name: string): unknown }).get('sessions') as { get?: (id: string) => unknown } | undefined
@@ -288,7 +293,10 @@ export class AdvisorSubagentExecutor {
   }
   private async consultExisting(runtime: AdvisorSubagentRuntime, parent: unknown, parentSessionId: string, childId: string, input: AdvisorSubagentInput, signal: AbortSignal): Promise<AdvisorResult> {
     const checkpoint = await this.injectedContext(parentSessionId)
-    const transcript = input.project(childId, checkpoint?.childId === childId ? checkpoint : undefined)
+    const transcript = await input.project(signal, {
+      id: childId, checkpoint: checkpoint?.childId === childId ? checkpoint : undefined,
+      historyTokens: () => this.historyTokens(childId),
+    })
     const text = renderAdvisorSubagentMessage(input, transcript)
     const before = this.usage(childId)
     const waiting = this.waitForEnd(childId, signal)
@@ -327,7 +335,7 @@ export class AdvisorSubagentExecutor {
         return await this.consultExisting(runtime, parent, parentSessionId, String(child['id']), input, gateway.signal)
       }
       const childId = randomUUID()
-      const transcript = input.project(childId)
+      const transcript = await input.project(gateway.signal, { id: childId })
       const text = renderAdvisorSubagentMessage(input, transcript)
       let activation: AdvisorSubagentActivation
       try {

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
-import type { SessionHeader } from '@deepseek-ai/dsh-session'
+import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../same-origin.ts'
 import {
@@ -14,8 +14,9 @@ import { ADVISOR_TOOL_DESCRIPTION, advisorFocusOf, formatAdvisorEvidence } from 
 import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from './language.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
-import { projectAdvisorTranscript } from './transcript.ts'
-import { requestAdvisor, type AdvisorLlm } from './request.ts'
+import { omitCoveredCheckpoints, projectAdvisorTranscript } from './transcript.ts'
+import { AdvisorContextError, prepareAdvisorDelivery } from './compression.ts'
+import { requestAdvisor, type AdvisorLlm, type AdvisorModelInfo } from './request.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
 import { AdvisorInjectionStore } from './context-injection-store.ts'
@@ -60,6 +61,7 @@ interface AdvisorAgent {
   session?: {
     id?: unknown
     header?: SessionHeader
+    readEvents?: Session['readEvents']
     deriveMessages?: () => Parameters<typeof projectAdvisorTranscript>[0]
     requestHeader?: () => { config?: { provider?: unknown; model?: unknown } } | undefined
   }
@@ -247,7 +249,7 @@ function mainRouteOf(agent: AdvisorAgent | undefined): AdvisorRoute | null {
 interface PreparedConsultation {
   route: AdvisorRoute
   messages: readonly Message[]
-  includeImages: boolean
+  info?: AdvisorModelInfo
   question: string
   timeoutMs: number
   maxRetries: number
@@ -295,7 +297,7 @@ export class AdvisorService {
     const question = evidence === null ? focus : `${focus}\n\n${evidence}`
     return {
       prepared: {
-        route: selection, messages, includeImages: info?.inputModalities?.includes('image') ?? true, question,
+        route: selection, messages, info, question,
         timeoutMs: state.limits.timeoutMs, maxRetries: state.limits.maxRetries,
         language, focusKind,
       },
@@ -335,7 +337,8 @@ export class AdvisorService {
     const header = session.header
     const preparation = await this.prepare(args, session, sessionId, header, signal)
     if ('result' in preparation) return preparation.result
-    const { route, messages, includeImages, question, timeoutMs, maxRetries, language, focusKind } = preparation.prepared
+    const { route, messages, info, question, timeoutMs, maxRetries, language, focusKind } = preparation.prepared
+    const main = mainRouteOf(agent)
     const active = this.selections.beginConsultation(sessionId, {
       id: randomUUID(), startedAt: Date.now(), question: args.question,
       ...(focusKind === 'other' ? {} : { focus: focusKind }),
@@ -352,31 +355,44 @@ export class AdvisorService {
       }).catch(() => undefined)
       return value
     }
+    const project: AdvisorSubagentInput['project'] = async (abort, child) => {
+      const checkpoint = child?.checkpoint
+      const transcript = projectAdvisorTranscript(child ? withoutAdvisorSettlementMessages(messages, child.id) : messages, {
+        includeImages: info?.inputModalities?.includes('image') ?? true,
+        alreadyInjectedMessageIds: checkpoint?.messageIds, alreadyInjectedToolCallIds: checkpoint?.toolCallIds,
+      })
+      let historyTokens = 0
+      try {
+        if (checkpoint) await omitCoveredCheckpoints(transcript, checkpoint.messageIds, session)
+        if (info?.context && child?.historyTokens) historyTokens = await child.historyTokens()
+        abort.throwIfAborted()
+      } catch {
+        throw new AdvisorContextError('无法确认顾问上下文，请重试。')
+      }
+      return prepareAdvisorDelivery(transcript, {
+        llm: this.llm, main, route, info, question, historyTokens, sessionId: sessionId as GenerateOptions['sessionId'], signal: abort,
+      })
+    }
     let result: AdvisorResult
     try {
       const subagent = this.subagent?.runtime() === undefined ? undefined : this.subagent
       if (subagent !== undefined) {
-        const input: AdvisorSubagentInput = {
-          question, focusKind, language, route, timeoutMs,
-          project: (childId, checkpoint) => projectAdvisorTranscript(withoutAdvisorSettlementMessages(messages, childId), {
-            includeImages, alreadyInjectedMessageIds: checkpoint?.messageIds, alreadyInjectedToolCallIds: checkpoint?.toolCallIds,
-          }),
-        }
-        result = await subagent.consult(agent, sessionId, input, signal)
+        result = await subagent.consult(agent, sessionId, { question, focusKind, language, route, timeoutMs, project }, signal)
       } else {
         result = await requestAdvisor({
-          llm: this.llm, route, transcript: projectAdvisorTranscript(messages, { includeImages }), question,
+          llm: this.llm, route, prepareTranscript: project, question,
           timeoutMs, maxRetries,
           sessionId: sessionId as GenerateOptions['sessionId'], signal, language,
           focus: focusKind,
         })
       }
     } catch (error) {
+      if (signal.aborted) return record({ status: 'cancelled', advice: '', advisor: route, detail: '顾问咨询已取消。' })
+      if (error instanceof AdvisorContextError) return record({ status: 'unavailable', advice: '', advisor: route, detail: error.message })
       await record({ status: 'unavailable', advice: '', advisor: route,
         detail: error instanceof Error ? error.message : String(error) })
       throw error
     }
-    const main = mainRouteOf(agent)
     if (main !== null && result.advisor !== undefined && main.provider === result.advisor.provider && main.model === result.advisor.model) {
       const warning = '顾问与主模型是同一个模型，因此只会增加成本，无法提供独立视角。'
       return record({ ...result, detail: result.detail === undefined ? warning : `${result.detail}\n${warning}` })

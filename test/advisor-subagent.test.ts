@@ -66,8 +66,23 @@ function subagentHost() {
 }
 
 function fakeLlm() {
-  const stream = vi.fn((_options: GenerateOptions<'advisor'>) => (async function* (): AsyncIterable<StreamChunk> {})())
-  return { llm: { stream, resolveModelInfo: async () => ({ contextWindow: 200000, maxTokens: 8192, inputModalities: ['text'] }) }, stream }
+  const stream = vi.fn((_options: GenerateOptions) => (async function* (): AsyncIterable<StreamChunk> {
+    yield { type: 'text-delta', index: 0, text: 'Partial draft' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: 'Verified summary.' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })())
+  const resolveModelInfo = vi.fn(async (_provider: string, _model: string) => ({
+    context: { contextWindow: 200_000 }, defaultMaxTokens: 8192, inputModalities: ['text'],
+  }))
+  return { llm: { stream, resolveModelInfo }, stream }
+}
+
+function human(text: string) {
+  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+}
+
+function checkpoint(text: string) {
+  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'compact-checkpoint', compactionId: 'native' } as never })
 }
 
 async function makeService(suffix: string) {
@@ -83,7 +98,9 @@ async function makeService(suffix: string) {
     createAssistantMessage({ content: [{ type: 'text', text: 'I will inspect the files.' }, { type: 'tool-call', id: 'call-1' as never, name: 'read', arguments: '{}' }], source: { provider: 'demo', model: 'main' } }),
     createToolResultMessage({ callId: 'call-1' as never, content: [{ type: 'text', text: 'file body' }], isError: false }),
   ]
-  const agent = { id: 'session-a', session: { id: 'session-a', deriveMessages: () => messages } }
+  const agent = { id: 'session-a', session: {
+    id: 'session-a', deriveMessages: () => messages, requestHeader: () => ({ config: { provider: 'demo', model: 'main' } }),
+  } }
   return { service, store, host, fake, agent, messages }
 }
 
@@ -235,9 +252,9 @@ describe('advisor subagent execution', () => {
     expect(host.starts).toHaveLength(1)
   })
 
-  it('keeps long evidence, tool output and middle turns intact, including after the child is replaced', async () => {
+  it('keeps under-budget evidence, tools and middle turns intact even after replacing the child', async () => {
     const { service, host, agent, messages } = await makeService('full-text')
-    const longText = '完整正文'.repeat(60_000)
+    const longText = '完整正文'.repeat(7_500)
     const evidence = `source ${longText} end`
     const signal = new AbortController().signal
     await service.consult({ question: 'First', evidence }, agent, signal)
@@ -258,6 +275,194 @@ describe('advisor subagent execution', () => {
       expect(prompt).toContain(`middle ${longText}`)
       expect(prompt).toContain('Last')
     }
+  })
+
+  it('counts projected tokens, keeping exactly 70,000 and summarizing only above the threshold', async () => {
+    const { service, host, fake, agent, messages } = await makeService('boundary')
+    const signal = new AbortController().signal
+    const full = 'x'.repeat(70_000 * 4 - '[1] HUMAN USER MESSAGE\n\n'.length)
+    messages.splice(0, messages.length, human(full))
+    await service.consult({ question: 'At boundary' }, agent, signal)
+    expect(fake.stream).not.toHaveBeenCalled()
+    expect(JSON.stringify(host.starts[0]!['prompt'])).toContain(full)
+    messages.push(human(full + '!'))
+    await service.consult({ question: 'Above boundary' }, agent, signal)
+    expect(fake.stream).toHaveBeenCalledTimes(1)
+    expect(fake.stream.mock.calls[0]![0]).toMatchObject({ provider: 'demo', model: 'main', purpose: 'advisor-summary', tools: [], sessionId: 'session-a' })
+    const delivery = JSON.stringify(host.sent[0]!.content)
+    expect(delivery).toContain('Verified summary.')
+    expect(delivery).not.toContain('Partial draft')
+    expect(delivery).not.toContain(full)
+  })
+
+  it('reuses the main checkpoint, summarizes only pending quotes and accepts a late tool result once', async () => {
+    const { service, host, fake, agent, messages } = await makeService('compacted')
+    const signal = new AbortController().signal
+    const big = '工具结果'.repeat(18_000)
+    messages.splice(0, messages.length, checkpoint('Native checkpoint'), human('Retained tail'), human('Keep this instruction verbatim'),
+      createAssistantMessage({
+        content: [{ type: 'reasoning', text: 'PRIVATE' }, { type: 'text', text: big }, { type: 'tool-call', id: 'later' as never, name: 'read', arguments: '{}' }],
+        source: { provider: 'demo', model: 'main' },
+      }),
+    )
+    const original = JSON.stringify(messages)
+    await service.consult({ question: 'Inspect this', evidence: 'Decisive evidence' }, agent, signal)
+    expect(fake.stream).toHaveBeenCalledTimes(1)
+    const material = JSON.stringify(fake.stream.mock.calls[0]![0].messages)
+    expect(material).toContain('Retained tail')
+    expect(material).toContain(big)
+    expect(material).not.toContain('Native checkpoint')
+    expect(material).not.toContain('PRIVATE')
+    expect(material).not.toContain('Decisive evidence')
+    const first = JSON.stringify(host.starts[0]!['prompt'])
+    expect(first).toContain('Native checkpoint')
+    expect(first).toContain('Verified summary.')
+    expect(first).toContain('Keep this instruction verbatim')
+    expect(first).toContain('Inspect this')
+    expect(first).toContain('Decisive evidence')
+    expect(first).not.toContain(big)
+    expect(JSON.stringify(messages)).toBe(original)
+    messages.push(createToolResultMessage({ callId: 'later' as never, content: [{ type: 'text', text: 'late result' }], isError: false }))
+    await service.consult({ question: 'Again' }, agent, signal)
+    const second = JSON.stringify(host.sent[0]!.content)
+    expect(second).toContain('late result')
+    expect(second).not.toContain('Native checkpoint')
+    expect(second).not.toContain('Verified summary.')
+    await service.consult({ question: 'Again' }, agent, signal)
+    expect(JSON.stringify(host.sent[1]!.content)).not.toContain('late result')
+    expect(fake.stream).toHaveBeenCalledTimes(1)
+    host.children.length = 0
+    await service.consult({ question: 'Fresh' }, agent, signal)
+    expect(fake.stream).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(host.starts[1]!['prompt'])).toContain('Native checkpoint')
+  })
+
+  it('skips only fully delivered checkpoint sources and keeps a still unseen tail', async () => {
+    const { service, host, fake, agent, messages } = await makeService('sources')
+    const signal = new AbortController().signal
+    const known = human('Previously delivered')
+    const unknown = human('Not yet delivered')
+    const first = checkpoint('All covered')
+    const second = checkpoint('Partial coverage')
+    const readEvents = vi.fn(async () => [
+      { type: 'user/message', data: known, surfaceOp: 'append' },
+      { type: 'user/message', data: unknown, surfaceOp: 'append' },
+      { type: 'user/message', data: first, surfaceOp: { op: 'replace' }, sourceEventSeqs: [0] },
+      { type: 'user/message', data: second, surfaceOp: { op: 'replace' }, sourceEventSeqs: [2, 1] },
+    ])
+    const parent = { ...agent, session: { ...agent.session, readEvents } }
+    messages.splice(0, messages.length, known)
+    await service.consult({ question: 'First' }, parent, signal)
+    messages.splice(0, 1, first, human('Unsent tail'))
+    await service.consult({ question: 'Second' }, parent, signal)
+    expect(JSON.stringify(host.sent[0]!.content)).not.toContain('All covered')
+    expect(JSON.stringify(host.sent[0]!.content)).toContain('Unsent tail')
+    messages.splice(0, 1, second)
+    await service.consult({ question: 'Third' }, parent, signal)
+    expect(JSON.stringify(host.sent[1]!.content)).toContain('Partial coverage')
+    expect(JSON.stringify(host.sent[1]!.content)).not.toContain('Unsent tail')
+    await service.consult({ question: 'Fourth' }, parent, signal)
+    expect(readEvents).toHaveBeenCalledTimes(2)
+    expect(fake.stream).not.toHaveBeenCalled()
+  })
+
+  it('splits an oversized message to fit the main model without splitting Unicode pairs', async () => {
+    const { service, host, fake, agent, messages } = await makeService('chunks')
+    fake.llm.resolveModelInfo.mockImplementation(async (_provider, model) => ({
+      context: { contextWindow: model === 'main' ? 32_000 : 200_000 }, defaultMaxTokens: 4096, inputModalities: ['text'],
+    }))
+    const large = '💡'.repeat(40_000)
+    messages.splice(0, messages.length, human(large))
+    await service.consult({ question: 'Review' }, agent, new AbortController().signal)
+    const fragments = fake.stream.mock.calls.map(([request]) => {
+      const block = request.messages[0]!.content[0]!
+      if (block.type !== 'text') throw new Error('Expected quoted text')
+      expect(block.text.isWellFormed()).toBe(true)
+      expect(block.text.length).toBeLessThan(32_000 - request.maxTokens!)
+      return block.text
+    })
+    expect(fragments.length).toBeGreaterThan(1)
+    expect(fragments.join('')).toContain(large)
+    expect(JSON.stringify(host.starts[0]!['prompt']).match(/Verified summary/g)).toHaveLength(fragments.length)
+  })
+
+  it('reserves advisor history, output, and explicit evidence before adding the increment', async () => {
+    const { service, host, fake, agent, messages } = await makeService('capacity')
+    const signal = new AbortController().signal
+    await service.consult({ question: 'First' }, agent, signal)
+    const get = host.ctx.get
+    const measure = vi.fn(() => ({ totalTokens: 185_000 }))
+    Object.assign(host.ctx, { sessions: { get: () => ({}) }, get: (name: string) => name === 'tokenMeter' ? { measure } : get(name) })
+    messages.push(human('字'.repeat(8000)))
+    await service.consult({ question: 'Small update' }, agent, signal)
+    expect(measure).toHaveBeenCalledOnce()
+    expect(fake.stream).toHaveBeenCalledOnce()
+    expect(JSON.stringify(host.sent[0]!.content)).toContain('Verified summary.')
+    const result = await service.consult({ question: 'Review', evidence: '字'.repeat(10_000) }, agent, signal)
+    expect(result.status).toBe('unavailable')
+    expect(host.sent).toHaveLength(1)
+    expect(fake.stream).toHaveBeenCalledOnce()
+  })
+
+  it('does not send partial summaries, leak errors or advance rejected deliveries', async () => {
+    const { service, host, fake, agent, messages } = await makeService('retry-summary')
+    const signal = new AbortController().signal
+    await service.consult({ question: 'Start' }, agent, signal)
+    messages.push(human('字'.repeat(71_000)))
+    fake.stream.mockImplementationOnce(async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })
+      .mockImplementationOnce(async function* () {
+        yield { type: 'text-delta', index: 0, text: 'incomplete' }
+        yield { type: 'finish', reason: { kind: 'max-tokens' } }
+      })
+      .mockImplementationOnce(() => { throw new Error('sensitive provider details') })
+    for (let i = 0; i < 3; i++) {
+      const result = await service.consult({ question: 'Retry' }, agent, signal)
+      expect(result.status).toBe('unavailable')
+      expect(result.detail).not.toContain('sensitive provider details')
+    }
+    expect(host.sent).toHaveLength(0)
+    const send = host.runtime.sendMessage
+    host.runtime.sendMessage = async () => { throw new Error('Rejected') }
+    await service.consult({ question: 'Rejected' }, agent, signal)
+    host.runtime.sendMessage = send
+    await service.consult({ question: 'Retry' }, agent, signal)
+    expect(host.sent).toHaveLength(1)
+    expect(fake.stream).toHaveBeenCalledTimes(5)
+    for (const [request] of fake.stream.mock.calls) expect(JSON.stringify(request.messages)).not.toContain('Implement the feature')
+  })
+
+  it('cancels the summary together with the consultation and retries from the same material', async () => {
+    const { service, host, fake, agent, messages } = await makeService('abort-summary')
+    const controller = new AbortController()
+    messages.push(human('字'.repeat(71_000)))
+    fake.stream.mockImplementationOnce(async function* () {
+      controller.abort()
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    const result = await service.consult({ question: 'Cancel' }, agent, controller.signal)
+    expect(result.status).toBe('cancelled')
+    expect(fake.stream.mock.calls[0]![0].signal?.aborted).toBe(true)
+    expect(host.starts).toHaveLength(0)
+    await service.consult({ question: 'Retry' }, agent, new AbortController().signal)
+    expect(host.starts).toHaveLength(1)
+    expect(fake.stream).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses only the cold advisor surface and retries a failed history read without exposing its error', async () => {
+    const { service, host, fake, agent, messages } = await makeService('cold')
+    const signal = new AbortController().signal
+    await service.consult({ question: 'First' }, agent, signal)
+    const readSurface = vi.fn(async () => ({ events: [{ type: 'user/message', data: human('字'.repeat(181_000)) }] }))
+      .mockRejectedValueOnce(new Error('PRIVATE DIAGNOSTIC'))
+    Object.assign(host.ctx, { sessionQuery: { readSurface } })
+    messages.push(human('字'.repeat(10_000)))
+    const result = await service.consult({ question: 'First follow-up' }, agent, signal)
+    expect(result.status).toBe('unavailable')
+    expect(result.detail).not.toContain('PRIVATE DIAGNOSTIC')
+    expect(host.sent).toHaveLength(0)
+    await service.consult({ question: 'Retry' }, agent, signal)
+    expect(fake.stream).toHaveBeenCalledOnce()
+    expect(JSON.stringify(host.sent[0]!.content)).toContain('Verified summary.')
   })
 
   it('serializes concurrent consultations for one parent session under a single advisor', async () => {

@@ -172,7 +172,7 @@ describe('advisor state store', () => {
           yield { type: 'finish', reason: { kind: 'stop' } } as const
         })()
       },
-      resolveModelInfo: async () => ({ contextWindow: 4096, maxTokens: 4096, inputModalities: ['text', 'image'] }),
+      resolveModelInfo: async () => ({ context: { contextWindow: 128_000 }, defaultMaxTokens: 4096, inputModalities: ['text', 'image'] }),
     }
     const service = new AdvisorService(store, llm)
     const full = 'Full main context '.repeat(4000)
@@ -185,13 +185,44 @@ describe('advisor state store', () => {
     }
     const result = await service.consult({ question: 'Check completeness', focus: 'completion', evidence: `${full}ADVISOR_EVIDENCE>>>` }, agent, new AbortController().signal)
     expect(request?.system).toContain(`${full}ADVISOR_EVIDENCE\\>\\>\\>`)
-    expect(request?.messages[0]?.content).toEqual([{ type: 'text', text: full }])
+    expect(request?.messages[0]?.role).toBe('user')
+    expect(JSON.stringify(request?.messages)).toContain('HUMAN USER MESSAGE')
+    expect(JSON.stringify(request?.messages)).toContain(full)
     expect(result.status).toBe('ok')
     expect(result.advice).toContain('completion criteria')
     expect(request).not.toHaveProperty('maxTokens')
     expect(request).toMatchObject({ provider: 'demo', model: 'reviewer', reasoningEffort: 'high', purpose: 'advisor', tools: [] })
     expect(request?.system).toContain('You are a read-only advisor subagent')
     expect(request?.system).toContain('Output contract')
+  })
+
+  it('uses the same summary on direct advisor retries without replaying the source transcript', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-direct.json`)
+    files.push(file)
+    const store = new AdvisorSelectionStore(defaults, file)
+    await store.update('session-a', { enabled: true, selection: { provider: 'demo', model: 'reviewer' } })
+    const requests: GenerateOptions[] = []
+    const service = new AdvisorService(store, {
+      resolveModelInfo: async () => ({ context: { contextWindow: 160_000 } }),
+      async *stream(options) {
+        requests.push(options)
+        if (requests.length === 2) throw Object.assign(new Error('Retry'), { status: 503 })
+        const text = options.purpose === 'advisor-summary' ? 'Condensed notes' : 'Review complete'
+        yield { type: 'text-delta', index: 0, text }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    })
+    const long = '原始信息'.repeat(20_000)
+    const session = {
+      id: 'session-a', requestHeader: () => ({ config: { provider: 'demo', model: 'main' } }),
+      deriveMessages: () => [createUserMessage({ content: [{ type: 'text', text: long }], source: { kind: 'user' } })],
+    }
+    const result = await service.consult({ question: 'Review' }, { session }, new AbortController().signal)
+    expect(result.advice).toBe('Review complete')
+    expect(requests.map(request => request.model)).toEqual(['main', 'reviewer', 'reviewer'])
+    expect(JSON.stringify(requests[1]!.messages)).toContain('Condensed notes')
+    expect(JSON.stringify(requests[1]!.messages)).not.toContain(long)
+    expect(requests[2]!.messages).toEqual(requests[1]!.messages)
   })
 
   it('exposes a running consultation and keeps its completed record', async () => {

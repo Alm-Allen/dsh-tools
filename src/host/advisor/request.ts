@@ -1,18 +1,21 @@
-import type { GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
 import type { AdvisorFocus, AdvisorResult, AdvisorRoute, AdvisorTokenUsage } from '../../shared/advisor-contracts.ts'
-import type { AdvisorTranscriptProjection } from './transcript.ts'
+import type { AdvisorDelivery } from './compression.ts'
 import type { ProgressUpdateLanguage } from './language.ts'
 
 declare module '@deepseek-ai/dsh-llm/types' {
-  interface LlmRequestPurposeMap { advisor: true }
+  interface LlmRequestPurposeMap {
+    advisor: true
+    'advisor-summary': true
+  }
 }
 
+export type AdvisorModelInfo = Pick<LlmResolvedModelInfo, 'inputModalities' | 'context' | 'defaultMaxTokens'>
+
 export interface AdvisorLlm {
-  stream(options: GenerateOptions<'advisor'>): AsyncIterable<StreamChunk>
-  resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<{
-    inputModalities?: readonly string[]
-  }>
+  stream(options: GenerateOptions<'advisor' | 'advisor-summary'>): AsyncIterable<StreamChunk>
+  resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<AdvisorModelInfo>
 }
 
 /**
@@ -70,7 +73,7 @@ function adviceOf(deltas: readonly string[], blocks: readonly string[]): string 
 export async function requestAdvisor(options: {
   llm: AdvisorLlm
   route: AdvisorRoute
-  transcript: AdvisorTranscriptProjection
+  prepareTranscript: (signal: AbortSignal) => Promise<AdvisorDelivery>
   timeoutMs: number
   maxRetries: number
   sessionId: GenerateOptions['sessionId']
@@ -92,6 +95,11 @@ export async function requestAdvisor(options: {
   let emptyRetryUsed = false
   const emptyFailures: string[] = []
   try {
+    const transcript = await options.prepareTranscript(controller.signal)
+    const images = transcript.messages.flatMap(message => message.content.filter(block => block.type === 'image'))
+    const messages: GenerateOptions['messages'] = [{
+      role: 'user', content: [{ type: 'text', text: transcript.document }, ...images],
+    }]
     while (true) {
       const deltas: string[] = []
       const blocks: string[] = []
@@ -106,7 +114,7 @@ export async function requestAdvisor(options: {
           reasoningEffort: (retryingEmpty && options.route.reasoningEffort !== undefined
             ? 'low'
             : options.route.reasoningEffort) as GenerateOptions['reasoningEffort'],
-          system, messages: options.transcript.messages, tools: [],
+          system, messages, tools: [],
           signal: controller.signal, sessionId: options.sessionId, purpose: 'advisor',
         })
         for await (const chunk of stream) {
