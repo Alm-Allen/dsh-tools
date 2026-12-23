@@ -30,7 +30,7 @@ function setup(mode = 'always', remoteAvailable = true) {
     ids: ['a', 'b'], byId: { a: row('a'), b: row('b') },
     projectionsBySession: { b: { values: { turnOutline: [{ turn: 1, response: '私密回复' }] } } },
   })
-  const pending = source(new Map<string, { key: string; kind: string; reason?: string }>())
+  const pending = source(new Map<string, { key: string; kind: string; reason?: string; questions?: readonly { id?: string; question: string; detail?: string; header?: string; options?: readonly { label: string; description?: string }[]; multiSelect?: boolean }[] }>())
   const form = source({ status: 'ready' as const, value: { windowNotifications: mode } as Record<string, unknown> })
   const storage = { getItem: () => null, setItem: vi.fn() }
   const center = createNotificationCenter({ storage })
@@ -177,5 +177,19 @@ describe('跨会话和窗口通知', () => {
     expect(events.size).toBe(0)
     expect(popups).toHaveLength(0)
     expect(center.getSnapshot()).toHaveLength(0)
+  })
+
+  it('其他会话的提问携带完整提问内容，当前会话仍只发普通提醒', () => {
+    const { center, pending, stop } = setup()
+    pending.value.set('a', { key: 'qa', kind: 'question', questions: [{ id: 'q1', question: '当前会话的问题' }] })
+    pending.value.set('b', { key: 'qb', kind: 'question', questions: [{ id: 'q2', question: '要一起发布吗？', detail: '确认后会继续', header: '发布确认', options: [{ label: '要' }, { label: '不要' }], multiSelect: false }] })
+    pending.notify()
+    const current = center.getSnapshot().find(item => item.message === 'a')
+    const other = center.getSnapshot().find(item => item.message === 'b')
+    expect(current?.bubble).toBeUndefined()
+    expect(other?.bubble).toEqual({ question: {
+      sessionId: 'b', key: 'qb', questions: [{ id: 'q2', question: '要一起发布吗？', detail: '确认后会继续', header: '发布确认', options: [{ label: '要' }, { label: '不要' }], multiSelect: false }],
+    } })
+    stop()
   })
 })

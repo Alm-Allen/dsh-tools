@@ -45,7 +45,7 @@ describe('plugin update notification publisher', () => {
     }) })
     const stop = installPluginUpdateNotifications(monitor, center, translate)
     await monitor.checkNow()
-    expect(center.getSnapshot()).toMatchObject([{ createdAt: 12, action: { update: { from: '1', to: '2' } } }])
+    expect(center.getSnapshot()).toMatchObject([{ createdAt: 12, bubble: { persistent: true }, action: { update: { from: '1', to: '2' } } }])
     center.replace({ ...old, title: '已更新' })
     await monitor.checkNow()
     expect(center.getSnapshot()).toEqual([{ ...old, title: '已更新' }])
@@ -68,6 +68,7 @@ describe('plugin update notification publisher', () => {
     expect(center.getSnapshot()).toEqual([{
       id: 'plugin-update:@scope/a@1.1.0', source: 'plugin-update', title: 'Plugin update',
       message: '@scope/a has an update available: 1.0.0 → 1.1.0', createdAt: 1234,
+      bubble: { persistent: true },
       action: { type: 'open-plugin', packageName: '@scope/a', update: { from: '1.0.0', to: '1.1.0' } },
     }])
     stop()

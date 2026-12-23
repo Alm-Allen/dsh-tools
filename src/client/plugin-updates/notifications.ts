@@ -25,13 +25,15 @@ export function installPluginUpdateNotifications(
         name: update.name, installed: update.installedVersion, latest: update.latestVersion,
       }),
       createdAt,
+      bubble: { persistent: true },
       action: { type: 'open-plugin', packageName: update.name, update: { from: update.installedVersion, to: update.latestVersion } },
     }))
     // 为旧版保存的更新提醒补上按钮，保留原时间，不改写已经处理过的结果。
     const existing = new Map(center.getSnapshot().map(item => [item.id, item]))
     for (const item of items) {
       const old = existing.get(item.id)
-      if (old?.source === 'plugin-update' && old.title === item.title && old.action?.type === 'open-plugin' && !old.action.update) {
+      if (old?.source === 'plugin-update' && old.title === item.title && old.action?.type === 'open-plugin'
+        && (!old.action.update || old.bubble?.persistent !== true)) {
         center.replace(item)
       }
     }

@@ -1,0 +1,62 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createNotificationCenter } from '../src/client/notifications/center.ts'
+import { desktopUpdateBubbleAction, installDesktopUpdateNotifications, type DesktopUpdateBridge, type DesktopUpdatePresentation } from '../src/client/notifications/desktop-updates.ts'
+import { zh } from '../src/client/notifications/locales.ts'
+
+const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
+  Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), zh[key]) as never
+
+afterEach(() => { vi.unstubAllGlobals() })
+
+describe('DSH desktop update notifications', () => {
+  it('将桌面更新状态持续更新为同一条常驻通知，空闲时移除', async () => {
+    const center = createNotificationCenter()
+    let listener: ((state: DesktopUpdatePresentation) => void) | undefined
+    const bridge: DesktopUpdateBridge = {
+      status: vi.fn(async () => ({ phase: 'available', version: '0.4.0' }) as DesktopUpdatePresentation),
+      open: vi.fn(async () => {}),
+      subscribe: vi.fn(callback => { listener = callback; return () => { listener = undefined } }),
+    }
+    const stop = installDesktopUpdateNotifications(center, translate, bridge)
+    await Promise.resolve()
+    expect(center.getSnapshot()).toMatchObject([{
+      id: 'desktop-update:0.4.0', source: 'desktop-update', title: zh.desktopUpdateTitle,
+      message: 'DSH 新版本 0.4.0 已可用',
+      action: { type: 'desktop-update', phase: 'available' }, bubble: { persistent: true },
+    }])
+    listener?.({ phase: 'downloading', version: '0.4.0', percent: 42.9 })
+    expect(center.getSnapshot()).toHaveLength(1)
+    expect(center.getSnapshot()[0].message).toContain('42%')
+    expect(center.getSnapshot()[0].action).toEqual({ type: 'desktop-update', phase: 'downloading' })
+    listener?.({ phase: 'ready', version: '0.4.0' })
+    expect(center.getSnapshot()[0].action).toEqual({ type: 'desktop-update', phase: 'ready' })
+    expect(desktopUpdateBubbleAction('available', translate)).toBe('更新')
+    expect(desktopUpdateBubbleAction('ready', translate)).toBe('安装并重启')
+    expect(desktopUpdateBubbleAction('verifying', translate)).toBeUndefined()
+    listener?.({ phase: 'idle' })
+    expect(center.getSnapshot()).toEqual([])
+    stop()
+    listener?.({ phase: 'available', version: '0.4.0' })
+    expect(center.getSnapshot()).toEqual([])
+  })
+
+  it('同一版本重复状态不反复替换记录，保留已关闭的气泡状态', async () => {
+    const center = createNotificationCenter()
+    let listener: ((state: DesktopUpdatePresentation) => void) | undefined
+    const bridge: DesktopUpdateBridge = {
+      status: async () => ({ phase: 'available', version: '0.4.1' }),
+      open: async () => {},
+      subscribe: callback => { listener = callback; return () => undefined },
+    }
+    const stop = installDesktopUpdateNotifications(center, translate, bridge)
+    await Promise.resolve()
+    const record = center.getSnapshot()[0]
+    center.replace({ ...record, bubbleDismissed: true })
+    listener?.({ phase: 'available', version: '0.4.1' })
+    expect(center.getSnapshot()[0].bubbleDismissed).toBe(true)
+    listener?.({ phase: 'downloading', version: '0.4.1', percent: 10 })
+    expect(center.getSnapshot()[0].bubbleDismissed).toBe(true)
+    stop()
+  })
+})
+

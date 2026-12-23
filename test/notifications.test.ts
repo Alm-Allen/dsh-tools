@@ -103,4 +103,15 @@ describe('notification center', () => {
     center.publish({ id: 'c', source: 'test', title: 'C', message: '', createdAt: 3 })
     expect(center.getSnapshot().map(record => record.id)).toEqual(['c', 'b'])
   })
+
+  it('persists bubble metadata and the manual dismiss state for update notices', () => {
+    const storage = memoryStorage()
+    const center = createNotificationCenter({ storage })
+    center.publish({ id: 'plugin-update:a@2', source: 'plugin-update', title: '插件更新', message: 'a 有新版本', createdAt: 1,
+      bubble: { persistent: true }, action: { type: 'open-plugin', packageName: 'a', update: { from: '1', to: '2' } } })
+    center.replace({ ...center.getSnapshot()[0], bubbleDismissed: true })
+    const restored = createNotificationCenter({ storage }).getSnapshot()[0]
+    expect(restored.bubble).toEqual({ persistent: true })
+    expect(restored.bubbleDismissed).toBe(true)
+  })
 })

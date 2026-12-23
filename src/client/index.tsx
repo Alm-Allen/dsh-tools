@@ -17,8 +17,10 @@ import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
 import { refreshSeedDisabledModels } from './seed/model-filter-store.ts'
 import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/locales.ts'
 import { NotificationBell } from './notifications/NotificationBell.tsx'
-import { createNotificationCenter } from './notifications/center.ts'
+import { createNotificationCenter, type NotificationRecord } from './notifications/center.ts'
 import { dictionaries as notificationDicts, NS_NOTIFICATIONS, type NotificationLocaleKey } from './notifications/locales.ts'
+import { getDesktopUpdateBridge, installDesktopUpdateNotifications } from './notifications/desktop-updates.ts'
+import { replyToPendingQuestion, type PendingQuestionSource } from './notifications/question-replies.ts'
 import { createPluginUpdateMonitor } from './plugin-updates/monitor.ts'
 import { createPluginUpdater, installPluginUpdateNotifications, type PluginManagerRemote } from './plugin-updates/notifications.ts'
 import { installSessionNotifications, type SessionNotificationSources } from './notifications/session-notifications.ts'
@@ -63,6 +65,13 @@ export function apply(ctx: ClientContext): void {
   })
   const notificationText = ctx.locale.bind(NS_NOTIFICATIONS)
   const updatePlugin = createPluginUpdater(getRemote, notificationCenter, notificationText)
+  const desktopUpdateBridge = getDesktopUpdateBridge()
+  const openDesktopUpdate = (): void => { void desktopUpdateBridge?.open().catch(() => undefined) }
+  const answerQuestion = (record: NotificationRecord, reply: string): Promise<void> => {
+    const uiSession = ctx.get('uiSession')
+    if (uiSession === undefined) return Promise.reject(new Error('会话界面尚未就绪'))
+    return replyToPendingQuestion(uiSession.pendingInteractions as unknown as PendingQuestionSource, record, reply)
+  }
   const openSession = (id: string) => ctx.get('uiWorkspace')?.openSession(id)
   ctx.inject(['sessions', 'uiSession'], scope => installSessionNotifications({
     sessions: scope.get('sessions') as SessionNotificationSources['sessions'],
@@ -72,8 +81,9 @@ export function apply(ctx: ClientContext): void {
   }))
   ctx.effect(() => {
     const stopPublishing = installPluginUpdateNotifications(pluginUpdates, notificationCenter, notificationText)
+    const stopDesktopUpdates = installDesktopUpdateNotifications(notificationCenter, notificationText, desktopUpdateBridge)
     const stopChecking = pluginUpdates.start()
-    return () => { stopPublishing(); stopChecking() }
+    return () => { stopPublishing(); stopChecking(); stopDesktopUpdates() }
   }, 'dsh-tools: notification center and plugin update checks')
 
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
@@ -130,7 +140,7 @@ export function apply(ctx: ClientContext): void {
         name: 'sidebar.footer.action', id: 'dsh-tools-notification-bell', locale: NS_NOTIFICATIONS,
         inject: () => ({
           center: notificationCenter,
-          openSession, updatePlugin,
+          openSession, updatePlugin, openDesktopUpdate, answerQuestion,
           openBundle: (packageName: string) => { ctx.get('pluginNavigation')?.openBundle(packageName) },
         }),
       }, NotificationBell)

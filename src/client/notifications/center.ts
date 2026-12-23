@@ -1,6 +1,35 @@
 export type NotificationAction =
   | { readonly type: 'open-plugin'; readonly packageName: string; readonly update?: { from: string; to: string } }
   | { readonly type: 'open-session'; readonly sessionId: string }
+  | { readonly type: 'desktop-update'; readonly phase: DesktopUpdateNotificationPhase }
+
+export const DESKTOP_UPDATE_NOTIFICATION_PHASES = ['available', 'downloading', 'verifying', 'installing', 'ready', 'error'] as const
+export type DesktopUpdateNotificationPhase = typeof DESKTOP_UPDATE_NOTIFICATION_PHASES[number]
+
+export interface NotificationBubbleQuestionOption {
+  readonly label: string
+  readonly description?: string
+}
+
+export interface NotificationBubbleQuestionItem {
+  readonly id: string
+  readonly question: string
+  readonly detail?: string
+  readonly header?: string
+  readonly options?: readonly NotificationBubbleQuestionOption[]
+  readonly multiSelect?: boolean
+}
+
+export interface NotificationBubbleQuestion {
+  readonly sessionId: string
+  readonly key: string
+  readonly questions: readonly NotificationBubbleQuestionItem[]
+}
+
+export interface NotificationBubble {
+  readonly persistent?: boolean
+  readonly question?: NotificationBubbleQuestion
+}
 
 export interface NotificationRecord {
   readonly id: string
@@ -11,6 +40,8 @@ export interface NotificationRecord {
   readonly transient?: boolean
   readonly read?: boolean
   readonly action?: NotificationAction
+  readonly bubble?: NotificationBubble
+  readonly bubbleDismissed?: boolean
 }
 
 export interface NotificationInput extends Omit<NotificationRecord, 'createdAt'> {
@@ -48,15 +79,36 @@ function isNotificationRecord(value: unknown): value is NotificationRecord {
   if (typeof record.title !== 'string' || typeof record.message !== 'string') return false
   if (typeof record.createdAt !== 'number' || !Number.isFinite(record.createdAt)) return false
   if (record.read !== undefined && typeof record.read !== 'boolean') return false
+  if (record.bubbleDismissed !== undefined && typeof record.bubbleDismissed !== 'boolean') return false
+  if (record.bubble !== undefined && !isNotificationBubble(record.bubble)) return false
   if (record.action === undefined) return true
   if (typeof record.action !== 'object' || record.action === null) return false
   const action = record.action as Record<string, unknown>
   if (action.type === 'open-session') return typeof action.sessionId === 'string'
+  if (action.type === 'desktop-update') {
+    return typeof action.phase === 'string'
+      && (DESKTOP_UPDATE_NOTIFICATION_PHASES as readonly string[]).includes(action.phase)
+  }
   if (action.type !== 'open-plugin' || typeof action.packageName !== 'string') return false
   if (action.update === undefined) return true
   return typeof action.update === 'object' && action.update !== null
     && 'from' in action.update && typeof action.update.from === 'string'
     && 'to' in action.update && typeof action.update.to === 'string'
+}
+
+function isNotificationBubble(value: unknown): value is NotificationBubble {
+  if (typeof value !== 'object' || value === null) return false
+  const bubble = value as Record<string, unknown>
+  if (bubble.persistent !== undefined && typeof bubble.persistent !== 'boolean') return false
+  if (bubble.question === undefined) return true
+  if (typeof bubble.question !== 'object' || bubble.question === null) return false
+  const question = bubble.question as Record<string, unknown>
+  if (typeof question.sessionId !== 'string' || typeof question.key !== 'string' || !Array.isArray(question.questions)) return false
+  return question.questions.every(item => {
+    if (typeof item !== 'object' || item === null) return false
+    const questionItem = item as Record<string, unknown>
+    return typeof questionItem.id === 'string' && typeof questionItem.question === 'string'
+  })
 }
 
 export function createNotificationCenter(options: NotificationCenterOptions = {}): NotificationCenter {

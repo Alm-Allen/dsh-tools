@@ -6,7 +6,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - **精简思考**：在带工具的对话请求前插入固定示范，按 Session 开关，并可在插件管理页按模型 id 过滤，不写会话记录。
 - **顾问**：注册 `consult_advisor` 工具，把当前对话投影后交给独立的「顾问」子代理评审；模型菜单里按 Session 开关，模型和推理等级在插件配置页统一配置，顾问对话显示在 DSH 原生子智能体界面。
 - **Git Bash 接管**：Windows 上仅为完全权限的主 Agent 和专用顾问提供 `bash`，仅主 Agent 有原生任务服务和控制器时支持后台执行。
-- **通知中心**：侧边栏底部账号行右侧的铃铛汇总跨会话任务结果、待办和插件更新。窗口通知独立于铃铛，插件更新需要用户在卡片中确认。
+- **通知中心**：侧边栏底部账号行右侧的铃铛汇总跨会话任务结果、待办、插件更新和 DSH 新版本。窗口通知独立于铃铛，插件更新可在卡片或更新气泡中确认。
 - **DSH 自动压缩上下文**：工具箱配置项 `autoCompaction` 默认关闭，在运行时覆盖各预设的原生 `auto`，包括顾问。保留 `/compact`，不改写预设，停用工具箱时恢复。
 - **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
 
@@ -38,7 +38,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | 模型 logo 组件与品牌图形 | `src/client/ModelLogo.tsx`、`src/client/model-brand/` |
 | 顾问模型菜单开关 | `src/client/advisor/AdvisorMenuSwitch.tsx` |
 | 顾问插件页模型与思考强度配置 | `src/client/advisor/AdvisorModelSettings.tsx` |
-| 通知存储与更新投递 | `src/client/notifications/center.ts`、`src/client/plugin-updates/monitor.ts`、`src/client/plugin-updates/notifications.ts` |
+| 通知存储与更新投递 | `src/client/notifications/center.ts`、`src/client/notifications/desktop-updates.ts`、`src/client/notifications/question-replies.ts`、`src/client/plugin-updates/monitor.ts`、`src/client/plugin-updates/notifications.ts` |
 | 会话事件与系统窗口通知 | `src/client/notifications/session-notifications.ts`、`src/client/notifications/window-notices.ts` |
 | 铃铛、卡片与离线演示 | `src/client/notifications/NotificationBell.tsx`、`src/client/notifications/BellIcon.tsx`、`src/client/notifications/NotificationItem.tsx`、`demo/notification-bell.html` |
 | 客户端文案 | `locale/*.json`、`src/client/seed/locales.ts`、`src/client/advisor/locales.ts`、`src/client/notifications/locales.ts` |
@@ -63,7 +63,8 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 - 铃铛挂在 `sidebar.footer.action`，宽侧边栏中按账号按钮实测位置叠放在账号行右端并预留文字内边距；连接或桌面更新指示器出现时随账号按钮的可占宽度让位。铃锤平时高亮，与右上角蓝点共用 DSH 原生品牌蓝变量，蓝点仅表示存在未读消息，已读不删除卡片。
 - 同轮更新一次调用 `publish(...notifications)`，只在有效投递或点击空铃铛时摇铃。空列表不展开面板，使用原生聊天气泡提示，铃铛短暂放大并变为纯红色后恢复；气泡直接显示、不播放淡入淡出动画，整体向左错开、弯钩尾巴的尖端对准铃铛中心。铃身与铃锤独立摆动，消息列表容器保持静止，遵循系统减少动态效果设置。
-- 新通知到达时，铃铛上方显示约 4 秒的摘要气泡（标题和消息），文字用 DSH 非聊天区 14px 字号，允许换行向上扩展，尾巴按实际尖端测量对准铃铛中心；连续到达时排队展示，每条至少停留 1.5 秒才切换到下一条，不立即覆盖当前气泡。点击气泡直接展开通知中心，已知的旧记录、已读记录和列表已打开时都不触发气泡。摘要只给新到且未读的通知，不写入通知存储。
+- 新通知到达时，铃铛上方显示约 5.5 秒的摘要气泡（标题和消息），文字用 DSH 非聊天区 14px 字号，允许换行向上扩展，尾巴按实际尖端测量对准铃铛中心，右上角有可关闭气泡的「×」按钮。指针停在气泡上或焦点在气泡内时暂停计时，移开且失焦后重新从 5.5 秒计起；连续到达时排队展示，每条显示满 5.5 秒才轮到下一条，不立即覆盖当前气泡。点击普通气泡直接展开通知中心；已知的旧记录、已读记录和列表已打开时不触发气泡。摘要只给新到且未读的通知，不写入通知存储。
+- 插件更新与 DSH 新版本的气泡带 `bubble.persistent`：不自动消失，关闭后写 `bubbleDismissed`；插件更新气泡带「确认更新」，DSH 新版本气泡按 `dshDesktop.updates` 的状态提供更新、查看进度、安装并重启或重试按钮，不另建更新器。其他会话的 `question` 提醒带 `bubble.question`，显示问题正文并可用原 `PendingQuestion.answer` 直接回复；当前会话不显示这类气泡。
 - 修改图标或动效时同步离线演示。演示中的手动主题切换与模拟投递仅用于预览，不接入真实通知存储，不能替代 DSH 实机验收。
 - 通知是独立、通用的记录流（`src/client/notifications/center.ts`）：按 id 去重、时间倒序、最多 50 条。待办只在内存保留，处理后移除；窗口预览的回复、问题和审批正文不写入 localStorage。
 - 周期检查只调用 DSH PluginManager 的 `listBundles` / `listVersions`，只通知 `update: 'registry'` 的已安装插件。仅在用户确认后重新校验版本与兼容性并调用 `updateBundle`，不自行访问注册表，不代为批准构建脚本。

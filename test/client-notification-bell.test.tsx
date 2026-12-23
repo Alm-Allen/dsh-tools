@@ -6,13 +6,15 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   ICON_REGULAR_STROKE: 1,
   Button: 'button',
   IconDownloadOutlineRegular: () => null,
+  IconCloseOutlineRegular: () => null,
+  Input: 'input',
   Menu: ({ anchor, children }: { anchor: ReactNode; children?: ReactNode }) =>
     createElement('div', { 'data-mock-menu': '' }, anchor, children),
   Tooltip: ({ children }: { children: ReactNode }) => children,
   UserMessageBubble: ({ children, style }: { children?: ReactNode; style?: object }) => createElement('div', { style }, children),
 }))
 
-import { NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, bubbleCooldownRemaining, bubbleFrameLeft, newestUnannouncedNotification } from '../src/client/notifications/NotificationBell.tsx'
+import { NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isPersistentNotificationBubble, newestUnannouncedNotification, notificationBubbleTimeout } from '../src/client/notifications/NotificationBell.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
 
@@ -59,7 +61,7 @@ describe('notification bell', () => {
     expect(newestUnannouncedNotification([{ ...record, read: true }], new Set())).toBeUndefined()
     expect(zh.notificationBubbleSummary.replace('{title}', record.title).replace('{message}', record.message)).toContain(record.title)
     expect(zh.notificationBubbleHint).toBe('点击查看详情')
-    expect(NOTIFICATION_BUBBLE_LIFETIME_MS).toBe(4000)
+    expect(NOTIFICATION_BUBBLE_LIFETIME_MS).toBe(5500)
     expect(NOTIFICATION_BUBBLE_COOLDOWN_MS).toBe(1500)
     expect(bubbleCooldownRemaining(1000, 1000)).toBe(1500)
     expect(bubbleCooldownRemaining(1000, 2200)).toBe(300)
@@ -130,5 +132,19 @@ describe('notification bell', () => {
       if (wide) expect(html).toContain('height:30px;width:30px')
       else expect(html).toContain('height:36px;width:36px')
     }
+  })
+
+  it('常驻更新气泡重新加载后仍待用户关闭，悬停或聚焦时暂停倒计时', () => {
+    const persistent = { id: 'plugin-update:x@2', source: 'plugin-update', title: '插件更新', message: 'x', createdAt: 10, bubble: { persistent: true } }
+    const ordinary = { ...persistent, bubble: undefined }
+    expect(isPersistentNotificationBubble(persistent)).toBe(true)
+    expect(isPersistentNotificationBubble(ordinary)).toBe(false)
+    expect(initiallyAnnouncedNotificationIds([persistent]).has(persistent.id)).toBe(false)
+    expect(initiallyAnnouncedNotificationIds([{ ...persistent, read: true }]).has(persistent.id)).toBe(true)
+    expect(initiallyAnnouncedNotificationIds([{ ...persistent, bubbleDismissed: true }]).has(persistent.id)).toBe(true)
+    expect(notificationBubbleTimeout(persistent, false)).toBeUndefined()
+    expect(notificationBubbleTimeout(ordinary, false)).toBe(5500)
+    expect(notificationBubbleTimeout(ordinary, true)).toBeUndefined()
+    expect(newestUnannouncedNotification([{ ...persistent, bubbleDismissed: true }], new Set())).toBeUndefined()
   })
 })

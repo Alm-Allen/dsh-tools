@@ -13,7 +13,14 @@ interface Interaction {
   kind: string
   reason?: string
   toolName?: string
-  questions?: readonly { question: string }[]
+  questions?: readonly {
+    id?: string
+    question: string
+    detail?: string
+    header?: string
+    options?: readonly { label: string; description?: string }[]
+    multiSelect?: boolean
+  }[]
 }
 
 interface SessionSummary {
@@ -60,6 +67,20 @@ function elapsed(ms: number): string {
 function preview(value: string | undefined, limit: number): string {
   const text = value?.replace(/\s+/g, ' ').trim() ?? ''
   return text.length > limit ? `${text.slice(0, limit)}…` : text
+}
+
+function questionBubble(sessionId: string, interaction: Interaction) {
+  const questions = (interaction.questions ?? []).flatMap(question => typeof question.id === 'string'
+    ? [{
+        id: question.id, question: question.question,
+        ...(question.detail === undefined ? {} : { detail: question.detail }),
+        ...(question.header === undefined ? {} : { header: question.header }),
+        ...(question.options === undefined ? {} : { options: question.options }),
+        ...(question.multiSelect === undefined ? {} : { multiSelect: question.multiSelect }),
+      }]
+    : [])
+  if (questions.length === 0) return undefined
+  return { sessionId, key: interaction.key, questions }
 }
 
 export function installSessionNotifications({ sessions, pending, remote, center, form, openSession, t }: SessionNotificationSources): () => void {
@@ -117,7 +138,12 @@ export function installSessionNotifications({ sessions, pending, remote, center,
       const message = row?.displayTitle ?? sessionId
       const title = t(request.kind === 'approval' ? 'approval' : request.kind === 'plan-review' ? 'planReview' : 'question')
       if (!notice.sent && enabled('interactionNotifications')) {
-        batch.push({ id, source: 'pending', transient: true, title, message, action: { type: 'open-session', sessionId } })
+        const question = request.kind === 'question' && (row?.retainedBy.mainView ?? 0) === 0
+          ? questionBubble(sessionId, request) : undefined
+        batch.push({
+          id, source: 'pending', transient: true, title, message, action: { type: 'open-session', sessionId },
+          ...(question === undefined ? {} : { bubble: { question } }),
+        })
         notice.sent = true
       }
       if (!notice.shown) {
