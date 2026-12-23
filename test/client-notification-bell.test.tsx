@@ -16,7 +16,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 }))
 vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
 
-import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, isPendingUpdateNotification, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
+import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, sidebarWidthForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, isPendingUpdateNotification, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
@@ -239,5 +239,14 @@ describe('notification bell', () => {
       wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
     }))
     expect(after).not.toContain('data-plugin-notification-dot')
+  })
+
+  it('摘要气泡最大宽度取左侧栏宽度的 120%，并受视口边距约束', () => {
+    expect(bubbleMaxWidthForSidebar(420, 1200)).toBe(504)
+    expect(bubbleMaxWidthForSidebar(420, 500)).toBe(484)
+    expect(bubbleMaxWidthForSidebar(1000, 1200)).toBe(1184)
+    const sidebar = { style: { width: '420px' }, getBoundingClientRect: () => ({ width: 420 }), parentElement: null }
+    const container = { style: { width: '100%' }, getBoundingClientRect: () => ({ width: 999 }), parentElement: sidebar }
+    expect(sidebarWidthForAnchor({ parentElement: container } as unknown as HTMLElement)).toBe(420)
   })
 })

@@ -86,6 +86,20 @@ export function bubbleFrameLeft(centerX: number, bubbleWidth: number, viewportWi
   return Math.max(8, Math.min(centerX - bubbleWidth / 2, viewportWidth - bubbleWidth - 8))
 }
 
+export function bubbleMaxWidthForSidebar(sidebarWidth: number, viewportWidth: number): number {
+  return Math.max(8, Math.min(sidebarWidth * 1.2, viewportWidth - 16))
+}
+
+export function sidebarWidthForAnchor(anchor: HTMLElement): number {
+  let element: HTMLElement | null = anchor.parentElement
+  while (element !== null) {
+    // 侧栏根节点由 AppFrame 写入内联 px 宽度；100% 的占位容器不是侧栏本身
+    if (element.style.width.endsWith('px')) return element.getBoundingClientRect().width
+    element = element.parentElement
+  }
+  return 0
+}
+
 export function isPersistentNotificationBubble(record: NotificationRecord): boolean {
   return record.bubble?.persistent === true
 }
@@ -143,7 +157,7 @@ function positionBubbleAbove(bubble: HTMLElement, anchor: HTMLButtonElement): vo
   tail.style.left = `${Math.max(4, Math.min(tailLeft, width - tailWidth - 4))}px`
 }
 
-function EmptyBubble({ anchor, text }: { anchor: HTMLButtonElement; text: string }): React.JSX.Element {
+function EmptyBubble({ anchor, text, maxWidth }: { anchor: HTMLButtonElement; text: string; maxWidth?: number }): React.JSX.Element {
   const bubble = useRef<HTMLDivElement>(null)
   useClientLayoutEffect(() => {
     const el = bubble.current
@@ -156,7 +170,7 @@ function EmptyBubble({ anchor, text }: { anchor: HTMLButtonElement; text: string
     }
   }, [anchor, text])
   return createPortal(<div ref={bubble} aria-hidden="true" data-notification-empty-bubble=""
-    style={{ position: 'fixed', width: 'max-content', maxWidth: 'calc(100vw + 8px)', zIndex: 1100, pointerEvents: 'none' }}>
+    style={{ position: 'fixed', width: 'max-content', maxWidth: maxWidth ?? 'calc(100vw + 8px)', zIndex: 1100, pointerEvents: 'none' }}>
     <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
       {text}
       <svg data-notification-bubble-tail="" aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
@@ -173,10 +187,11 @@ interface ArrivalBubbleProps {
   readonly updatePlugin: (record: NotificationRecord) => Promise<void>
   readonly openDesktopUpdate?: () => void
   readonly answerQuestion?: (record: NotificationRecord, reply: string) => Promise<void>
+  readonly maxWidth?: number
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
-export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChange, updatePlugin, openDesktopUpdate, answerQuestion, t }: ArrivalBubbleProps): React.JSX.Element {
+export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChange, updatePlugin, openDesktopUpdate, answerQuestion, maxWidth, t }: ArrivalBubbleProps): React.JSX.Element {
   const bubble = useRef<HTMLDivElement>(null)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
@@ -231,7 +246,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     style={{
       background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-xl)', color: 'inherit', cursor: hasRichContent ? 'default' : 'pointer',
       font: 'inherit', padding: 0, pointerEvents: 'auto', position: 'fixed', textAlign: 'start',
-      width: 'max-content', maxWidth: 'min(560px, calc(100vw - 16px))', zIndex: 1100,
+      width: 'max-content', maxWidth: maxWidth ?? 'min(560px, calc(100vw - 16px))', zIndex: 1100,
     }}>
     <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
       {showClose && <button type="button" aria-label={t('notificationBubbleClose')} data-notification-bubble-close=""
@@ -301,6 +316,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   const [bubbleActive, setBubbleActive] = useState(false)
   const [stream, setStream] = useState<HTMLDivElement | null>(null)
   const [hovered, setHovered] = useState(false)
+  const [bubbleWidthLimit, setBubbleWidthLimit] = useState<number | null>(null)
   const bellRef = useRef<HTMLButtonElement>(null)
   const [placement, setPlacement] = useState({ top: 12, right: 6 })
   const arrivalBubble = arrivalBubbleId === null ? null : notifications.find(record => record.id === arrivalBubbleId) ?? null
@@ -415,6 +431,9 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
         right: Math.round(Math.max(4, rootRect.right - accountRect.right + 4)),
       }
       setPlacement(current => current.top === next.top && current.right === next.right ? current : next)
+      const sidebarWidth = sidebarWidthForAnchor(button)
+      const nextBubbleWidth = sidebarWidth > 0 ? bubbleMaxWidthForSidebar(sidebarWidth, window.innerWidth) : null
+      setBubbleWidthLimit(current => current === nextBubbleWidth ? current : nextBubbleWidth)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -465,9 +484,9 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
       </div>}
     </Menu>
     {arrivalBubble !== null && !open && bellRef.current && <ArrivalBubble key={arrivalBubble.id}
-      anchor={bellRef.current} record={arrivalBubble} t={t} updatePlugin={updatePlugin} openDesktopUpdate={openDesktopUpdate} answerQuestion={answerQuestion}
+      anchor={bellRef.current} record={arrivalBubble} maxWidth={bubbleWidthLimit ?? undefined} t={t} updatePlugin={updatePlugin} openDesktopUpdate={openDesktopUpdate} answerQuestion={answerQuestion}
       onActivityChange={onBubbleActivityChange} onClose={() => onBubbleClose(arrivalBubble)}
       onOpen={() => { setArrivalBubbleId(null); setArrivalQueue([]); setBubbleActive(false); if (hasNotifications) setOpen(true) }} />}
-    {showEmpty && bellRef.current && <EmptyBubble key={emptyPulse} anchor={bellRef.current} text={t('empty')} />}
+    {showEmpty && bellRef.current && <EmptyBubble key={emptyPulse} anchor={bellRef.current} text={t('empty')} maxWidth={bubbleWidthLimit ?? undefined} />}
   </div>
 }
