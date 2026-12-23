@@ -74,7 +74,7 @@ export function newestUnannouncedNotification(
   notifications: readonly NotificationRecord[],
   announced: ReadonlySet<string>,
 ): NotificationRecord | undefined {
-  return notifications.find(record => (isPinnedNotificationBubble(record) || !record.read)
+  return notifications.find(record => !record.read
     && !isArrivalBubbleSuppressed(record) && !announced.has(record.id))
 }
 
@@ -119,7 +119,6 @@ export function notificationBubbleTimeout(record: NotificationRecord, active: bo
 export function initiallyAnnouncedNotificationIds(notifications: readonly NotificationRecord[]): Set<string> {
   const ids = new Set<string>()
   for (const record of notifications) {
-    if (isPinnedNotificationBubble(record)) continue
     if (record.bubble?.persistent === true && !record.read && !isArrivalBubbleSuppressed(record)) continue
     ids.add(record.id)
   }
@@ -324,7 +323,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     ? t('notificationAnnouncement', { title: newestArrival.title, count: String(unread.length) }) : ''
   useEffect(() => {
     const current = new Set(notifications.map(record => record.id))
-    const fresh = notifications.filter(record => (isPinnedNotificationBubble(record) || !record.read)
+    const fresh = notifications.filter(record => !record.read
       && !isArrivalBubbleSuppressed(record) && !announced.current.has(record.id))
     for (const id of announced.current) if (!current.has(id)) announced.current.delete(id)
     for (const id of current) announced.current.add(id)
@@ -341,7 +340,8 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     setArrivalQueue(rest)
     const record = notifications.find(candidate => candidate.id === next)
     if (record === undefined) return
-    if (!isPinnedNotificationBubble(record) && (record.read || record.bubbleDismissed === true)) return
+    if (record.read) return
+    if (!isPinnedNotificationBubble(record) && record.bubbleDismissed === true) return
     setArrivalBubbleId(next)
     setBubbleActive(false)
   }, [arrivalBubbleId, arrivalQueue, open, notifications])
@@ -358,8 +358,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     const present = new Set(notifications.map(record => record.id))
     setArrivalQueue(queue => queue.every(id => present.has(id)) ? queue : queue.filter(id => present.has(id)))
     const current = arrivalBubbleId === null ? undefined : notifications.find(record => record.id === arrivalBubbleId)
-    if (arrivalBubbleId !== null && (current === undefined
-      || (!isPinnedNotificationBubble(current) && (current.read || current.bubbleDismissed === true)))) {
+    if (arrivalBubbleId !== null && (current === undefined || current.read || current.bubbleDismissed === true)) {
       setArrivalBubbleId(null)
       setBubbleActive(false)
     }

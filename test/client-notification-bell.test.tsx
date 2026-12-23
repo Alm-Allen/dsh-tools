@@ -151,12 +151,12 @@ describe('notification bell', () => {
     expect(newestUnannouncedNotification([{ ...persistent, bubbleDismissed: true }], new Set())).toBeUndefined()
   })
 
-  it('DSH 版本更新气泡 pinned：可关闭本次展示但不会被记录清除，重载仍展示', () => {
+  it('DSH 版本更新气泡 pinned：看到并标为已读后不再是气泡候选，重载也不再补弹', () => {
     const pinned = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: '0.4.0 已可用', createdAt: 10, bubble: { persistent: true, pinned: true } }
     expect(isPinnedNotificationBubble(pinned)).toBe(true)
     expect(isArrivalBubbleSuppressed({ ...pinned, bubbleDismissed: true })).toBe(false)
-    expect(newestUnannouncedNotification([{ ...pinned, read: true }], new Set())).toEqual({ ...pinned, read: true })
-    expect(initiallyAnnouncedNotificationIds([{ ...pinned, read: true }]).has(pinned.id)).toBe(false)
+    expect(newestUnannouncedNotification([{ ...pinned, read: true }], new Set())).toBeUndefined()
+    expect(initiallyAnnouncedNotificationIds([{ ...pinned, read: true }]).has(pinned.id)).toBe(true)
     expect(initiallyAnnouncedNotificationIds([{ ...pinned, bubbleDismissed: true }]).has(pinned.id)).toBe(false)
     expect(NOTIFICATION_BUBBLE_TAIL_SELECTOR).toBe('[data-notification-bubble-tail]')
   })
