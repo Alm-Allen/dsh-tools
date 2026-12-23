@@ -32,6 +32,7 @@ describe('dsh-tools host entry', () => {
       `${ROUTE_PREFIX}/reasoning-seed`,
       REASONING_SEED_MODELS_PATH,
       ADVISOR_STATE_PATH,
+      `${ROUTE_PREFIX}/advisor/settings`,
       OPTIMIZER_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)

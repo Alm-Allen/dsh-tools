@@ -1,17 +1,23 @@
 import { createElement, type ComponentProps, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { Menu, SegmentedControl, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, Modal, SegmentedControl, SegmentedTabs, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Button: 'button',
   Menu: vi.fn(({ anchor }: { anchor: ReactNode }) => anchor),
   IconChevronDownOutlineRegular: () => null,
+  IconCloseOutlineRegular: () => null,
+  IconInfoOutlineRegular: () => null,
+  IconSearchOutlineRegular: () => null,
   Checkbox: () => null,
   Input: () => null,
+  Modal: vi.fn(({ children, footer, open }: { children?: ReactNode; footer?: ReactNode; open: boolean }) => open ? createElement('div', { 'data-modal': '' }, children, footer) : null),
   Switch: vi.fn(() => null),
   SegmentedControl: vi.fn(() => null),
+  SegmentedTabs: vi.fn(({ items }: { items: readonly { value: string; label: string }[] }) => createElement('div', null, items.map(item => item.label).join(' '))),
   Tag: 'span',
+  Tooltip: ({ children }: { children: ReactNode }) => children,
 }))
 
 import { matchingGroups, OptimizerEffortRow, SeedModelFilterSettings, seedModelGroups } from '../src/client/seed/SeedModelFilterSettings.tsx'
@@ -49,7 +55,7 @@ describe('seed model filter page', () => {
     expect(page.match(/已覆盖/g)).toHaveLength(1)
     expect(page).toContain('重置默认开启精简思考')
     expect(page).not.toContain('重置默认开启顾问')
-    expect(page.indexOf('精简思考生效范围')).toBeLessThan(page.indexOf('默认开启顾问'))
+    expect(page.indexOf('生效模型范围')).toBeLessThan(page.indexOf('默认开启顾问'))
   })
 
   it('自动压缩默认关闭，读取已保存的开关并通过工具箱表单写回', () => {
@@ -91,22 +97,45 @@ describe('seed model filter page', () => {
     const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
     expect(page).toContain(zh.configReadOnly)
     expect(page).not.toContain(zh.configUnavailable)
-    expect(page).toContain(zh.filterTitle)
+    expect(page).toContain(zh.filterScopeLabel)
+    expect(page).toContain(zh.filterExpand)
   })
 
   it('renders the filter page loading state and stays out of summary views', () => {
     const t = (key: string) => key
     const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', t }))
-    expect(page).toContain('filterTitle')
+    expect(zh.filterIntroLabel).toBeTruthy()
+    expect('filterNote' in zh).toBe(false)
+    expect(page).toContain('filterScopeLabel')
     expect(page).not.toContain('filterIntro')
-    expect(page).toContain('filterNote')
+    expect(page).not.toContain('filterNote')
     expect(page).toContain('filterLoading')
     expect(page).toContain('seedDefaultLabel')
     expect(page).toContain('advisorDefaultLabel')
     expect(page).toContain('optimizerLabel')
-    expect(page).toContain('optimizerHint')
-    expect(page).toContain('readmeHideLabel')
+    expect(page).toContain('sectionFeatures')
+    expect(page).toContain('sectionNotifications')
+    expect(page).toContain('sectionPage')
+    expect(page).toContain('groupOptimize')
+    expect(page).toContain('groupSeed')
+    expect(page).toContain('groupAdvisor')
+    expect(page).toContain('groupContext')
     expect(renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'summary', t }))).toBe('')
+  })
+
+  it('把弹窗说明收进提示图标，不再常驻显示说明与 GPT 小字', () => {
+    renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', t: key => zh[key] }))
+    const modalProps = vi.mocked(Modal).mock.calls.at(-1)?.[0] as { description?: string; children?: ReactNode; className?: string } | undefined
+    expect(modalProps?.description).toBeUndefined()
+    expect(modalProps?.className).toBe('dsh-seed-scope-dialog')
+    const content = renderToStaticMarkup(createElement('div', null, modalProps?.children))
+    expect(content).toContain(`aria-label="${zh.filterIntroLabel}"`)
+    expect(content).toContain('dsh-seed-mcl-surface')
+    expect(content).toContain('dsh-seed-mcl-searchbox')
+    expect(content).toContain('.dsh-seed-mcl-option{')
+    expect(content).toContain('width:min(1072px')
+    expect(content).not.toContain(zh.filterIntro)
+    expect(content).not.toContain('ID 含 GPT 的模型自动跳过')
   })
 })
 

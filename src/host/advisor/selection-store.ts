@@ -33,28 +33,22 @@ const CONSULTATION_SCHEMA = zod.object({
 const SESSION_SCHEMA = zod.object({
   // The switch is never inherited; absent follows the plugin-level default.
   enabled: zod.boolean().optional(),
-  route: ROUTE_SCHEMA.optional(),
   consultations: zod.array(CONSULTATION_SCHEMA).max(CONSULTATION_HISTORY_LIMIT).default([]),
   updatedAt: zod.number().default(0),
 })
 const DOCUMENT_SCHEMA = zod.object({
-  defaults: zod.object({
-    route: ROUTE_SCHEMA.optional(),
-    // The most recently picked model, shared by conversations without their own selection.
-    recentRoute: ROUTE_SCHEMA.optional(),
-  }).default({}),
+  defaults: zod.object({}).default({}),
   sessions: zod.record(zod.string(), SESSION_SCHEMA).default({}),
 })
 const validateDocument = ((input: unknown) => DOCUMENT_SCHEMA.parse(input) as AdvisorDocument) as (input: unknown) => AdvisorDocument
 
 interface SessionDocument {
   enabled?: boolean
-  route?: AdvisorRoute
   consultations?: AdvisorConsultation[]
   updatedAt: number
 }
 interface AdvisorDocument {
-  defaults: { route?: AdvisorRoute; recentRoute?: AdvisorRoute }
+  defaults: Record<string, never>
   sessions: Record<string, SessionDocument>
 }
 
@@ -63,26 +57,9 @@ export interface AdvisorDefaults extends AdvisorLimits {
   selection: AdvisorRoute | null
 }
 
-export interface AdvisorSessionHeader {
-  readonly parentSession?: unknown
-  readonly agentPreset?: string
-}
-
-/** Resolve one session's header by id; without a registry every session stands alone. */
-export type AdvisorLineage = (sessionId: string) => AdvisorSessionHeader | undefined
-
-/** Bound the ancestor walk; lineage is finite, this only stops a corrupt log. */
-const LINEAGE_DEPTH_LIMIT = 16
-
-function stringOf(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined
-}
-
 /**
- * Per-session Advisor choices plus the user-level model preference. A Session's
- * switch is never inherited; without an explicit Session
- * choice it follows the plugin-level default, and only the model route follows a
- * parent or the user-level default.
+ * 顾问开关的会话级覆盖与咨询历史；模型和思考强度统一来自插件配置页。
+ * Session 开关不继承祖先会话，未显式选择时使用插件的「默认开启顾问」。
  */
 export class AdvisorSelectionStore {
   private readonly store: JsonPreferencesStore<AdvisorDocument>
@@ -93,28 +70,17 @@ export class AdvisorSelectionStore {
   private catalogRoute: AdvisorRoute | null | undefined
   readonly filePath: string
   private readonly defaults: () => AdvisorDefaults
-  private readonly lineage?: AdvisorLineage
   private readonly firstRoute?: () => Promise<AdvisorRoute | null>
 
   constructor(
     defaults: () => AdvisorDefaults,
     filePath?: string,
-    lineage?: AdvisorLineage,
     firstRoute?: () => Promise<AdvisorRoute | null>,
   ) {
     this.filePath = filePath ?? path.join(dshHomeDir(), 'storages', 'dsh-chatgpt-subscription-advisor.json')
     this.defaults = defaults
-    this.lineage = lineage
     this.firstRoute = firstRoute
     this.store = new JsonPreferencesStore(validateDocument, this.filePath)
-  }
-
-  private base(fallback: AdvisorDefaults): { route: AdvisorRoute | null; recentRoute: AdvisorRoute | null } {
-    const saved = this.store.get().defaults
-    return {
-      route: saved.route ?? fallback.selection,
-      recentRoute: saved.recentRoute ?? null,
-    }
   }
 
   private async firstAvailableRoute(): Promise<AdvisorRoute | null> {
@@ -126,35 +92,19 @@ export class AdvisorSelectionStore {
     return route
   }
 
-  /**
-   * Effective state for one session. An explicit switch is read only from this
-   * Session, so toggling it can never enable a sibling or child; otherwise the
-   * plugin-level default applies. The model route may be inherited.
-   */
-  async state(sessionId: string, header?: AdvisorSessionHeader): Promise<AdvisorStateDto> {
+  /** 读取一个会话的顾问状态；开关只看本会话覆盖与插件默认，模型路线只取插件配置。 */
+  async state(sessionId: string): Promise<AdvisorStateDto> {
     await this.store.hydrate()
     const fallback = this.defaults()
-    const userDefault = this.base(fallback)
     const saved = this.store.get().sessions
-    const chain = this.chain(sessionId, header)
-    let route: AdvisorRoute | undefined
-    for (const id of chain) {
-      const entry = saved[id]
-      if (entry === undefined) continue
-      if (route === undefined) route = entry.route
-      if (route !== undefined) break
-    }
     const effectiveEnabled = saved[sessionId]?.enabled ?? fallback.enabled
-    // An explicit session or ancestor route wins. Only a session that never selected a
-    // model follows the latest user choice, then the configured default, then the registry.
-    const userRoute = userDefault.recentRoute ?? userDefault.route
+    const userRoute = fallback.selection
     const catalogRoute = effectiveEnabled && userRoute === null ? await this.firstAvailableRoute() : null
-    const selection = route ?? (effectiveEnabled ? userRoute ?? catalogRoute : userDefault.route)
+    const selection = effectiveEnabled ? userRoute ?? catalogRoute : userRoute
     return {
       sessionId,
       enabled: effectiveEnabled,
       selection,
-      defaultSelection: userRoute ?? catalogRoute,
       limits: {
         timeoutMs: fallback.timeoutMs, maxRetries: fallback.maxRetries,
       },
@@ -198,7 +148,7 @@ export class AdvisorSelectionStore {
     await this.commit(sessions)
   }
 
-  async update(sessionId: string, patch: { enabled?: boolean | null; selection?: AdvisorRoute | null }): Promise<AdvisorStateDto> {
+  async update(sessionId: string, patch: { enabled?: boolean | null }): Promise<AdvisorStateDto> {
     await this.store.hydrate()
     const defaultEnabled = this.defaults().enabled
     const sessions = { ...this.store.get().sessions }
@@ -211,66 +161,13 @@ export class AdvisorSelectionStore {
       if (patch.enabled === null || patch.enabled === defaultEnabled) delete next.enabled
       else next.enabled = patch.enabled
     }
-    if (patch.selection !== undefined) {
-      if (patch.selection === null) delete next.route
-      else next.route = patch.selection
-    }
     sessions[sessionId] = next
-    // Remember the latest user-level choice so a new conversation starts on that model.
-    const recent = patch.selection === undefined || patch.selection === null
-      ? undefined
-      : { ...this.store.get().defaults, recentRoute: patch.selection }
-    await this.commit(sessions, recent)
+    await this.commit(sessions)
     return this.state(sessionId)
   }
 
-  async setDefault(route: AdvisorRoute | null): Promise<void> {
-    await this.store.hydrate()
-    const defaults: AdvisorDocument['defaults'] = { ...this.store.get().defaults }
-    if (route === null) {
-      delete defaults.route
-      delete defaults.recentRoute
-    } else {
-      defaults.route = route
-      defaults.recentRoute = route
-    }
-    await this.store.update({ defaults })
-  }
-
-  /**
-   * This session's id followed by each resolvable ancestor. The caller's header seeds
-   * the walk, so a delegated session reaches its parent after the registry forgets it.
-   */
-  private chain(sessionId: string, header?: AdvisorSessionHeader): string[] {
-    const chain = [sessionId]
-    const seen = new Set(chain)
-    let resolved = header ?? this.headerOf(sessionId)
-    for (let depth = 0; depth < LINEAGE_DEPTH_LIMIT; depth += 1) {
-      const parent = stringOf(resolved?.parentSession)
-      if (parent === undefined || seen.has(parent)) return chain
-      seen.add(parent)
-      chain.push(parent)
-      resolved = this.headerOf(parent)
-    }
-    return chain
-  }
-
-  private headerOf(sessionId: string): AdvisorSessionHeader | undefined {
-    try {
-      return this.lineage?.(sessionId)
-    } catch {
-      // A registry that cannot answer is a missing ancestor, never a failure.
-      return undefined
-    }
-  }
-
-  private async commit(
-    sessions: Record<string, SessionDocument>,
-    defaults?: AdvisorDocument['defaults'],
-  ): Promise<void> {
+  private async commit(sessions: Record<string, SessionDocument>): Promise<void> {
     const retained = Object.entries(sessions).sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, 512)
-    const patch: Partial<AdvisorDocument> = { sessions: Object.fromEntries(retained) }
-    if (defaults !== undefined) patch.defaults = defaults
-    await this.store.update(patch)
+    await this.store.update({ sessions: Object.fromEntries(retained) })
   }
 }

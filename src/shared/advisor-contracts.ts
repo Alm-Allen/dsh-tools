@@ -28,7 +28,6 @@ export interface AdvisorStateDto {
   sessionId: string
   enabled: boolean
   selection: AdvisorRoute | null
-  defaultSelection: AdvisorRoute | null
   limits: AdvisorLimits
   /** Newest consultations first; retained in the state DTO. */
   consultations: AdvisorConsultation[]

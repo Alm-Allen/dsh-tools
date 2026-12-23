@@ -89,10 +89,13 @@ async function makeService(suffix: string) {
   const file = path.join(os.tmpdir(), `dsh-tools-advisor-subagent-${process.pid}-${Date.now()}-${suffix}.json`)
   files.push(file)
   const store = new AdvisorSelectionStore(defaults, file)
-  await store.update('session-a', { enabled: true, selection: { provider: 'demo', model: 'reviewer', reasoningEffort: 'high' } })
+  const storeWithModel = new AdvisorSelectionStore(
+    () => ({ ...defaults(), selection: { provider: 'demo', model: 'reviewer', reasoningEffort: 'high' } }), file,
+  )
+  await storeWithModel.update('session-a', { enabled: true })
   const host = subagentHost()
   const fake = fakeLlm()
-  const service = new AdvisorService(store, fake.llm, () => 'en', new AdvisorSubagentExecutor(host.ctx as never))
+  const service = new AdvisorService(storeWithModel, fake.llm, () => 'en', new AdvisorSubagentExecutor(host.ctx as never))
   const messages = [
     createUserMessage({ content: [{ type: 'text', text: 'Implement the feature' }], source: { kind: 'user' } }),
     createAssistantMessage({ content: [{ type: 'text', text: 'I will inspect the files.' }, { type: 'tool-call', id: 'call-1' as never, name: 'read', arguments: '{}' }], source: { provider: 'demo', model: 'main' } }),
@@ -101,7 +104,7 @@ async function makeService(suffix: string) {
   const agent = { id: 'session-a', session: {
     id: 'session-a', deriveMessages: () => messages, requestHeader: () => ({ config: { provider: 'demo', model: 'main' } }),
   } }
-  return { service, store, host, fake, agent, messages }
+  return { service, store: storeWithModel, host, fake, agent, messages }
 }
 
 describe('advisor subagent preset', () => {
@@ -221,11 +224,13 @@ describe('advisor subagent execution', () => {
     expect(host.presetActive()).toBe(false)
   })
 
-  it('reuses the one advisor child with sendMessage and selects its updated model', async () => {
-    const { service, store, host, agent } = await makeService('reuse')
+  it('reuses the one advisor child and selects the model from plugin config', async () => {
+    const { service, host, agent } = await makeService('reuse')
     const reader = new AbortController()
     await service.consult({ question: 'First review' }, agent, reader.signal)
-    await store.update('session-a', { selection: { provider: 'demo', model: 'reviewer-2' } })
+    ;(service.selections as unknown as { defaults: () => AdvisorDefaults }).defaults = () => ({
+      ...defaults(), enabled: true, selection: { provider: 'demo', model: 'reviewer-2' },
+    })
     const second = await service.consult({ question: 'Second review' }, agent, reader.signal)
     expect(second).toMatchObject({ status: 'ok', advice: 'Consider the empty-input case.' })
     expect(host.starts).toHaveLength(1)

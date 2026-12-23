@@ -1,12 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { IconInfoOutlineRegular, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ROUTE_PREFIX } from '../../compat.ts'
-import { NS_SEED } from './locales.ts'
+import { isSeedModelFiltered } from '../../shared/seed-contracts.ts'
+import {
+  getSeedDisabledModelsSnapshot,
+  refreshSeedDisabledModels,
+  subscribeSeedDisabledModels,
+} from './model-filter-store.ts'
+import { NS_SEED, type SeedLocaleKey } from './locales.ts'
 
-export type SeedMenuSwitchProps = PropsRuntime<'conversation.input.model.options'>
-  & PropsLocale<typeof NS_SEED>
-  & { readonly sessionId?: string }
+export interface SeedDirectoryStore {
+  subscribe(callback: () => void): () => void
+  getSnapshot(): ModelDirectoryState
+}
+
+export interface SeedMenuInjected {
+  readonly sessionId: string
+  readonly directory: SeedDirectoryStore
+  readonly load: () => void
+}
+
+export type SeedMenuSwitchProps = SeedMenuInjected & {
+  readonly locked: boolean
+  readonly t: (key: SeedLocaleKey, params?: Record<string, string>) => string
+}
 
 interface SeedStatus { enabled: boolean; defaultEnabled: boolean }
 interface ApiEnvelope<T> { ok?: boolean; value?: T; error?: { message?: string } }
@@ -64,7 +82,7 @@ async function requestSeed(sessionId: string, init?: RequestInit): Promise<SeedS
   return envelope.value
 }
 
-export function SeedMenuSwitch({ t, sessionId, locked }: SeedMenuSwitchProps): React.JSX.Element | null {
+export function SeedMenuSwitch({ t, sessionId, locked, directory, load }: SeedMenuSwitchProps): React.JSX.Element | null {
   const [status, setStatus] = useState<SeedStatus | null>(() => (
     sessionId === undefined || sessionId === '' ? null : seedStateCache.get(sessionId) ?? null
   ))
@@ -72,7 +90,17 @@ export function SeedMenuSwitch({ t, sessionId, locked }: SeedMenuSwitchProps): R
   const [failed, setFailed] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const mounted = useRef(true)
+  const subscribeDirectory = useCallback((notify: () => void) => directory.subscribe(notify), [directory])
+  const getDirectorySnapshot = useCallback(() => directory.getSnapshot(), [directory])
+  const directoryState = useSyncExternalStore(subscribeDirectory, getDirectorySnapshot, getDirectorySnapshot)
+  const disabledModelIds = useSyncExternalStore(
+    subscribeSeedDisabledModels,
+    getSeedDisabledModelsSnapshot,
+    getSeedDisabledModelsSnapshot,
+  )
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { load() }, [load])
+  useEffect(() => { void refreshSeedDisabledModels() }, [])
   useEffect(() => {
     if (sessionId === undefined || sessionId === '') { setStatus(null); setUnavailable(true); return }
     let cancelled = false
@@ -92,6 +120,8 @@ export function SeedMenuSwitch({ t, sessionId, locked }: SeedMenuSwitchProps): R
       .then((nextStatus) => { const known = rememberSeedState(sessionId, nextStatus); if (mounted.current) { setStatus(known); setFailed(nextStatus.enabled !== next) } }, () => { if (mounted.current) setFailed(true) })
       .finally(() => { if (mounted.current) setSaving(false) })
   }, [saving, sessionId, status])
+  // 被精简思考过滤的模型不插入示范，菜单里也不露出开关，避免拨动后实际不生效
+  if (isSeedModelFiltered(directoryState.current?.model, disabledModelIds)) return null
   if (sessionId === undefined || sessionId === '') return null
   const loading = status === null && !unavailable
   return <div style={{ ...rowStyle, opacity: unavailable ? 0.6 : undefined }} aria-busy={loading || undefined}>

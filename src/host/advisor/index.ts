@@ -14,13 +14,14 @@ import {
 import { ADVISOR_TOOL_DESCRIPTION, advisorFocusOf, formatAdvisorEvidence } from './prompt.ts'
 import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from './language.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
-import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
+import { AdvisorSelectionStore, type AdvisorDefaults } from './selection-store.ts'
 import { omitCoveredCheckpoints, projectAdvisorTranscript } from './transcript.ts'
 import { AdvisorContextError, prepareAdvisorDelivery, type MainSummaryReplay } from './compression.ts'
 import { requestAdvisor, type AdvisorLlm, type AdvisorModelInfo } from './request.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
 import { AdvisorInjectionStore } from './context-injection-store.ts'
+import { advisorSelectionFromConfig, registerAdvisorSettingsRoute } from './settings-route.ts'
 
 export function describeAdvisorResult(result: AdvisorResult): string {
   const route = result.advisor === undefined ? '' : `\n顾问：${result.advisor.provider}/${result.advisor.model}`
@@ -78,15 +79,14 @@ function isMainAgent(input: unknown): boolean {
     && (header?.delegationDepth ?? 0) === 0 && (agent.options?.subagentDepth ?? 0) === 0
 }
 
-function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessionHeader } {
+function advisorIdentityOf(input: unknown): { id: string } {
   if (typeof input !== 'object' || input === null) return { id: '' }
   const record = input as Record<string, unknown>
   const session = typeof record['session'] === 'object' && record['session'] !== null
     ? record['session'] as Record<string, unknown>
     : record
   const id = String(session['id'] ?? record['id'] ?? '')
-  const header = session['header']
-  return { id, ...(typeof header === 'object' && header !== null ? { header: header as AdvisorSessionHeader } : {}) }
+  return { id }
 }
 
 /** The child id carried only by DSH's own continuable-subagent settlement notices. */
@@ -204,7 +204,7 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
       if (!isMainAgent(agent)) return { sessionId: identity.id, enabled: false }
       const revision = revisions.get(identity.id) ?? 0
       try {
-        const state = await store.state(identity.id, identity.header)
+        const state = await store.state(identity.id)
         // A newer switch owns the cache; this read must not report or write its value.
         if ((revisions.get(identity.id) ?? 0) !== revision) return undefined
         return { sessionId: identity.id, enabled: state.enabled }
@@ -224,6 +224,7 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
 export interface AdvisorHostConfig {
   advisorFeatureEnabled?: unknown
   advisorDefaultEnabled?: unknown
+  advisorModelRoute?: unknown
   advisorProvider?: unknown
   advisorModel?: unknown
   advisorReasoningEffort?: unknown
@@ -232,35 +233,10 @@ export interface AdvisorHostConfig {
   advisorLanguage?: unknown
 }
 
-interface AdvisorSessionRegistry {
-  get?(id: string): { readonly header?: AdvisorSessionHeader } | undefined
-}
-
-/**
- * Resolve one hop of delegation lineage. An absent registry or an id it refuses is
- * a missing ancestor, never a failed consult.
- */
-function sessionHeaderOf(ctx: Context, sessionId: string): AdvisorSessionHeader | undefined {
-  try {
-    const registry = ctx.get('sessions') as AdvisorSessionRegistry | undefined
-    return registry?.get?.(sessionId)?.header
-  } catch {
-    return undefined
-  }
-}
-
 function value<T>(input: unknown, fallback: T): T {
   const resolved = typeof input === 'object' && input !== null && 'get' in input && typeof (input as { get?: unknown }).get === 'function'
     ? (input as { get: () => unknown }).get() : input
   return (resolved ?? fallback) as T
-}
-
-function routeOf(config: AdvisorHostConfig): AdvisorRoute | null {
-  const provider = value(config.advisorProvider, '').trim()
-  const model = value(config.advisorModel, '').trim()
-  if (provider === '' || model === '') return null
-  const reasoningEffort = value(config.advisorReasoningEffort, 'auto').trim()
-  return { provider, model, ...(reasoningEffort === '' || reasoningEffort === 'auto' ? {} : { reasoningEffort }) }
 }
 
 function progressLanguageOf(config: AdvisorHostConfig): ProgressUpdateLanguage {
@@ -313,12 +289,11 @@ export class AdvisorService {
     args: { question: string; focus?: string; evidence?: string },
     session: NonNullable<AdvisorAgent['session']>,
     sessionId: string,
-    header: AdvisorSessionHeader | undefined,
     signal: AbortSignal,
   ): Promise<Preparation> {
-    const state = await this.selections.state(sessionId, header)
+    const state = await this.selections.state(sessionId)
     if (!state.enabled) return { result: { status: 'disabled', advice: '', detail: '当前对话未启用顾问。' } }
-    if (state.selection === null) return { result: { status: 'unconfigured', advice: '', detail: '请先在对话的模型菜单中选择顾问模型。' } }
+    if (state.selection === null) return { result: { status: 'unconfigured', advice: '', detail: '请先在插件「工具箱」的配置页选择顾问模型。' } }
     const selection = state.selection
     const info = await this.llm.resolveModelInfo(selection.provider, selection.model, signal).catch(() => undefined)
     const messages = session.deriveMessages!()
@@ -366,8 +341,7 @@ export class AdvisorService {
       return { status: 'unavailable', advice: '', detail: '顾问需要处于活动状态的智能体会话。' }
     }
     const session = agent.session
-    const header = session.header
-    const preparation = await this.prepare(args, session, sessionId, header, signal)
+    const preparation = await this.prepare(args, session, sessionId, signal)
     if ('result' in preparation) return preparation.result
     const { route, messages, info, question, timeoutMs, maxRetries, language, focusKind } = preparation.prepared
     const main = mainRouteOf(agent)
@@ -445,9 +419,9 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   if (value<boolean>(config.advisorFeatureEnabled, true) === false) return () => undefined
   const store = new AdvisorSelectionStore((): AdvisorDefaults => ({
     enabled: value(config.advisorDefaultEnabled, false),
-    selection: routeOf(config),
+    selection: advisorSelectionFromConfig(config) ?? null,
     timeoutMs: value(config.advisorTimeoutMs, 540000), maxRetries: value(config.advisorMaxRetries, 1),
-  }), statePath, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
+  }), statePath, () => firstAvailableAdvisorRoute(ctx.llm))
   const contextInjections = new AdvisorInjectionStore(`${store.filePath}.advisor-context.json`)
   const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config), new AdvisorSubagentExecutor(ctx, contextInjections))
   // sendMessage() cold-resumes an idle child with DSH's default parent delivery.
@@ -695,8 +669,10 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   const disposeRoute = ctx.webServer.register({
     kind: 'exact', path: ADVISOR_STATE_PATH, handler: createAdvisorStateHandler(store, applyState),
   })
+  const disposeSettingsRoute = registerAdvisorSettingsRoute(ctx, config)
   return () => {
     disposed = true
+    disposeSettingsRoute()
     disposeRoute()
     disposeCreated()
     disposeDisposed()
@@ -736,26 +712,15 @@ export function createAdvisorStateHandler(
       if (request.method === 'POST') {
         if (!isSameOriginMutation(request)) return send(403, { ok: false, error: { code: 'forbidden', message: 'Cross-origin request refused.' } })
         const body = await readJson(request) as {
-          sessionId?: unknown; enabled?: unknown; selection?: unknown; default?: unknown;
+          sessionId?: unknown; enabled?: unknown;
         } | null
         if (typeof body?.sessionId !== 'string' || body.sessionId === '') return send(400, { ok: false, error: { code: 'bad-request', message: 'A sessionId is required.' } })
         if (body.enabled !== undefined && body.enabled !== null && typeof body.enabled !== 'boolean') {
           return send(400, { ok: false, error: { code: 'bad-request', message: 'enabled must be a boolean or null.' } })
         }
-        const selection = parseRoute(body.selection)
-        if (selection === false) return send(400, { ok: false, error: { code: 'bad-request', message: 'selection must be null or a complete route.' } })
-        const patch: { enabled?: boolean | null; selection?: AdvisorRoute | null } = {}
+        const patch: { enabled?: boolean | null } = {}
         if (body.enabled === null) patch.enabled = null
         else if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
-        if (selection !== undefined) patch.selection = selection
-        // The same endpoint moves the user-level default, so the composer can offer "use
-        // for new conversations" without a second route.
-        if (body.default === true) {
-          const state = await store.update(body.sessionId, patch)
-          await store.setDefault(state.selection)
-          await remember(state, { all: true })
-          return send(200, { ok: true, value: await store.state(body.sessionId) })
-        }
         const value: AdvisorStateDto = await store.update(body.sessionId, patch)
         await remember(value)
         return send(200, { ok: true, value })
@@ -766,15 +731,6 @@ export function createAdvisorStateHandler(
       return send(400, { ok: false, error: { code: 'bad-request', message: error instanceof Error ? error.message : String(error) } })
     }
   }
-}
-
-function parseRoute(input: unknown): AdvisorRoute | null | undefined | false {
-  if (input === undefined || input === null) return input
-  if (typeof input !== 'object') return false
-  const route = input as { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
-  if (typeof route.provider !== 'string' || route.provider.trim() === '' || typeof route.model !== 'string' || route.model.trim() === '') return false
-  if (route.reasoningEffort !== undefined && typeof route.reasoningEffort !== 'string') return false
-  return { provider: route.provider, model: route.model, ...(typeof route.reasoningEffort === 'string' && route.reasoningEffort !== '' ? { reasoningEffort: route.reasoningEffort } : {}) }
 }
 
 async function readJson(request: IncomingMessage): Promise<unknown> {

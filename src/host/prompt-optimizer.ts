@@ -138,7 +138,12 @@ export function registerPromptOptimizer(ctx: Context, model: () => OptimizerMode
       if (peer?.principal.kind !== 'owner' || (request.method === 'POST' && !isSameOriginMutation(request))) {
         return reply(403, { ok: false, error: 'forbidden' })
       }
-      const route = optimizerModelOf(model())
+      const url = new URL(request.url ?? '/', 'http://dsh.local')
+      const queryProvider = request.method === 'GET' ? url.searchParams.get('provider') : null
+      const queryModel = request.method === 'GET' ? url.searchParams.get('model') : null
+      const route = queryProvider !== null && queryModel !== null
+        ? optimizerModelOf({ provider: queryProvider, model: queryModel })
+        : optimizerModelOf(model())
       if (!route) return reply(409, { ok: false, error: 'unconfigured' })
       const { provider, model: modelId, reasoningEffort } = route
       let input: OptimizerRequest | undefined

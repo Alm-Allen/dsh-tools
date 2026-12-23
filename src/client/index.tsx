@@ -9,13 +9,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import {
-  ADVISOR_MENU_PANE_KEY, AdvisorMenuPane, AdvisorMenuSummary, type AdvisorInjected,
-} from './advisor/AdvisorMenuOption.tsx'
+import { AdvisorMenuSwitch } from './advisor/AdvisorMenuSwitch.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './advisor/locales.ts'
-import { SeedMenuSwitch } from './seed/SeedMenuSwitch.tsx'
+import { SeedMenuSwitch, type SeedMenuInjected } from './seed/SeedMenuSwitch.tsx'
 import { PromptOptimizer } from './prompt-optimizer/PromptOptimizer.tsx'
 import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
+import { refreshSeedDisabledModels } from './seed/model-filter-store.ts'
 import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/locales.ts'
 import { NotificationBell } from './notifications/NotificationBell.tsx'
 import { createNotificationCenter } from './notifications/center.ts'
@@ -56,6 +55,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_SEED, seedDicts), 'dsh-tools: seed dictionaries')
   ctx.effect(() => ctx.locale.register(NS_NOTIFICATIONS, notificationDicts), 'dsh-tools: notification dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
+  void refreshSeedDisabledModels()
   const getRemote = () => (ctx.get('remote') as { pluginManager?: PluginManagerRemote } | undefined)?.pluginManager
   const pluginUpdates = createPluginUpdateMonitor({ getRemote })
   const notificationCenter = createNotificationCenter({
@@ -86,28 +86,16 @@ export function apply(ctx: ClientContext): void {
     }),
   }, PromptOptimizer))
 
-  const advisorInjected = (sessionId: SessionId): AdvisorInjected => {
-    const directory = ctx.modelDirectories.directoryFor(sessionId)
-    return {
-      sessionId: String(sessionId),
-      directory: directory.store,
-      load: () => { void directory.load().catch(() => undefined) },
-    }
-  }
   ctx.slots.inject('conversation.input.model.options', () => {
     try {
       return ctx.slots.register({
         name: 'conversation.input.model.options', id: 'dsh-tools-advisor', order: 110,
-        locale: NS_ADVISOR, inject: advisorInjected,
-      }, AdvisorMenuSummary)
-    } catch { return () => {} }
-  })
-  ctx.slots.inject('conversation.input.model.pane', () => {
-    try {
-      return ctx.slots.register({
-        name: 'conversation.input.model.pane', key: ADVISOR_MENU_PANE_KEY,
-        locale: NS_ADVISOR, inject: advisorInjected,
-      }, AdvisorMenuPane)
+        locale: NS_ADVISOR,
+        inject: (sessionId) => ({
+          sessionId: String(sessionId),
+          openSettings: () => { ctx.get('pluginNavigation')?.openBundle(PACKAGE_ID) },
+        }),
+      }, AdvisorMenuSwitch)
     } catch { return () => {} }
   })
 
@@ -115,7 +103,14 @@ export function apply(ctx: ClientContext): void {
     try {
       return ctx.slots.register({
         name: 'conversation.input.model.options', id: 'dsh-tools-seed', locale: NS_SEED,
-        inject: (sessionId): { sessionId: string } => ({ sessionId: String(sessionId) }),
+        inject: (sessionId): SeedMenuInjected => {
+          const directory = ctx.modelDirectories.directoryFor(sessionId)
+          return {
+            sessionId: String(sessionId),
+            directory: directory.store,
+            load: () => { void directory.load().catch(() => undefined) },
+          }
+        },
       }, SeedMenuSwitch)
     } catch { return () => {} }
   })

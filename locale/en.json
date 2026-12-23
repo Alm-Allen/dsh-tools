@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Toolbox",
-    "description": "Optimize prompts in the composer with one-click undo. Configure condensed reasoning and an independent advisor subagent from the model menu, and read your notification center from the bell.",
+    "description": "Optimize prompts in the composer with one-click undo. Toggle condensed reasoning and an independent advisor subagent from the model menu, and read your notification center from the bell.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -8,7 +8,7 @@ import type { ToolDefinition, ToolGuard } from '@deepseek-ai/dsh-tools'
 import { AdvisorService, installAdvisor, type createAdvisorStateHandler } from '../src/host/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../src/host/advisor/selection-store.ts'
 import { isToolNameVisible, isToolVisible } from '../src/host/advisor/tool-visibility.ts'
-import { CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
+import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
 
 const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
@@ -51,7 +51,7 @@ describe('advisor access', () => {
         guard(check: ToolGuard) { guard = check; return () => {} },
       },
       systemPrompt,
-      webServer: { register(route: { handler: typeof update }) { update = route.handler; return () => {} } },
+      webServer: { register(route: { path: string; handler: typeof update }) { if (route.path === ADVISOR_STATE_PATH) update = route.handler; return () => {} } },
     } as never, { advisorDefaultEnabled: true, advisorProvider: 'demo', advisorModel: 'reviewer' }, file)
     onTestFinished(dispose)
     agents.push(main, child)
@@ -76,7 +76,7 @@ describe('advisor access', () => {
     await created!({ agent: broken })
     expect(guard!({ name: 'run_code', agent: broken } as never)).toBeTruthy()
 
-    const body = { sessionId: child.id, enabled: true, default: true }
+    const body = { sessionId: child.id, enabled: true }
     const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST', headers: { host: 'localhost' } })
     const response = { writeHead: vi.fn(), end: vi.fn() }
     await update!(request as never, response as never)
@@ -123,19 +123,19 @@ describe('advisor state store', () => {
     expect(initial.enabled).toBe(false)
     expect(initial.selection).toBeNull()
     expect(initial.limits).toEqual({ timeoutMs: 540000, maxRetries: 1 })
-    const updated = await store.update('session-a', { enabled: true, selection: { provider: 'demo', model: 'reviewer' } })
+    const updated = await store.update('session-a', { enabled: true })
     expect(updated.enabled).toBe(true)
-    expect(updated.selection).toEqual({ provider: 'demo', model: 'reviewer' })
+    expect(updated.selection).toBeNull()
     const other = await store.state('session-b')
     expect(other.enabled).toBe(false)
     expect(other.selection).toBeNull()
   })
 
-  it('ignores a legacy user-level switch and never inherits a parent switch', async () => {
+  it('ignores legacy per-session routes and parent routes while inheriting only the configured model', async () => {
     const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-legacy.json`)
     files.push(file)
     await fs.writeFile(file, JSON.stringify({
-      defaults: { enabled: true, recentRoute: { provider: 'demo', model: 'reviewer' } },
+      defaults: { enabled: true, recentRoute: { provider: 'demo', model: 'legacy-recent' } },
       sessions: {
         parent: {
           enabled: true,
@@ -147,16 +147,17 @@ describe('advisor state store', () => {
       charges: {},
     }))
     const store = new AdvisorSelectionStore(
-      defaults,
+      () => ({ ...defaults(), selection: { provider: 'demo', model: 'configured-advisor' } }),
       file,
-      (sessionId) => sessionId === 'child' ? { parentSession: 'parent' } : undefined,
     )
     expect((await store.state('parent')).enabled).toBe(true)
     const child = await store.state('child')
     expect(child.enabled).toBe(false)
-    expect(child.selection).toEqual({ provider: 'demo', model: 'reviewer' })
-    await store.setDefault({ provider: 'demo', model: 'reviewer' })
+    expect(child.selection).toEqual({ provider: 'demo', model: 'configured-advisor' })
+    await store.update('parent', { enabled: false })
     expect((await store.state('child')).enabled).toBe(false)
+    expect((await store.state('child')).selection).toEqual({ provider: 'demo', model: 'configured-advisor' })
+    expect((await store.state('parent')).selection).toEqual({ provider: 'demo', model: 'configured-advisor' })
   })
 
   it('uses the configured default enabled state until a session overrides it', async () => {
@@ -175,8 +176,11 @@ describe('advisor state store', () => {
   it('routes an enabled consultation through the selected provider', async () => {
     const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-b.json`)
     files.push(file)
-    const store = new AdvisorSelectionStore(defaults, file)
-    await store.update('session-a', { enabled: true, selection: { provider: 'demo', model: 'reviewer', reasoningEffort: 'high' } })
+    const configured = new AdvisorSelectionStore(
+      () => ({ ...defaults(), selection: { provider: 'demo', model: 'reviewer', reasoningEffort: 'high' } }),
+      file,
+    )
+    await configured.update('session-a', { enabled: true })
     let request: GenerateOptions<'advisor'> | undefined
     const llm = {
       stream: (options: GenerateOptions<'advisor'>) => {
@@ -189,7 +193,7 @@ describe('advisor state store', () => {
       },
       resolveModelInfo: async () => ({ context: { contextWindow: 128_000 }, defaultMaxTokens: 4096, inputModalities: ['text', 'image'] }),
     }
-    const service = new AdvisorService(store, llm)
+    const service = new AdvisorService(configured, llm)
     const full = 'Full main context '.repeat(4000)
     const agent = {
       id: 'session-a',
@@ -214,10 +218,12 @@ describe('advisor state store', () => {
   it('uses the same summary on direct advisor retries without replaying the source transcript', async () => {
     const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-direct.json`)
     files.push(file)
-    const store = new AdvisorSelectionStore(defaults, file)
-    await store.update('session-a', { enabled: true, selection: { provider: 'demo', model: 'reviewer' } })
     const requests: GenerateOptions[] = []
-    const service = new AdvisorService(store, {
+    const configured = new AdvisorSelectionStore(
+      () => ({ ...defaults(), selection: { provider: 'demo', model: 'reviewer' } }), file,
+    )
+    await configured.update('session-a', { enabled: true })
+    const service = new AdvisorService(configured, {
       resolveModelInfo: async () => ({ context: { contextWindow: 160_000 } }),
       async *stream(options) {
         requests.push(options)
@@ -243,8 +249,10 @@ describe('advisor state store', () => {
   it('exposes a running consultation and keeps its completed record', async () => {
     const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-history.json`)
     files.push(file)
-    const store = new AdvisorSelectionStore(defaults, file)
-    await store.update('session-a', { enabled: true, selection: { provider: 'demo', model: 'reviewer' } })
+    const store = new AdvisorSelectionStore(
+      () => ({ ...defaults(), selection: { provider: 'demo', model: 'reviewer' } }), file,
+    )
+    await store.update('session-a', { enabled: true })
     let release: (() => void) | undefined
     const gate = new Promise<void>((resolve) => { release = resolve })
     let entered: (() => void) | undefined

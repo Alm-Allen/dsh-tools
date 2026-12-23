@@ -25,6 +25,7 @@ export interface ConfigFormLike<T> {
   subscribe(listener: () => void): () => void
   set(field: string, value: unknown): Promise<boolean>
   unset(field: string): Promise<boolean>
+  mutate?(ops: readonly { readonly op: 'set' | 'unset'; readonly path: readonly string[]; readonly value?: unknown }[]): Promise<boolean>
 }
 
 type ToolboxConfig = Record<string, unknown>

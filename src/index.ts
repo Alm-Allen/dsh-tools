@@ -22,7 +22,7 @@ export interface Config {
   advisorFeatureEnabled?: Volatile<boolean>
   advisorDefaultEnabled?: Volatile<boolean>
   advisorProvider?: Volatile<string>
-  advisorModel?: Volatile<string>
+  advisorModelRoute?: Volatile<OptimizerModel>
   advisorReasoningEffort?: Volatile<string>
   advisorTimeoutMs?: Volatile<number>
   advisorMaxRetries?: Volatile<number>
@@ -42,7 +42,7 @@ export interface ConfigInput {
   advisorFeatureEnabled?: boolean
   advisorDefaultEnabled?: boolean
   advisorProvider?: string
-  advisorModel?: string
+  advisorModelRoute?: OptimizerModel
   advisorReasoningEffort?: string
   advisorTimeoutMs?: number
   advisorMaxRetries?: number
@@ -68,13 +68,16 @@ export const Config: z<ConfigInput, Config> = z.object({
   advisorFeatureEnabled: z.boolean().default(true).volatile()
     .description('启用本插件的顾问工具；关闭后重载插件生效。'),
   advisorDefaultEnabled: z.boolean().default(false).volatile()
-    .description('新 Session 默认开启顾问；每个 Session 可在模型菜单覆盖。默认关闭。'),
+    .description('新 Session 默认开启顾问；每个 Session 可在模型菜单的顾问开关覆盖。默认关闭。'),
   advisorProvider: z.string().default('').volatile()
-    .description('新对话的默认顾问 provider。'),
+    .description('旧版默认顾问 provider，仅作兼容回退；请使用插件配置页的 advisorModelRoute。'),
   advisorModel: z.string().default('').volatile()
-    .description('新对话的默认顾问模型。'),
+    .description('旧版顾问模型字段，仅作字符串兼容回退；请使用插件配置页的 advisorModelRoute。'),
+  advisorModelRoute: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
+    .default({ provider: '', model: '' }).volatile()
+    .description('插件配置页选择的顾问模型与思考强度，所有会话共用。'),
   advisorReasoningEffort: z.string().default('auto').volatile()
-    .description('顾问推理强度；auto 使用模型默认值。'),
+    .description('旧版顾问推理强度兼容字段；auto 使用模型默认值，请使用 advisorModelRoute.reasoningEffort。'),
   advisorTimeoutMs: z.number().min(1000).max(540000).step(1).default(540000).volatile()
     .description('顾问单次咨询的总超时毫秒数。'),
   advisorMaxRetries: z.number().min(0).max(3).step(1).default(1).volatile()

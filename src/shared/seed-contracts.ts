@@ -6,6 +6,14 @@ export function isExcludedSeedModel(modelId: string | undefined): boolean {
   return typeof modelId === 'string' && /gpt/i.test(modelId)
 }
 
+export function isSeedModelFiltered(
+  modelId: string | undefined,
+  disabledModelIds?: ReadonlySet<string> | null,
+): boolean {
+  if (typeof modelId !== 'string' || modelId === '') return false
+  return isExcludedSeedModel(modelId) || disabledModelIds?.has(modelId.trim()) === true
+}
+
 export interface ReasoningSeedModelDto {
   readonly id: string
   readonly name: string
