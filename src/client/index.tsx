@@ -17,6 +17,11 @@ import { SeedMenuSwitch } from './seed/SeedMenuSwitch.tsx'
 import { PromptOptimizer } from './prompt-optimizer/PromptOptimizer.tsx'
 import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
 import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/locales.ts'
+import { NotificationBell } from './notifications/NotificationBell.tsx'
+import { createNotificationCenter } from './notifications/center.ts'
+import { dictionaries as notificationDicts, NS_NOTIFICATIONS, type NotificationLocaleKey } from './notifications/locales.ts'
+import { createPluginUpdateMonitor, type PluginUpdateRemote } from './plugin-updates/monitor.ts'
+import { installPluginUpdateNotifications } from './plugin-updates/notifications.ts'
 import { PACKAGE_ID } from '../compat.ts'
 import {
   TOOLBOX_ENTRY_ID,
@@ -28,10 +33,15 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     'dsh-tools-advisor': AdvisorLocaleKey
     'dsh-tools-seed': SeedLocaleKey
+    'dsh-tools-notifications': NotificationLocaleKey
+  }
+
+  interface SlotMap {
+    'sidebar.footer.action': { kind: 'list'; scope: 'root'; owner: { readonly wide: boolean } }
   }
 }
 
-export const inject = ['slots', 'locale', 'modelDirectories', 'configForms']
+export const inject = ['slots', 'locale', 'modelDirectories', 'configForms', 'remote', 'remote.pluginManager']
 
 export function apply(ctx: ClientContext): void {
   const configForm = ((): ConfigFormLike<Record<string, unknown>> | undefined => {
@@ -43,7 +53,20 @@ export function apply(ctx: ClientContext): void {
   })()
   ctx.effect(() => ctx.locale.register(NS_ADVISOR, advisorDicts), 'dsh-tools: advisor dictionaries')
   ctx.effect(() => ctx.locale.register(NS_SEED, seedDicts), 'dsh-tools: seed dictionaries')
+  ctx.effect(() => ctx.locale.register(NS_NOTIFICATIONS, notificationDicts), 'dsh-tools: notification dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
+  const pluginUpdates = createPluginUpdateMonitor({
+    getRemote: () => (ctx.get('remote') as { pluginManager?: PluginUpdateRemote } | undefined)?.pluginManager,
+  })
+  const notificationCenter = createNotificationCenter({
+    storage: typeof window === 'undefined' ? undefined : window.localStorage,
+  })
+  const notificationText = ctx.locale.bind(NS_NOTIFICATIONS)
+  ctx.effect(() => {
+    const stopPublishing = installPluginUpdateNotifications(pluginUpdates, notificationCenter, notificationText)
+    const stopChecking = pluginUpdates.start()
+    return () => { stopPublishing(); stopChecking() }
+  }, 'dsh-tools: notification center and plugin update checks')
 
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'dsh-tools-prompt-optimizer', locale: NS_SEED,
@@ -95,6 +118,18 @@ export function apply(ctx: ClientContext): void {
         name: 'plugins.bundle.config', key: PACKAGE_ID, locale: NS_SEED,
         inject: () => ({ configForm }),
       }, SeedModelFilterSettings)
+    } catch { return () => {} }
+  })
+
+  ctx.slots.inject('sidebar.footer.action', () => {
+    try {
+      return ctx.slots.register({
+        name: 'sidebar.footer.action', id: 'dsh-tools-notification-bell', locale: NS_NOTIFICATIONS,
+        inject: () => ({
+          center: notificationCenter,
+          openBundle: (packageName: string) => { ctx.get('pluginNavigation')?.openBundle(packageName) },
+        }),
+      }, NotificationBell)
     } catch { return () => {} }
   })
 }

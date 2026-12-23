@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>通知动效 · 铃铛与消息卡片</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root, .sample.light {
+      color-scheme: light; --bell-blue: #4176e6; --bell-ink: #0f1115; --sidebar: #f9fafb; --hover: #eceef0;
+    }
+    :root:has(#theme-dark:checked), .sample.dark {
+      color-scheme: dark; --bell-blue: #5686fe; --bell-ink: #f9fafb; --sidebar: #1b1b1c; --hover: #2d2d2e;
+    }
+    :root { --ink: #172138; --muted: #59667b; --paper: #f4f6fa; --panel: #fff; --edge: #dce1ea; --blue: #295de5; --track: #c1ccdc; }
+    :root:has(#theme-dark:checked) {
+      --ink: #f4f6fc; --muted: #abb9d1; --paper: #0c1220; --panel: #1b263b; --edge: #334058; --blue: #3569ee; --track: #46546d;
+    }
+    body {
+      margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 32px 16px;
+      font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink); background: var(--paper);
+    }
+    main { width: min(918px, 100%); min-width: 0; }
+    button, input, label { cursor: pointer; }
+    button { border: 0; background: none; padding: 0; color: inherit; font: inherit; }
+    button, label { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+    :focus-visible { outline: 3px solid #659eff; outline-offset: 4px; }
+    header, .stage-top, .controls, .timeline { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    header { margin: 0 2px 18px; }
+    h1 { margin: 0; font-size: clamp(24px, 5vw, 32px); line-height: 1.3; letter-spacing: -.03em; }
+    .caption { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; color: var(--muted); font-size: 13px; }
+    .sample { padding: 6px 9px; gap: 6px; border-radius: 12px; box-shadow: 0 0 0 1px var(--edge); background: var(--sidebar); color: var(--bell-ink); }
+    .sample input { margin: 0; accent-color: var(--bell-blue); }
+    .sample:has(:checked) { box-shadow: 0 0 0 2px var(--bell-blue); }
+    .original { display: grid; place-items: center; width: 30px; height: 30px; position: relative; border-radius: 7px; }
+    .sample:hover .original { background: var(--hover); }
+    .original.notified::after { content: ""; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--bell-blue); }
+    [hidden] { display: none !important; }
+    .player {
+      display: grid; grid-template-columns: minmax(0, 1fr) 384px; grid-template-areas: "stage messages" "controls controls";
+      overflow: hidden; border-radius: 24px; box-shadow: 0 18px 48px #13296214, 0 2px 5px #13296208; background: var(--panel);
+    }
+    .messages { grid-area: messages; display: grid; justify-items: center; padding: 20px 24px; min-width: 0; }
+    .center { width: 336px; max-width: 100%; min-width: 0; padding: 4px 2px 2px; display: flex; flex-direction: column; gap: 6px; }
+    .heading { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 6px 4px; }
+    .heading h2 { font-size: 15px; line-height: 22px; font-weight: 600; margin: 0; }
+    .heading span { font-size: 12px; color: var(--muted); }
+    #clear { margin-left: 8px; padding: 3px 4px; border-radius: 6px; font-size: 12px; line-height: 18px; }
+    #empty { align-self: center; font-size: 13px; line-height: 20px; color: var(--muted); padding: 14px 8px 16px; }
+    #stream { display: flex; flex-direction: column; gap: 6px; max-height: 330px; overflow-y: auto; overflow-anchor: none; }
+    .card {
+      flex: none; align-items: flex-start; background: transparent; border: .5px solid var(--edge); border-radius: 10px;
+      font-size: 13px; line-height: 18px; gap: 10px; padding: 10px; text-align: left; width: 100%;
+      scale: 1; transition: scale 240ms cubic-bezier(.2,1,.4,1);
+    }
+    .card:hover, #clear:hover { background: var(--paper); }
+    .card:focus-visible { outline-offset: -3px; }
+    .card.pressed { scale: .975; transition: scale 85ms ease-out; }
+    .icon { width: 30px; height: 30px; flex: none; border-radius: 10px; display: grid; place-items: center; background: var(--paper); }
+    .text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
+    .title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 600; }
+    time { color: var(--muted); font-weight: 400; flex: none; font-size: 11px; }
+    .message { color: var(--muted); overflow-wrap: anywhere; }
+    .send { display: flex; gap: 8px; }
+    .send button { padding: 0 17px; min-height: 44px; border-radius: 12px; font-weight: 600; }
+    #send { background: var(--blue); color: white; }
+    #batch { border: 1px solid var(--edge); background: var(--panel); }
+    .send button:hover { filter: brightness(1.09); }
+    #batch:hover { background: var(--paper); }
+    .send button:active { filter: brightness(.92); }
+    .stage {
+      grid-area: stage; display: grid; grid-template-rows: auto 1fr auto; min-height: clamp(418px, 52vh, 492px);
+      padding: 20px 26px 22px; color: var(--bell-ink);
+      background: radial-gradient(circle, #8391ab27 .8px, transparent 1px) center / 20px 20px, var(--sidebar);
+    }
+    .stage-top { color: var(--muted); font-size: 13px; }
+    .stage-top span { display: inline-flex; align-items: center; gap: 8px; }
+    input[type="checkbox"] { margin: 0; width: 16px; height: 16px; accent-color: var(--blue); }
+    #highlight { accent-color: var(--bell-blue); }
+    .drawing { position: relative; min-height: 258px; display: grid; place-items: center; }
+    .guide { position: absolute; inset: 0; margin: auto; pointer-events: none; color: var(--muted); }
+    #large { position: relative; width: 212px; height: 212px; border-radius: 50%; }
+    main:has(#highlight:checked) .clapper { stroke: var(--bell-blue); }
+    .timeline { gap: 14px; }
+    #play { flex: none; width: 34px; height: 34px; border: 1px solid var(--track); border-radius: 50%; }
+    #play:hover { background: var(--hover); }
+    #play .pause, #play.playing .start { display: none; }
+    #play.playing .pause { display: block; }
+    #seek { --played: 0%; min-width: 0; flex: 1; height: 26px; margin: 0; appearance: none; background: transparent; }
+    #seek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--bell-blue) var(--played), var(--track) var(--played)); }
+    #seek::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; background: var(--bell-blue); border-radius: 50%; margin-top: -5px; }
+    #seek::-moz-range-track { height: 4px; background: var(--track); }
+    #seek::-moz-range-progress { height: 4px; background: var(--bell-blue); }
+    #seek::-moz-range-thumb { background: var(--bell-blue); border: 0; }
+    .time { font: 13px/1.4 Consolas, monospace; color: var(--muted); white-space: nowrap; }
+    #elapsed { color: var(--bell-ink); }
+    .controls { grid-area: controls; flex-wrap: wrap; padding: 22px 26px; border-top: 1px solid var(--edge); }
+    .speeds { display: flex; gap: 2px; background: var(--paper); border-radius: 11px; padding: 4px; margin-left: auto; }
+    .speeds button { min-width: 58px; min-height: 34px; border-radius: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .speeds button:hover { color: var(--ink); }
+    .speeds [aria-pressed="true"] { background: var(--panel); box-shadow: 0 1px 5px #0e23441c; color: var(--ink); font-weight: 600; }
+    .controls label { min-height: 40px; margin-left: 6px; }
+    p { margin: 20px 2px 0; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.8; }
+    @media (max-width: 800px) {
+      main { max-width: 620px; }
+      .player { grid-template-columns: minmax(0, 1fr); grid-template-areas: "stage" "controls" "messages"; }
+      .stage { min-height: 0; padding: 16px; }
+      .controls { padding: 16px; gap: 10px; border: 0; }
+      .messages { min-height: 274px; padding: 12px 16px 16px; border-top: 1px solid var(--edge); grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 615px) {
+      body { padding: 20px 12px; align-items: start; }
+      header { flex-wrap: wrap; gap: 12px; }
+      .send { width: 100%; }
+      .send button { flex: 1; padding: 0 6px; }
+      .speeds { margin: 0; }
+      .speeds button { min-width: 48px; }
+      .timeline { gap: 9px; }
+      .time, .caption { font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>铃铛与消息卡片</h1>
+      <div class="caption" role="radiogroup" aria-label="预览主题">
+        原尺寸 · 18 px
+        <label class="sample light"><input id="theme-light" name="theme" type="radio" checked>浅色<span class="original"></span></label>
+        <label class="sample dark"><input id="theme-dark" name="theme" type="radio">深色<span class="original"></span></label>
+      </div>
+    </header>
+    <div class="player">
+      <section class="stage" aria-label="铃铛动画预览">
+        <div class="stage-top">
+          <span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.4" aria-hidden="true"><path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4"/></svg>放大 8 倍</span>
+          <label><input id="highlight" type="checkbox" checked>高亮铃锤</label>
+        </div>
+        <div class="drawing">
+          <svg class="guide" width="248" height="250" viewBox="0 0 248 250" fill="none" stroke="currentColor" aria-hidden="true">
+            <path opacity=".28" d="M124 18V46M124 204v14M112 64h-20m64 0h-20"/>
+            <path opacity=".35" d="M16 154.8a141 141 0 0 0 216 0" stroke-dasharray="1 5.15" stroke-width="6"/>
+            <path opacity=".2" d="M23 148.9a132 132 0 0 0 202 0"/>
+          </svg>
+          <button id="large" aria-label="放大铃铛，点击重播">
+            <svg width="144" height="144" viewBox="0 0 16 16" fill="none" aria-hidden="true" overflow="visible"
+              stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+              <path vector-effect="non-scaling-stroke" d="M8 1.25v1.1"/>
+              <g style="transform-origin: 8px 2.35px">
+                <path vector-effect="non-scaling-stroke" d="M8 2.35a4 4 0 0 1 4 4c0 1.86.22 2.72 1.12 3.92.42.55.06 1.23-.63 1.23H3.51c-.69 0-1.05-.68-.63-1.23C3.78 9.07 4 8.21 4 6.35a4 4 0 0 1 4-4Z"/>
+                <path class="clapper" style="transform-origin: 8px 7.5px" vector-effect="non-scaling-stroke" d="M6.28 13.25a1.87 1.87 0 0 0 3.44 0"/>
+              </g>
+            </svg>
+          </button>
+        </div>
+        <div class="timeline">
+          <button id="play" aria-label="播放">
+            <svg class="start" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 2.5 14 8l-9 5.5Z"/></svg>
+            <svg class="pause" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="1"/><rect x="9" y="3" width="3" height="10" rx="1"/></svg>
+          </button>
+          <input id="seek" type="range" min="0" max="1180" value="0" aria-label="动画进度（毫秒）">
+          <span class="time"><span id="elapsed">0.00</span> / 1.18 s</span>
+        </div>
+      </section>
+      <section class="messages" aria-label="消息卡片预览">
+        <div id="empty">暂无通知</div>
+        <div class="center" hidden>
+          <div class="heading">
+            <h2>通知中心</h2>
+            <div><span id="count" role="status"></span><button id="clear">全部清除</button></div>
+          </div>
+          <div id="stream" role="group" aria-label="通知列表"></div>
+        </div>
+      </section>
+      <div class="controls">
+        <div class="send">
+          <button id="send">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>
+            模拟新通知
+          </button>
+          <button id="batch">一次发 3 条</button>
+        </div>
+        <div class="speeds" role="group" aria-label="播放速度，切换后重播">
+          <button value="0.25" aria-pressed="false">0.25×</button>
+          <button value="0.5" aria-pressed="false">0.5×</button>
+          <button value="1" aria-pressed="true">1×</button>
+        </div>
+        <label><input id="loop" type="checkbox">循环</label>
+      </div>
+    </div>
+    <p>点击浅色或深色切换预览主题，点击大铃铛重播。切到 0.25× 看卡片依次入场，按住再松开试试回弹。<br>通知仅在本页模拟，不会打开插件或写入通知中心。</p>
+  </main>
+  <template id="card">
+    <button class="card">
+      <span class="icon" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1">
+          <path vector-effect="non-scaling-stroke" d="M8 1.95317V10.0469"/>
+          <path vector-effect="non-scaling-stroke" d="M4.25 6.29688L8 10.0469L11.75 6.29688"/>
+          <path vector-effect="non-scaling-stroke" d="M1.5 10.0469V13.158C1.5 13.3937 1.60536 13.6198 1.79289 13.7865C1.98043 13.9532 2.23478 14.0469 2.5 14.0469H13.5C13.7652 14.0469 14.0196 13.9532 14.2071 13.7865C14.3946 13.6198 14.5 13.3937 14.5 13.158V10.0469"/>
+        </svg>
+      </span>
+      <span class="text">
+        <span class="title">插件更新<time></time></span>
+        <span class="message"></span>
+      </span>
+    </button>
+  </template>
+  <script>
+    const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+    function followSystem() {
+      document.querySelector(systemTheme.matches ? '#theme-dark' : '#theme-light').checked = true
+    }
+    followSystem()
+    systemTheme.addEventListener('change', followSystem)
+    document.querySelector('.caption').addEventListener('change', () => {
+      systemTheme.removeEventListener('change', followSystem)
+    }, { once: true })
+
+    const originals = document.querySelectorAll('.original')
+    const large = document.querySelector('#large')
+    const bells = [large, ...originals]
+    for (const original of originals) {
+      const smallIcon = large.querySelector('svg').cloneNode(true)
+      smallIcon.setAttribute('width', '18')
+      smallIcon.setAttribute('height', '18')
+      smallIcon.setAttribute('stroke-width', '1')
+      original.append(smallIcon)
+    }
+
+    const seek = document.querySelector('#seek')
+    const elapsed = document.querySelector('#elapsed')
+    const play = document.querySelector('#play')
+    const loop = document.querySelector('#loop')
+    const speeds = document.querySelectorAll('.speeds button')
+    const duration = Number(seek.max)
+    const bodyFrames = [
+      [0, 0], [.055, -5], [.15, 19], [.28, -15], [.41, 10],
+      [.53, -6], [.65, 3], [.75, -1.2], [.84, 0], [1, 0],
+    ]
+    const clapperFrames = [
+      [0, 0], [.045, 6], [.12, -22], [.245, 21], [.37, -17],
+      [.49, 14], [.61, -10], [.72, 7], [.83, -4], [.93, 2], [1, 0],
+    ]
+
+    function swing(part, points) {
+      const frames = points.map(([offset, degrees]) => ({
+        offset, transform: `rotate(${degrees}deg)`, easing: 'ease-in-out',
+      }))
+      const animation = part.animate(frames, duration)
+      animation.pause()
+      return animation
+    }
+
+    const bellTracks = bells.flatMap(bell => [
+      swing(bell.querySelector('g'), bodyFrames),
+      swing(bell.querySelector('.clapper'), clapperFrames),
+    ])
+    const clock = bellTracks[0]
+    let frame, repeat
+
+    function showTime() {
+      const time = Math.round(clock.currentTime)
+      seek.value = time
+      seek.style.setProperty('--played', `${time / duration * 100}%`)
+      elapsed.textContent = (time / 1000).toFixed(2)
+      const running = clock.playState === 'running'
+      play.classList.toggle('playing', running)
+      play.setAttribute('aria-label', running ? '暂停' : '播放')
+      if (running) frame = requestAnimationFrame(showTime)
+    }
+
+    function setPlayback(running, time) {
+      clearTimeout(repeat)
+      cancelAnimationFrame(frame)
+      for (const track of [...bellTracks, ...cardTracks]) {
+        if (!running) track.pause()
+        if (time !== undefined) track.currentTime = time
+        if (track.playbackRate !== speed) track.playbackRate = speed
+        if (running) track.play()
+      }
+      showTime()
+    }
+
+    function replay() {
+      stream.scrollTop = 0
+      setPlayback(true, 0)
+    }
+    clock.onfinish = () => {
+      if (loop.checked && clock.playState === 'finished') repeat = setTimeout(replay, 1100)
+    }
+    large.addEventListener('click', replay)
+    play.addEventListener('click', () => setPlayback(clock.playState !== 'running'))
+    seek.addEventListener('input', () => setPlayback(false, seek.valueAsNumber))
+    loop.addEventListener('change', () => {
+      clearTimeout(repeat)
+      if (loop.checked && clock.playState !== 'running') replay()
+    })
+    for (const option of speeds) {
+      option.addEventListener('click', () => {
+        for (const button of speeds) button.setAttribute('aria-pressed', String(option === button))
+        speed = Number(option.value)
+        replay()
+      })
+    }
+
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+    const stream = document.querySelector('#stream')
+    const cardTemplate = document.querySelector('#card')
+    const names = ['主题配色', '代码导航', '图片压缩', '笔记助手', '文件预览', '快捷指令']
+    const entryFrames = [
+      { opacity: 0, transform: 'scale(.96)', easing: 'cubic-bezier(.2,.72,.28,1)' },
+      { opacity: 1, transform: 'scale(1)', offset: .62, easing: 'ease-in-out' },
+      { opacity: 1, transform: 'scale(.995)', offset: .8, easing: 'ease-out' },
+      { opacity: 1, transform: 'none' },
+    ]
+    const entryDuration = 310
+    let cardTracks = []
+    let sent = 0
+    let speed = 1
+
+    function formatNotificationTime(value) {
+      const date = new Date(value)
+      const pad = part => String(part).padStart(2, '0')
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+    }
+
+    function updateCenter() {
+      const count = stream.childElementCount
+      document.querySelector('.center').hidden = count === 0
+      document.querySelector('#empty').hidden = count > 0
+      document.querySelector('#count').textContent = `共 ${count} 条通知`
+      for (const original of originals) original.classList.toggle('notified', count > 0)
+    }
+
+    function sendBatch(size, autoplay = true) {
+      for (const track of cardTracks) track.cancel()
+      const now = Date.now()
+      sent += size
+      const batch = Array.from({ length: size }, (_, index) => {
+        const card = cardTemplate.content.firstElementChild.cloneNode(true)
+        const id = sent - index - 1
+        const name = names[id % names.length]
+        const patch = Math.floor(id / names.length) + 1
+        card.querySelector('time').textContent = formatNotificationTime(now)
+        card.querySelector('.message').textContent = `${name} 有新版本 1.0.${patch}（当前 1.0.${patch - 1}）`
+        card.addEventListener('pointerdown', event => {
+          if (event.button === 0 && !reducedMotion.matches) card.classList.add('pressed')
+        })
+        const release = () => card.classList.remove('pressed')
+        for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) card.addEventListener(event, release)
+        return card
+      })
+      stream.prepend(...batch)
+      while (stream.childElementCount > 50) stream.lastElementChild.remove()
+      updateCenter()
+      cardTracks = batch.map((card, index) => {
+        const delay = index * 22
+        // 补齐时间轴，避免从铃铛的余摆处继续播放时卡片重新入场
+        return card.animate(entryFrames, {
+          duration: entryDuration, delay, endDelay: duration - delay - entryDuration, fill: 'backwards',
+        })
+      })
+      stream.scrollTop = 0
+      setPlayback(autoplay, autoplay ? 0 : duration)
+    }
+
+    document.querySelector('#send').addEventListener('click', () => sendBatch(1))
+    document.querySelector('#batch').addEventListener('click', () => sendBatch(3))
+    document.querySelector('#clear').addEventListener('click', () => {
+      loop.checked = false
+      for (const track of cardTracks) track.cancel()
+      cardTracks = []
+      stream.replaceChildren()
+      updateCenter()
+      setPlayback(false, 0)
+      document.querySelector('.sample input:checked').focus({ preventScroll: true })
+    })
+    sendBatch(3, !reducedMotion.matches)
+  </script>
+</body>
+</html>

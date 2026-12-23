@@ -1,0 +1,84 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createNotificationCenter, type NotificationStorage } from '../src/client/notifications/center.ts'
+
+function memoryStorage(): NotificationStorage & { value: string | null } {
+  return {
+    value: null,
+    getItem(_key: string) { return this.value },
+    setItem(_key: string, value: string) { this.value = value },
+  }
+}
+
+describe('notification center', () => {
+  it('keeps a newest-first stream and ignores duplicate notification ids', () => {
+    const center = createNotificationCenter()
+    const listener = vi.fn()
+    center.subscribe(listener)
+    expect(center.publish({ id: 'first', source: 'test', title: 'First', message: 'one', createdAt: 10 })).toBe(true)
+    center.publish({ id: 'second', source: 'test', title: 'Second', message: 'two', createdAt: 20 })
+    center.publish({ id: 'first', source: 'test', title: 'Duplicate', message: 'ignored', createdAt: 30 })
+    expect(center.getSnapshot().map(record => record.id)).toEqual(['second', 'first'])
+    expect(listener).toHaveBeenCalledTimes(2)
+  })
+
+  it('commits one snapshot for a batch, including ties and repeated ids', () => {
+    const storage = memoryStorage()
+    const save = vi.spyOn(storage, 'setItem')
+    const center = createNotificationCenter({ storage, limit: 2 })
+    const listener = vi.fn()
+    center.subscribe(listener)
+    const first = { id: 'a', source: 'test', title: 'A', message: '', createdAt: 10 }
+    const second = { ...first, id: 'b' }
+    expect(center.publish(first, second, { ...first, title: 'ignored' })).toBe(true)
+    const snapshot = center.getSnapshot()
+    expect(snapshot).toEqual([second, first])
+    expect(center.publish(first, second)).toBe(false)
+    expect(center.publish({ ...first, id: 'older', createdAt: 5 })).toBe(false)
+    expect(center.getSnapshot()).toBe(snapshot)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('signals an arrival even when both the count and the newest record stay the same', () => {
+    const center = createNotificationCenter({ limit: 2 })
+    const latest = { id: 'latest', source: 'test', title: 'Latest', message: '', createdAt: 30 }
+    center.publish(latest, { ...latest, id: 'old', createdAt: 10 })
+    const before = center.getSnapshot()
+    center.publish({ ...latest, id: 'incoming', createdAt: 20 })
+    const after = center.getSnapshot()
+    expect(after).not.toBe(before)
+    expect(after[0]).toBe(before[0])
+    expect(after.map(record => record.id)).toEqual(['latest', 'incoming'])
+  })
+
+  it('restores valid records even with a malformed neighbor and applies the current limit', () => {
+    const storage = memoryStorage()
+    const first = { id: 'a', source: 'test', title: 'A', message: '', createdAt: 10 }
+    const latest = { ...first, id: 'b', createdAt: 20 }
+    storage.value = JSON.stringify([first, { ...latest, action: null }, first, latest])
+    expect(createNotificationCenter({ storage }).getSnapshot()).toEqual([latest, first])
+    expect(createNotificationCenter({ storage, limit: 1 }).getSnapshot()).toEqual([latest])
+  })
+
+  it('persists the stream and restores it for a new center', () => {
+    const storage = memoryStorage()
+    const first = createNotificationCenter({ storage })
+    first.publish({ id: 'a', source: 'plugin-update', title: '插件更新', message: '有新版本', createdAt: 10 })
+    const restored = createNotificationCenter({ storage })
+    expect(restored.getSnapshot()).toEqual(first.getSnapshot())
+    restored.clearAll()
+    expect(restored.getSnapshot()).toEqual([])
+    expect(createNotificationCenter({ storage }).getSnapshot()).toEqual([])
+  })
+
+  it('drops corrupt persisted content and keeps fewer than the configured limit', () => {
+    const storage = memoryStorage()
+    storage.value = '{not-json'
+    expect(createNotificationCenter({ storage }).getSnapshot()).toEqual([])
+    const center = createNotificationCenter({ limit: 2 })
+    center.publish({ id: 'a', source: 'test', title: 'A', message: '', createdAt: 1 })
+    center.publish({ id: 'b', source: 'test', title: 'B', message: '', createdAt: 2 })
+    center.publish({ id: 'c', source: 'test', title: 'C', message: '', createdAt: 3 })
+    expect(center.getSnapshot().map(record => record.id)).toEqual(['c', 'b'])
+  })
+})
