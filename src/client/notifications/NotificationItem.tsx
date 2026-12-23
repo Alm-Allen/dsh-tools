@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Button, IconDownloadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, FishLogo, IconDownloadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { NotificationLocaleKey } from './locales.ts'
 import { BellIcon } from './BellIcon.tsx'
 import type { NotificationRecord } from './center.ts'
@@ -24,6 +24,7 @@ const itemTitleStyle: React.CSSProperties = { fontWeight: 600 }
 const itemTimeStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', flex: 'none', fontSize: 11 }
 const itemMessageStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' }
 const itemActionsStyle: React.CSSProperties = { alignSelf: 'flex-end', display: 'flex', gap: 6 }
+const itemSideActionStyle: React.CSSProperties = { display: 'flex', flex: 'none' }
 
 function formatNotificationTime(value: number): string {
   const date = new Date(value)
@@ -76,6 +77,7 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
     data-notification-unread={record.read ? undefined : ''} onClickCapture={() => markRead(record.id)}
     style={{
       ...itemStyle,
+      ...(desktopActionLabel === undefined ? {} : { alignItems: 'center', flexDirection: 'row' }),
       ...(actionable && hovered ? { background: 'var(--dsw-alias-interactive-bg-hover)' } : {}),
       scale: pressed ? '.975' : '1',
       transition: pressed ? 'scale 85ms ease-out' : 'scale 240ms cubic-bezier(.2,1,.4,1)',
@@ -83,12 +85,15 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
   >
     <button type="button" role="menuitem" disabled={!actionable} onClick={() => { if (actionable) onActivate(record) }}
       style={{ display: 'flex', padding: 0, border: 0, background: 'transparent', gap: 10, textAlign: 'start',
-        alignItems: 'flex-start', color: 'inherit', font: 'inherit', width: '100%', cursor: actionable ? 'pointer' : 'default' }}
+        alignItems: 'flex-start', color: 'inherit', font: 'inherit', width: '100%', cursor: actionable ? 'pointer' : 'default',
+        ...(desktopActionLabel === undefined ? {} : { flex: '1 1 0', minWidth: 0, width: 'auto' }) }}
       onPointerDown={event => { if (actionable && event.button === 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches) setPressed(true) }}
       onPointerUp={release} onPointerCancel={release} onPointerLeave={release} onBlur={release}
       onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <span style={itemIconStyle} aria-hidden="true">
-        {record.source === 'plugin-update' ? <IconDownloadOutlineRegular size={16} /> : <BellIcon size={16} />}
+        {record.source === 'desktop-update' && <FishLogo size={22} />}
+        {record.source === 'plugin-update' && <IconDownloadOutlineRegular size={16} />}
+        {record.source !== 'desktop-update' && record.source !== 'plugin-update' && <BellIcon size={16} />}
         {!record.read && <span style={{
           position: 'absolute', top: 1, insetInlineEnd: 1, width: 5, height: 5, borderRadius: '50%',
           background: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color)',
@@ -113,7 +118,7 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
         }}>{t(updating ? 'updating' : confirm ? 'confirmUpdate' : 'update')}</Button>
       </div>
     </>}
-    {desktopActionLabel !== undefined && <div style={itemActionsStyle}>
+    {desktopActionLabel !== undefined && <div style={itemSideActionStyle}>
       <Button size="sm" variant="primary" disabled={openDesktopUpdate === undefined} onClick={() => openDesktopUpdate?.()}>
         {desktopActionLabel}
       </Button>

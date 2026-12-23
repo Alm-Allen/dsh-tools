@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   ICON_REGULAR_STROKE: 1,
   Button: 'button',
+  FishLogo: () => createElement('span', { 'data-mock-fish-logo': '' }),
   IconDownloadOutlineRegular: () => null,
   IconCloseOutlineRegular: () => null,
   Input: 'input',
@@ -168,7 +169,7 @@ describe('notification bell', () => {
     expect(notificationBubbleShowsClose(ordinary)).toBe(false)
   })
 
-  it('消息流 DSH 更新卡片有独立更新按钮，正文本身不再作为更新入口', () => {
+  it('消息流 DSH 更新卡片横向排布，独立更新按钮在标题说明右侧且正文不再触发更新', () => {
     const record = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: 'DSH 新版本 0.4.0 已可用', createdAt: 10,
       action: { type: 'desktop-update' as const, phase: 'available' as const }, bubble: { persistent: true, pinned: true } }
     const html = renderToStaticMarkup(createElement(NotificationItem, {
@@ -176,6 +177,10 @@ describe('notification bell', () => {
     }))
     expect(html).toContain('role="menuitem" disabled=""')
     expect(html).toContain('>更新</button>')
+    expect(html).toContain('data-mock-fish-logo')
+    expect(html).toContain('flex-direction:row')
+    expect(html).toContain('align-items:center')
+    expect(html.indexOf('role="menuitem"')).toBeLessThan(html.indexOf('>更新</button>'))
     expect(notificationItemActionable(record)).toBe(false)
     expect(notificationItemActionable({ ...record, action: { type: 'open-session', sessionId: 'a' } })).toBe(true)
   })
