@@ -45,6 +45,14 @@ const liveStatusStyle: React.CSSProperties = {
   border: 0, clip: 'rect(0 0 0 0)', height: 1, margin: -1, overflow: 'hidden', padding: 0, position: 'absolute', whiteSpace: 'nowrap', width: 1,
 }
 const emptyBubbleTailTipInset = 11
+export const NOTIFICATION_BUBBLE_LIFETIME_MS = 4000
+
+export function newestUnannouncedNotification(
+  notifications: readonly NotificationRecord[],
+  announced: ReadonlySet<string>,
+): NotificationRecord | undefined {
+  return notifications.find(record => !record.read && !announced.has(record.id))
+}
 
 function EmptyBubble({ anchor, text }: { anchor: HTMLButtonElement; text: string }): React.JSX.Element {
   const bubble = useRef<HTMLDivElement>(null)
@@ -74,10 +82,57 @@ function EmptyBubble({ anchor, text }: { anchor: HTMLButtonElement; text: string
   </div>, document.body)
 }
 
+function ArrivalBubble({ anchor, record, onOpen, t }: {
+  readonly anchor: HTMLButtonElement
+  readonly record: NotificationRecord
+  readonly onOpen: () => void
+  readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
+}): React.JSX.Element {
+  const bubble = useRef<HTMLDivElement>(null)
+  useClientLayoutEffect(() => {
+    const el = bubble.current
+    if (!el) return
+    const position = () => {
+      const rect = anchor.getBoundingClientRect()
+      const x = rect.left + rect.width / 2
+      const left = Math.max(-8, Math.min(x - el.offsetWidth + emptyBubbleTailTipInset, window.innerWidth - el.offsetWidth - 8))
+      el.style.left = `${left}px`
+      el.style.top = `${rect.top - el.offsetHeight - 10}px`
+    }
+    position()
+    window.addEventListener('resize', position)
+    return () => window.removeEventListener('resize', position)
+  }, [anchor, record.id])
+  return createPortal(<div ref={bubble} role="button" tabIndex={0} data-notification-arrival-bubble=""
+    aria-label={`${t('notificationBubbleSummary', { title: record.title, message: record.message })} ${t('notificationBubbleHint')}`}
+    aria-haspopup="menu" onClick={onOpen}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      onOpen()
+    }}
+    style={{
+      background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-xl)', color: 'inherit', cursor: 'pointer',
+      font: 'inherit', padding: 0, pointerEvents: 'auto', position: 'fixed', textAlign: 'start',
+      width: 'max-content', maxWidth: 'min(360px, calc(100vw - 16px))', zIndex: 1100,
+    }}>
+    <UserMessageBubble style={{ position: 'relative' }}>
+      <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {t('notificationBubbleSummary', { title: record.title, message: record.message })}
+      </span>
+      <span style={{ color: 'var(--dsw-alias-label-tertiary)', display: 'block', fontSize: 12, lineHeight: '18px' }}>
+        {t('notificationBubbleHint')}
+      </span>
+      <svg aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
+    </UserMessageBubble>
+  </div>, document.body)
+}
+
 export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, t }: NotificationBellProps): React.JSX.Element | null {
   const notifications = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getSnapshot)
   const [open, setOpen] = useState(false)
   const [emptyPulse, setEmptyPulse] = useState(0)
+  const [arrivalBubble, setArrivalBubble] = useState<NotificationRecord | null>(null)
   const [stream, setStream] = useState<HTMLDivElement | null>(null)
   const [hovered, setHovered] = useState(false)
   const bellRef = useRef<HTMLButtonElement>(null)
@@ -93,7 +148,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   const hasNotifications = notifications.length > 0
   const unread = notifications.filter(record => !record.read)
   const announced = useRef(new Set(notifications.map(record => record.id)))
-  const newestArrival = notifications.find(record => !record.read && !announced.current.has(record.id))
+  const newestArrival = newestUnannouncedNotification(notifications, announced.current)
   const label = unread.length ? t('bellWithNotifications', { count: String(unread.length) }) : t('bell')
   const showEmpty = !hasNotifications && emptyPulse > 0
   const announcement = showEmpty ? t('empty') : newestArrival
@@ -103,9 +158,27 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     for (const id of announced.current) if (!current.has(id)) announced.current.delete(id)
     for (const id of current) announced.current.add(id)
   }, [notifications])
+  useEffect(() => {
+    if (newestArrival === undefined || open) return
+    setArrivalBubble(newestArrival)
+  }, [newestArrival?.id, open])
+  useEffect(() => {
+    if (arrivalBubble === null) return
+    const timer = setTimeout(() => {
+      setArrivalBubble(current => current?.id === arrivalBubble.id ? null : current)
+    }, NOTIFICATION_BUBBLE_LIFETIME_MS)
+    return () => clearTimeout(timer)
+  }, [arrivalBubble])
+  useEffect(() => {
+    if (arrivalBubble === null) return
+    if (notifications.some(record => record.id === arrivalBubble.id)) return
+    setArrivalBubble(null)
+  }, [notifications, arrivalBubble])
   const onBellClick = () => {
-    if (hasNotifications) setOpen(value => !value)
-    else setEmptyPulse(value => value + 1)
+    if (hasNotifications) {
+      setArrivalBubble(null)
+      setOpen(value => !value)
+    } else setEmptyPulse(value => value + 1)
   }
   useEffect(() => {
     if (!hasNotifications) setOpen(false)
@@ -190,6 +263,9 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
         </div>
       </div>}
     </Menu>
+    {arrivalBubble !== null && !open && bellRef.current && <ArrivalBubble key={arrivalBubble.id}
+      anchor={bellRef.current} record={arrivalBubble} t={t}
+      onOpen={() => { setArrivalBubble(null); if (hasNotifications) setOpen(true) }} />}
     {showEmpty && bellRef.current && <EmptyBubble key={emptyPulse} anchor={bellRef.current} text={t('empty')} />}
   </div>
 }

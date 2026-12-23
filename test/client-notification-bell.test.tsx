@@ -9,9 +9,10 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Menu: ({ anchor, children }: { anchor: ReactNode; children?: ReactNode }) =>
     createElement('div', { 'data-mock-menu': '' }, anchor, children),
   Tooltip: ({ children }: { children: ReactNode }) => children,
+  UserMessageBubble: ({ children, style }: { children?: ReactNode; style?: object }) => createElement('div', { style }, children),
 }))
 
-import { NotificationBell } from '../src/client/notifications/NotificationBell.tsx'
+import { NotificationBell, NOTIFICATION_BUBBLE_LIFETIME_MS, newestUnannouncedNotification } from '../src/client/notifications/NotificationBell.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
 
@@ -48,6 +49,17 @@ describe('notification bell', () => {
     expect(html).toContain('工具 有新版本')
     expect(html).toContain('全部清除')
     expect(html).not.toContain('立即检查')
+    expect(html).not.toContain('data-notification-arrival-bubble')
+  })
+
+  it('treats only unread notifications not announced before as a new-arrival bubble candidate', () => {
+    const record = { id: 'turn:a:1', source: 'turn', title: '本轮已完成', message: '会话 · 耗时 3s', createdAt: 10 }
+    expect(newestUnannouncedNotification([record], new Set())).toEqual(record)
+    expect(newestUnannouncedNotification([record], new Set([record.id]))).toBeUndefined()
+    expect(newestUnannouncedNotification([{ ...record, read: true }], new Set())).toBeUndefined()
+    expect(zh.notificationBubbleSummary.replace('{title}', record.title).replace('{message}', record.message)).toContain(record.title)
+    expect(zh.notificationBubbleHint).toBe('点击查看详情')
+    expect(NOTIFICATION_BUBBLE_LIFETIME_MS).toBe(4000)
   })
 
   it('最后一条已读后只去掉蓝点，已读记录仍可打开', () => {

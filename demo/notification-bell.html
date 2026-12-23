@@ -50,9 +50,11 @@
     .foot { display: flex; align-items: center; justify-content: space-between; width: 100%; position: relative; font-size: 13px; color: var(--muted); }
     #mini { color: var(--bell-ink); }
     #mini:hover { background: var(--hover); }
-    #empty { position: absolute; right: 4px; bottom: calc(100% + 10px); --empty-fill: color-mix(in srgb, var(--bell-blue) 12%, var(--panel)); background: var(--empty-fill); color: var(--ink); padding: 10px 16px; border-radius: 16px; font-size: 14px; }
-    #empty .empty-tail { position: absolute; right: 8px; bottom: -10px; overflow: visible; }
-    #empty .empty-tail path { fill: var(--empty-fill); }
+    #empty, #arrival { position: absolute; right: 4px; bottom: calc(100% + 10px); --empty-fill: color-mix(in srgb, var(--bell-blue) 12%, var(--panel)); background: var(--empty-fill); color: var(--ink); padding: 10px 16px; border-radius: 16px; font-size: 14px; }
+    #empty .empty-tail, #arrival .arrival-tail { position: absolute; right: 8px; bottom: -10px; overflow: visible; }
+    #empty .empty-tail path, #arrival .arrival-tail path { fill: var(--empty-fill); }
+    #arrival { align-items: flex-start; cursor: pointer; flex-direction: column; justify-content: flex-start; text-align: left; }
+    #arrival .arrival-hint { font-size: 12px; opacity: .65; }
     #stream { display: flex; flex-direction: column; gap: 6px; max-height: 330px; overflow-y: auto; overflow-anchor: none; }
     .card {
       display: flex; flex-direction: column; flex: none; background: transparent; border: .5px solid var(--edge); border-radius: 10px;
@@ -188,6 +190,7 @@
           <span id="hint"></span>
           <button class="original" id="mini" aria-label="通知" aria-controls="stream"></button>
           <div id="empty" role="status" hidden>当前没有消息<svg class="empty-tail" aria-hidden="true" width="20" height="12" viewBox="0 0 20 12"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg></div>
+          <button id="arrival" type="button" hidden><span id="arrival-summary"></span><span class="arrival-hint">点击查看详情</span><svg class="arrival-tail" aria-hidden="true" width="20" height="12" viewBox="0 0 20 12"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg></button>
         </div>
       </section>
       <div class="controls">
@@ -206,7 +209,7 @@
         <label><input id="loop" type="checkbox">循环</label>
       </div>
     </div>
-    <p>点击右下角的小铃铛收起或展开消息。卡片在视野中停留半秒后标为已读，全部读完蓝点消失。<br>点「全部清除」再点铃铛，试试空消息气泡。点击大铃铛可重播。演示不会联网、修改插件或写入真实通知。</p>
+    <p>点击右下角的小铃铛收起或展开消息。卡片在视野中停留半秒后标为已读，全部读完蓝点消失。<br>点「模拟新通知」会先出现约 4 秒的摘要气泡，点击气泡展开通知中心；点「全部清除」再点铃铛，试试空消息气泡。点击大铃铛可重播。演示不会联网、修改插件或写入真实通知。</p>
   </main>
   <template id="card">
     <div class="card">
@@ -351,8 +354,9 @@
 
     const mini = document.querySelector('#mini')
     const empty = document.querySelector('#empty')
+    const arrival = document.querySelector('#arrival')
     let expanded = true
-    let hideBubble, readTimer
+    let hideBubble, hideArrival, readTimer
     const visible = new Set()
     function scheduleRead() {
       clearTimeout(readTimer)
@@ -406,15 +410,30 @@
       ])
       setPlayback(true, 0)
     }
+    function showArrival(text) {
+      clearTimeout(hideArrival)
+      document.querySelector('#arrival-summary').textContent = `新通知：${text}`
+      arrival.hidden = false
+      hideArrival = setTimeout(() => { arrival.hidden = true }, 4000)
+    }
+    arrival.addEventListener('click', () => {
+      clearTimeout(hideArrival)
+      arrival.hidden = true
+      expanded = true
+      updateCenter()
+      scheduleRead()
+    })
     mini.addEventListener('click', () => {
       if (!stream.childElementCount) return ringEmpty()
+      clearTimeout(hideArrival)
+      arrival.hidden = true
       expanded = !expanded
       updateCenter()
       scheduleRead()
     })
 
     function sendBatch(size, autoplay = !reducedMotion.matches) {
-      expanded = true
+      expanded = false
       clearTimeout(hideBubble)
       empty.hidden = true
       for (const track of cardTracks) track.cancel()
@@ -473,6 +492,7 @@
         })
       })
       stream.scrollTop = 0
+      showArrival(batch[0].querySelector('.message').textContent)
       setPlayback(autoplay, autoplay ? 0 : duration)
     }
 
@@ -485,6 +505,8 @@
       reader.disconnect()
       visible.clear()
       clearTimeout(readTimer)
+      clearTimeout(hideArrival)
+      arrival.hidden = true
       expanded = false
       stream.replaceChildren()
       updateCenter()
