@@ -102,6 +102,15 @@ export function isArrivalBubbleSuppressed(record: NotificationRecord): boolean {
   return !isPinnedNotificationBubble(record) && record.bubbleDismissed === true
 }
 
+export function isPendingUpdateNotification(record: NotificationRecord): boolean {
+  if (record.source === 'desktop-update') return true
+  return record.source === 'plugin-update' && record.action?.type === 'open-plugin' && record.action.update !== undefined
+}
+
+export function notificationNeedsAttention(record: NotificationRecord): boolean {
+  return !record.read || isPendingUpdateNotification(record)
+}
+
 export function notificationBubbleTimeout(record: NotificationRecord, active: boolean): number | undefined {
   if (active || isPersistentNotificationBubble(record)) return undefined
   return NOTIFICATION_BUBBLE_LIFETIME_MS
@@ -306,7 +315,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     else openDesktopUpdate?.()
   }, [openBundle, openSession, openDesktopUpdate])
   const hasNotifications = notifications.length > 0
-  const unread = notifications.filter(record => !record.read)
+  const unread = notifications.filter(notificationNeedsAttention)
   const announced = useRef(initiallyAnnouncedNotificationIds(notifications))
   const newestArrival = newestUnannouncedNotification(notifications, announced.current)
   const label = unread.length ? t('bellWithNotifications', { count: String(unread.length) }) : t('bell')

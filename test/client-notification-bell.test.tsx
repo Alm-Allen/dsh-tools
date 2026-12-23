@@ -16,7 +16,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 }))
 vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
 
-import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout } from '../src/client/notifications/NotificationBell.tsx'
+import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, isPendingUpdateNotification, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
@@ -206,5 +206,38 @@ describe('notification bell', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('待更新的 DSH 或插件通知即使已读也保留铃铛蓝点，更新处理后才恢复普通已读规则', () => {
+    const dsh = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: 'x', createdAt: 10,
+      action: { type: 'desktop-update' as const, phase: 'available' as const }, bubble: { persistent: true, pinned: true } }
+    const plugin = { id: 'plugin-update:a@2', source: 'plugin-update', title: '插件更新', message: 'x', createdAt: 10,
+      action: { type: 'open-plugin' as const, packageName: 'a', update: { from: '1', to: '2' } }, bubble: { persistent: true } }
+    const finishedPlugin = { ...plugin, action: { type: 'open-plugin' as const, packageName: 'a' } }
+    const ordinary = { id: 'turn:a:1', source: 'turn', title: '本轮已完成', message: 'x', createdAt: 10 }
+    expect(isPendingUpdateNotification(dsh)).toBe(true)
+    expect(isPendingUpdateNotification(plugin)).toBe(true)
+    expect(isPendingUpdateNotification(finishedPlugin)).toBe(false)
+    expect(isPendingUpdateNotification(ordinary)).toBe(false)
+    expect(notificationNeedsAttention({ ...dsh, read: true })).toBe(true)
+    expect(notificationNeedsAttention({ ...plugin, read: true })).toBe(true)
+    expect(notificationNeedsAttention({ ...finishedPlugin, read: true })).toBe(false)
+    expect(notificationNeedsAttention({ ...ordinary, read: true })).toBe(false)
+
+    const center = createNotificationCenter()
+    center.publish(dsh, plugin, ordinary)
+    center.markRead(dsh.id, plugin.id, ordinary.id)
+    expect(center.getSnapshot().every(record => record.read)).toBe(true)
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    expect(html).toContain('data-plugin-notification-dot=""')
+    expect(html).toContain('aria-label="通知，2 条未读"')
+    center.dismiss(dsh.id)
+    center.replace(finishedPlugin)
+    const after = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    expect(after).not.toContain('data-plugin-notification-dot')
   })
 })
