@@ -59,7 +59,9 @@ const bubbleMetaStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-ter
 const bubbleQuestionStyle: React.CSSProperties = { display: 'block', fontSize: 15, fontWeight: 600, marginTop: 6, overflowWrap: 'anywhere', paddingRight: 18 }
 const bubbleOptionStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-secondary)', display: 'block', fontSize: 12, lineHeight: '18px' }
 const bubbleErrorStyle: React.CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', display: 'block', fontSize: 12, lineHeight: '18px' }
-const bubbleActionsStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end', marginTop: 8, width: '100%' }
+const bubbleUpdateRowStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 12, width: '100%' }
+const bubbleUpdateMessageStyle: React.CSSProperties = { ...bubbleMessageStyle, flex: '1 1 auto', minWidth: 0 }
+const bubbleUpdateActionStyle: React.CSSProperties = { display: 'flex', flex: 'none' }
 const bubbleReplyFormStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, marginTop: 8 }
 const bubbleCloseStyle: React.CSSProperties = {
   alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)',
@@ -240,7 +242,22 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
       </>}
       {hasRichContent && question === undefined && <>
         <span style={bubbleTitleStyle}>{record.title}</span>
-        <span style={bubbleMessageStyle}>{record.message}</span>
+        <div style={bubbleUpdateRowStyle} data-notification-update-bubble-row="">
+          <span style={bubbleUpdateMessageStyle}>{record.message}</span>
+        {pluginUpdate !== undefined && <div style={bubbleUpdateActionStyle}>
+          <Button size="sm" variant="primary" disabled={updating} onClick={event => {
+            event.stopPropagation()
+            if (updating) return
+            setUpdating(true)
+            void updatePlugin(record).finally(() => setUpdating(false))
+          }}>{t(updating ? 'updating' : 'confirmUpdate')}</Button>
+        </div>}
+        {desktopActionLabel !== undefined && openDesktopUpdate !== undefined && <div style={bubbleUpdateActionStyle}>
+          <Button size="sm" variant="primary" onClick={event => { event.stopPropagation(); openDesktopUpdate() }}>
+            {desktopActionLabel}
+          </Button>
+        </div>}
+        </div>
       </>}
       {question !== undefined && firstQuestion !== undefined && <>
         <span style={bubbleMetaStyle}>{t('questionBubbleOrigin', { name: record.message })}</span>
@@ -262,19 +279,6 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
         </form>
         {replyFailed && <span role="alert" style={bubbleErrorStyle}>{t('questionBubbleFailed')}</span>}
       </>}
-      {pluginUpdate !== undefined && <div style={bubbleActionsStyle}>
-        <Button size="sm" variant="primary" disabled={updating} onClick={event => {
-          event.stopPropagation()
-          if (updating) return
-          setUpdating(true)
-          void updatePlugin(record).finally(() => setUpdating(false))
-        }}>{t(updating ? 'updating' : 'confirmUpdate')}</Button>
-      </div>}
-      {desktopActionLabel !== undefined && openDesktopUpdate !== undefined && <div style={bubbleActionsStyle}>
-        <Button size="sm" variant="primary" onClick={event => { event.stopPropagation(); openDesktopUpdate() }}>
-          {desktopActionLabel}
-        </Button>
-      </div>}
       <svg data-notification-bubble-tail="" aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
     </UserMessageBubble>
   </div>, document.body)

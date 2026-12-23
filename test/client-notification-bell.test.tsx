@@ -14,8 +14,9 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
   UserMessageBubble: ({ children, style }: { children?: ReactNode; style?: object }) => createElement('div', { style }, children),
 }))
+vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
 
-import { NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout } from '../src/client/notifications/NotificationBell.tsx'
+import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout } from '../src/client/notifications/NotificationBell.tsx'
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
@@ -183,5 +184,27 @@ describe('notification bell', () => {
     expect(html.indexOf('role="menuitem"')).toBeLessThan(html.indexOf('>更新</button>'))
     expect(notificationItemActionable(record)).toBe(false)
     expect(notificationItemActionable({ ...record, action: { type: 'open-session', sessionId: 'a' } })).toBe(true)
+  })
+
+  it('摘要气泡的更新按钮与标题说明同一行、在正文右侧，不再独占一行', () => {
+    const record = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: 'DSH 新版本 0.4.0 已可用', createdAt: 10,
+      action: { type: 'desktop-update' as const, phase: 'available' as const }, bubble: { persistent: true, pinned: true } }
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const html = renderToStaticMarkup(createElement(ArrivalBubble, {
+        anchor: {} as HTMLButtonElement, record, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
+        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
+      }))
+      const start = html.indexOf('data-notification-update-bubble-row')
+      const row = html.slice(html.lastIndexOf('<div', start), html.indexOf('data-notification-bubble-tail', start))
+      expect(start).toBeGreaterThan(-1)
+      expect(html.slice(0, start)).toContain('DSH 新版本')
+      expect(row).toContain('display:flex')
+      expect(row).toContain('align-items:center')
+      expect(row).toContain('DSH 新版本 0.4.0 已可用')
+      expect(row).toContain('>更新</button>')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
