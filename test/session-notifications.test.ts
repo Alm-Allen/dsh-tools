@@ -1,0 +1,181 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createNotificationCenter } from '../src/client/notifications/center.ts'
+import { installSessionNotifications, type SessionNotificationSources } from '../src/client/notifications/session-notifications.ts'
+import { noticeTag } from '../src/client/notifications/window-notices.ts'
+
+function source<T>(value: T) {
+  const listeners = new Set<() => void>()
+  return {
+    value, getSnapshot: () => value,
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    notify() { for (const listener of listeners) listener() },
+  }
+}
+
+function setup(mode = 'always', remoteAvailable = true) {
+  vi.useFakeTimers()
+  const hasFocus = vi.fn(() => true)
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { hasFocus, visibilityState: 'visible' }))
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { focus: vi.fn() }))
+  const popups: Popup[] = []
+  class Popup {
+    static permission = 'granted'
+    close = vi.fn()
+    onclick?: () => void
+    constructor(readonly title: string, readonly options: NotificationOptions) { popups.push(this) }
+  }
+  vi.stubGlobal('Notification', Popup)
+  const row = (name: string) => ({ displayTitle: name, running: false, retainedBy: { mainView: Number(name === 'a') }, updatedAt: 1 })
+  const list = source({
+    ids: ['a', 'b'], byId: { a: row('a'), b: row('b') },
+    projectionsBySession: { b: { values: { turnOutline: [{ turn: 1, response: '私密回复' }] } } },
+  })
+  const pending = source(new Map<string, { key: string; kind: string; reason?: string }>())
+  const form = source({ status: 'ready' as const, value: { windowNotifications: mode } as Record<string, unknown> })
+  const storage = { getItem: () => null, setItem: vi.fn() }
+  const center = createNotificationCenter({ storage })
+  const openSession = vi.fn()
+  const events = new Map<string, (...args: unknown[]) => void>()
+  const remote = { $on(name: string, listener: (...args: unknown[]) => void) {
+    if (!remoteAvailable) throw new Error('interactions=none')
+    events.set(name, listener)
+    return () => { events.delete(name) }
+  } } as SessionNotificationSources['remote']
+  const stop = installSessionNotifications({
+    sessions: { list, binding: () => undefined }, pending, remote, center, openSession,
+    form: { ...form, set: vi.fn(), unset: vi.fn() }, t: (key, params) => [key, ...Object.values(params ?? {})].join(' '),
+  })
+  const running = (id: 'a' | 'b', value: boolean) => {
+    list.value.byId[id].running = value
+    events.get('api-session/status')!(id, value)
+    list.notify()
+  }
+  return { hasFocus, popups, list, pending, form, storage, center, openSession, events, stop, running }
+}
+
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+describe('跨会话和窗口通知', () => {
+  it.each(['always', 'unfocused', 'off'])('当前会话完成也投递一次铃铛，窗口通知单独按 %s 生效', mode => {
+    const { center, running, popups, list, stop } = setup(mode)
+    running('a', true); running('a', false)
+    vi.advanceTimersByTime(600)
+    list.notify()
+    expect(popups).toHaveLength(mode === 'always' ? 1 : 0)
+    expect(center.getSnapshot()).toMatchObject([{ title: 'turnDone', action: { type: 'open-session', sessionId: 'a' } }])
+    stop()
+  })
+
+  it('关闭铃铛的任务和待办提醒，不影响窗口通知', () => {
+    const { center, running, popups, form, pending, stop } = setup()
+    form.value.value.turnNotifications = false
+    form.value.value.interactionNotifications = false
+    form.notify()
+    running('a', true); running('a', false)
+    vi.advanceTimersByTime(600)
+    pending.value.set('a', { key: 'q', kind: 'question' })
+    pending.notify()
+    expect(popups.map(item => item.title)).toEqual(['turnDone', 'question'])
+    expect(center.getSnapshot()).toHaveLength(0)
+    stop()
+  })
+
+  it('前后台同时完成各进一次铃铛，弹窗按三秒排队，正文不写本地通知', () => {
+    const { center, running, popups, openSession, storage, stop } = setup()
+    running('a', true); running('b', true)
+    running('a', false); running('b', false)
+    vi.advanceTimersByTime(599)
+    expect(popups).toHaveLength(0)
+    vi.advanceTimersByTime(1)
+    expect(popups).toHaveLength(1)
+    expect(center.getSnapshot().map(item => item.action)).toEqual([
+      { type: 'open-session', sessionId: 'b' }, { type: 'open-session', sessionId: 'a' },
+    ])
+    vi.advanceTimersByTime(3000)
+    expect(popups[1].options.body).toContain('私密回复')
+    expect(JSON.stringify(storage.setItem.mock.calls)).not.toContain('私密回复')
+    popups[1].onclick?.()
+    expect(openSession).toHaveBeenCalledWith('b')
+    stop()
+    expect(popups[0].close).toHaveBeenCalled()
+  })
+
+  it('不支持远程事件的连接仍可通过会话列表收到完成提醒', () => {
+    const { center, list, popups, stop } = setup('always', false)
+    list.value.byId.b.running = true
+    list.notify()
+    list.value.byId.b.running = false
+    list.notify()
+    vi.advanceTimersByTime(600)
+    expect(center.getSnapshot().map(item => item.title)).toEqual(['turnDone'])
+    expect(popups).toHaveLength(1)
+    stop()
+  })
+
+  it('前台待办立即进铃铛，未聚焦时只补发弹窗，处理后自动移除且不持久化', () => {
+    const { center, hasFocus, pending, popups, storage, stop } = setup('unfocused')
+    pending.value.set('a', { key: 'key', kind: 'approval', reason: '私密审批' })
+    pending.notify()
+    expect(center.getSnapshot().map(item => item.title)).toEqual(['approval'])
+    expect(popups).toHaveLength(0)
+    hasFocus.mockReturnValue(false)
+    window.dispatchEvent(new Event('blur'))
+    pending.notify()
+    expect(popups).toHaveLength(1)
+    expect(popups[0].options.body).toContain('私密审批')
+    expect(center.getSnapshot().map(item => item.title)).toEqual(['approval'])
+    expect(storage.setItem).toHaveBeenLastCalledWith(expect.any(String), '[]')
+    pending.value.set('a', { key: 'new', kind: 'plan-review' })
+    pending.notify()
+    expect(popups[0].close).toHaveBeenCalledOnce()
+    expect(center.getSnapshot().map(item => item.title)).toEqual(['planReview'])
+    pending.value.clear(); pending.notify()
+    expect(center.getSnapshot()).toHaveLength(0)
+    stop()
+  })
+
+  it('系统通知关闭不影响铃铛，短暂停顿和等待交互不会误报完成', () => {
+    const { running, pending, center, events, popups, stop } = setup('off')
+    running('b', true); running('b', false); running('b', true)
+    vi.advanceTimersByTime(900)
+    expect(center.getSnapshot()).toHaveLength(0)
+    pending.value.set('b', { key: 'q', kind: 'question' }); pending.notify()
+    running('b', false)
+    vi.advanceTimersByTime(600)
+    expect(center.getSnapshot().map(item => item.title)).toEqual(['question'])
+    pending.value.clear(); pending.notify()
+    running('b', true); events.get('api-session/error')!('b'); running('b', false)
+    vi.advanceTimersByTime(600)
+    expect(center.getSnapshot()[0].title).toBe('turnFailed')
+    expect(popups).toHaveLength(0)
+    stop()
+  })
+
+  it('通知排队期间关闭系统弹窗会清理队列，但不影响铃铛', () => {
+    const { center, form, running, popups, stop } = setup()
+    running('a', true); running('b', true)
+    running('a', false); running('b', false)
+    vi.advanceTimersByTime(600)
+    form.value.value.windowNotifications = 'off'
+    form.notify()
+    form.value.value.windowNotifications = 'always'
+    form.notify()
+    vi.advanceTimersByTime(4000)
+    expect(popups).toHaveLength(1)
+    expect(popups[0].close).toHaveBeenCalledOnce()
+    expect(center.getSnapshot()).toHaveLength(2)
+    stop()
+  })
+
+  it('短标签稳定，卸载取消延迟任务和订阅', () => {
+    const tag = noticeTag('done', 'a'.repeat(200))
+    expect(tag.length).toBeLessThanOrEqual(12)
+    expect(tag).toBe(noticeTag('done', 'a'.repeat(200)))
+    const { running, stop, events, popups, center } = setup()
+    running('b', true); running('b', false)
+    stop(); vi.runAllTimers()
+    expect(events.size).toBe(0)
+    expect(popups).toHaveLength(0)
+    expect(center.getSnapshot()).toHaveLength(0)
+  })
+})

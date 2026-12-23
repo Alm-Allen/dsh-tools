@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   ICON_REGULAR_STROKE: 1,
+  Button: 'button',
   IconDownloadOutlineRegular: () => null,
   Menu: ({ anchor, children }: { anchor: ReactNode; children?: ReactNode }) =>
     createElement('div', { 'data-mock-menu': '' }, anchor, children),
@@ -18,11 +19,13 @@ const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
   Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), zh[key]) as never
 
 describe('notification bell', () => {
-  it('shows only 暂无通知 in the empty notification stream and no update-check controls', () => {
+  it('没有消息时不渲染列表面板，也不宣告可展开菜单', () => {
     const html = renderToStaticMarkup(createElement(NotificationBell, {
-      wide: true, center: createNotificationCenter(), openBundle: () => undefined, t: translate,
+      wide: true, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
     }))
-    expect(html).toContain('暂无通知')
+    expect(html).not.toContain('data-plugin-notification-center')
+    expect(html).not.toContain('aria-haspopup')
+    expect(html).not.toContain('当前没有消息')
     expect(html).not.toContain('通知中心')
     expect(html).not.toContain('上次检查')
     expect(html).not.toContain('所有插件均为最新')
@@ -35,10 +38,11 @@ describe('notification bell', () => {
     const center = createNotificationCenter()
     center.publish({ id: 'plugin-update:a', source: 'plugin-update', title: '插件更新', message: '工具 有新版本', createdAt: 10 })
     const html = renderToStaticMarkup(createElement(NotificationBell, {
-      wide: true, center, openBundle: () => undefined, t: translate,
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
     }))
     expect(html).toContain('data-plugin-notification-dot=""')
-    expect(html).toContain('aria-label="通知，1 条通知"')
+    expect(html).toContain('aria-label="通知，1 条未读"')
+    expect(html).toContain('data-notification-unread')
     expect(html).toContain('通知中心')
     expect(html).toContain('插件更新')
     expect(html).toContain('工具 有新版本')
@@ -46,12 +50,44 @@ describe('notification bell', () => {
     expect(html).not.toContain('立即检查')
   })
 
+  it('最后一条已读后只去掉蓝点，已读记录仍可打开', () => {
+    const center = createNotificationCenter()
+    const record = { id: 'a', source: 'turn', title: '已完成', message: '问候' }
+    center.publish(record, { ...record, id: 'b' })
+    const render = () => renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    center.markRead('a')
+    expect(render()).toContain('aria-label="通知，1 条未读"')
+    center.markRead('b')
+    const read = render()
+    expect(read).not.toContain('data-plugin-notification-dot')
+    expect(read).not.toContain('data-notification-unread')
+    expect(read).toContain('共 2 条通知')
+    expect(read).toContain('问候')
+    center.publish({ ...record, id: 'c' })
+    expect(render()).toContain('data-plugin-notification-dot')
+  })
+
+  it('更新按钮与插件详情是两个独立的操作', () => {
+    const center = createNotificationCenter()
+    center.publish({ id: 'plugin-update:x@2', source: 'plugin-update', title: '插件更新', message: 'x',
+      action: { type: 'open-plugin', packageName: 'x', update: { from: '1', to: '2' } } })
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    const content = html.slice(html.indexOf('data-notification-id'))
+    expect(content).toContain('>更新</button>')
+    expect(content.indexOf('</button>')).toBeLessThan(content.indexOf('>更新</button>'))
+    expect(html).not.toContain('确认更新')
+  })
+
   it('renders a newest-first message stream that can hold unrelated notification sources', () => {
     const center = createNotificationCenter()
     center.publish({ id: 'older', source: 'plugin-update', title: '旧通知', message: 'old', createdAt: 10 })
     center.publish({ id: 'newer', source: 'other', title: '新通知', message: 'new', createdAt: 20 })
     const html = renderToStaticMarkup(createElement(NotificationBell, {
-      wide: true, center, openBundle: () => undefined, t: translate,
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
     }))
     expect(html.indexOf('新通知')).toBeLessThan(html.indexOf('旧通知'))
     expect(html).toContain('共 2 条通知')
@@ -61,7 +97,7 @@ describe('notification bell', () => {
   it('keeps separate shell and clapper pivots at the host button sizes in both layouts', () => {
     for (const wide of [true, false]) {
       const html = renderToStaticMarkup(createElement(NotificationBell, {
-        wide, center: createNotificationCenter(), openBundle: () => undefined, t: translate,
+        wide, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
       }))
       expect(html).toContain('<svg width="18" height="18"')
       expect(html).toContain('stroke="currentColor"')

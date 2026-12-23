@@ -1,12 +1,13 @@
 # dsh-tools
 
-DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供五项主要能力，另带一个插件页显示偏好：
+DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@alm-allen/dsh-tools`。它提供以下功能：
 
 - **提示词优化**：在工具箱配置选择专用模型和思考强度，点输入框模型选择器右侧的星星，结合草稿和主会话上下文按意图简短改写或整理成执行文档。结果只回填，不自动发送，可撤销。
 - **精简思考**：在带工具的对话请求前插入固定示范，按 Session 开关，并可在插件管理页按模型 id 过滤，不写会话记录。
 - **顾问**：注册 `consult_advisor` 工具，把当前对话投影后交给独立的「顾问」子代理评审；模型菜单里按 Session 配置开关、模型和推理等级，顾问对话显示在 DSH 原生子智能体界面。
 - **Git Bash 接管**：Windows 上仅为完全权限的主 Agent 和专用顾问提供 `bash`，仅主 Agent 有原生任务服务和控制器时支持后台执行。
-- **通知中心**：侧边栏底部账号行右侧有铃铛，打开是按时间累积的通知消息流。目前首个来源是插件更新：周期通过 DSH 插件管理器只读检查已安装插件的新版本，有更新时投递通知并显示蓝点，点通知可打开插件详情。
+- **通知中心**：侧边栏底部账号行右侧的铃铛汇总跨会话任务结果、待办和插件更新。窗口通知独立于铃铛，插件更新需要用户在卡片中确认。
+- **DSH 自动压缩上下文**：工具箱配置项 `autoCompaction` 默认关闭，在运行时覆盖各预设的原生 `auto`，包括顾问。保留 `/compact`，不改写预设，停用工具箱时恢复。
 - **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
 
 不声明 DSH 版本白名单：`package.json` 不写 `engines.dsh`，也不在 `peerDependencies` 里声明 `@deepseek-ai/dsh-*` 的版本范围，避免版本校验拒绝加载。DSH 开发依赖统一对齐 `0.3.0-rc.4`，配套 `@deepseek-ai/cordis@4.2.1` 和 `@deepseek-ai/schemastery@3.20.1`，只用于类型检查和构建，详见“兼容性”一节。
@@ -16,6 +17,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | 要改什么 | 先读 |
 | --- | --- |
 | Host 配置、注册入口 | `src/index.ts` |
+| DSH 自动压缩配置覆盖与热重载 | `src/host/auto-compaction.ts`、`test/auto-compaction.test.ts` |
 | Git Bash 检测、权限与工具切换 | `src/host/git-bash-detect.ts`、`src/host/git-bash-takeover.ts` |
 | Git Bash 工具契约、后台任务和 Windows 进程树 | `src/host/git-bash-tool.ts`、`src/host/git-bash-jobs.ts`、`src/host/git-bash-process.ts`、`src/host/git-bash-launcher.js` |
 | 提示词优化请求、上下文引用与草稿回填 | `src/host/prompt-optimizer.ts`、`src/host/quoted-message.ts`、`src/shared/prompt-optimizer.ts` |
@@ -34,6 +36,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | 精简思考模型过滤页 | `src/client/seed/SeedModelFilterSettings.tsx` |
 | 顾问模型菜单摘要与详情页 | `src/client/advisor/AdvisorMenuOption.tsx` |
 | 通知存储与更新投递 | `src/client/notifications/center.ts`、`src/client/plugin-updates/monitor.ts`、`src/client/plugin-updates/notifications.ts` |
+| 会话事件与系统窗口通知 | `src/client/notifications/session-notifications.ts`、`src/client/notifications/window-notices.ts` |
 | 铃铛、卡片与离线演示 | `src/client/notifications/NotificationBell.tsx`、`src/client/notifications/BellIcon.tsx`、`src/client/notifications/NotificationItem.tsx`、`demo/notification-bell.html` |
 | 客户端文案 | `locale/*.json`、`src/client/seed/locales.ts`、`src/client/advisor/locales.ts`、`src/client/notifications/locales.ts` |
 
@@ -57,12 +60,12 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 
 ### 通知中心
 
-- 铃铛挂在 `sidebar.footer.action`，宽侧边栏中按账号按钮实测位置叠放在账号行右端并预留文字内边距；连接或桌面更新指示器出现时随账号按钮的可占宽度让位。铃锤常驻高亮，与右上角蓝点共用 DSH 原生品牌蓝变量，只有蓝点表示通知列表非空。
-- 同轮更新一次调用 `publish(...notifications)`，只在有效投递后摆动侧栏铃铛。铃身、铃锤分别绕各自悬点摆动；消息流内只让卡片动，不让容器、清空流程或空状态产生动画和临时滚动条。遵循系统减少动态效果设置。
+- 铃铛挂在 `sidebar.footer.action`，宽侧边栏中按账号按钮实测位置叠放在账号行右端并预留文字内边距；连接或桌面更新指示器出现时随账号按钮的可占宽度让位。铃锤平时高亮，与右上角蓝点共用 DSH 原生品牌蓝变量，蓝点仅表示存在未读消息，已读不删除卡片。
+- 同轮更新一次调用 `publish(...notifications)`，只在有效投递或点击空铃铛时摇铃。空列表不展开面板，使用原生聊天气泡提示，铃铛短暂放大并变为纯红色后恢复；气泡直接显示、不播放淡入淡出动画，整体向左错开、弯钩尾巴的尖端对准铃铛中心。铃身与铃锤独立摆动，消息列表容器保持静止，遵循系统减少动态效果设置。
 - 修改图标或动效时同步离线演示。演示中的手动主题切换与模拟投递仅用于预览，不接入真实通知存储，不能替代 DSH 实机验收。
-- 通知是独立、通用的记录流（`src/client/notifications/center.ts`）：按 id 去重、时间倒序、最多 50 条并持久化在 localStorage；插件更新只是首个来源，后续来源直接调用 `NotificationCenter.publish`，不要写死进通知中心。
-- 插件更新检查只调用 DSH PluginManager 的只读 `listBundles` / `listVersions`，只通知 `update: 'registry'` 的已安装插件，不自行访问注册表，也不自动安装更新。
-- 只取已声明 bundle、兼容当前 DSH、未弃用且非预发布的版本；检查失败保留通知流中的已有记录，通知由用户全部清除，蓝点随通知流有无显示或消失。
+- 通知是独立、通用的记录流（`src/client/notifications/center.ts`）：按 id 去重、时间倒序、最多 50 条。待办只在内存保留，处理后移除；窗口预览的回复、问题和审批正文不写入 localStorage。
+- 周期检查只调用 DSH PluginManager 的 `listBundles` / `listVersions`，只通知 `update: 'registry'` 的已安装插件。仅在用户确认后重新校验版本与兼容性并调用 `updateBundle`，不自行访问注册表，不代为批准构建脚本。
+- 只取已声明 bundle、兼容当前 DSH、未弃用且非预发布的版本；检查失败保留通知流中的已有记录，用户可清空记录，已读或替换卡片不重复摇铃。
 
 ### Git Bash 接管
 

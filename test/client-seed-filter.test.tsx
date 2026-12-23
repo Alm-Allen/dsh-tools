@@ -1,7 +1,7 @@
 import { createElement, type ComponentProps, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, SegmentedControl, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Button: 'button',
@@ -9,7 +9,8 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   IconChevronDownOutlineRegular: () => null,
   Checkbox: () => null,
   Input: () => null,
-  Switch: () => null,
+  Switch: vi.fn(() => null),
+  SegmentedControl: vi.fn(() => null),
   Tag: 'span',
 }))
 
@@ -49,6 +50,37 @@ describe('seed model filter page', () => {
     expect(page).toContain('重置默认开启精简思考')
     expect(page).not.toContain('重置默认开启顾问')
     expect(page.indexOf('精简思考生效范围')).toBeLessThan(page.indexOf('默认开启顾问'))
+  })
+
+  it('自动压缩默认关闭，读取已保存的开关并通过工具箱表单写回', () => {
+    const set = vi.fn().mockResolvedValue(true)
+    for (const autoCompaction of [undefined, true]) {
+      vi.mocked(Switch).mockClear()
+      const configForm = {
+        getSnapshot: () => ({ status: 'ready' as const, writable: true, value: { autoCompaction } }),
+        subscribe: () => () => {}, set, unset: vi.fn(),
+      }
+      const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
+      expect(page).toContain('/compact')
+      const toggle = vi.mocked(Switch).mock.calls.find(([props]) => props.label === zh.autoCompactionLabel)![0]
+      expect(toggle.checked).toBe(autoCompaction ?? false)
+      expect(toggle.disabled).toBe(false)
+      toggle.onChange!(!toggle.checked)
+      expect(set).toHaveBeenLastCalledWith('autoCompaction', !toggle.checked)
+    }
+  })
+
+  it('窗口通知保留三档，与铃铛中的会话开关分开保存', () => {
+    const configForm = {
+      getSnapshot: () => ({ status: 'ready' as const, writable: true, value: { windowNotifications: 'unfocused' } }),
+      subscribe: () => () => {}, set: vi.fn().mockResolvedValue(true), unset: vi.fn(),
+    }
+    renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
+    const control = vi.mocked(SegmentedControl).mock.calls.at(-1)![0]
+    expect(control.options.map(option => option.value)).toEqual(['off', 'unfocused', 'always'])
+    expect(control.value).toBe('unfocused')
+    control.onChange('off')
+    expect(configForm.set).toHaveBeenCalledWith('windowNotifications', 'off')
   })
 
   it('配置只读时说明禁用原因，保留独立的模型范围入口', () => {

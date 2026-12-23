@@ -20,8 +20,9 @@ import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/l
 import { NotificationBell } from './notifications/NotificationBell.tsx'
 import { createNotificationCenter } from './notifications/center.ts'
 import { dictionaries as notificationDicts, NS_NOTIFICATIONS, type NotificationLocaleKey } from './notifications/locales.ts'
-import { createPluginUpdateMonitor, type PluginUpdateRemote } from './plugin-updates/monitor.ts'
-import { installPluginUpdateNotifications } from './plugin-updates/notifications.ts'
+import { createPluginUpdateMonitor } from './plugin-updates/monitor.ts'
+import { createPluginUpdater, installPluginUpdateNotifications, type PluginManagerRemote } from './plugin-updates/notifications.ts'
+import { installSessionNotifications, type SessionNotificationSources } from './notifications/session-notifications.ts'
 import { PACKAGE_ID } from '../compat.ts'
 import {
   TOOLBOX_ENTRY_ID,
@@ -55,13 +56,20 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_SEED, seedDicts), 'dsh-tools: seed dictionaries')
   ctx.effect(() => ctx.locale.register(NS_NOTIFICATIONS, notificationDicts), 'dsh-tools: notification dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
-  const pluginUpdates = createPluginUpdateMonitor({
-    getRemote: () => (ctx.get('remote') as { pluginManager?: PluginUpdateRemote } | undefined)?.pluginManager,
-  })
+  const getRemote = () => (ctx.get('remote') as { pluginManager?: PluginManagerRemote } | undefined)?.pluginManager
+  const pluginUpdates = createPluginUpdateMonitor({ getRemote })
   const notificationCenter = createNotificationCenter({
     storage: typeof window === 'undefined' ? undefined : window.localStorage,
   })
   const notificationText = ctx.locale.bind(NS_NOTIFICATIONS)
+  const updatePlugin = createPluginUpdater(getRemote, notificationCenter, notificationText)
+  const openSession = (id: string) => ctx.get('uiWorkspace')?.openSession(id)
+  ctx.inject(['sessions', 'uiSession'], scope => installSessionNotifications({
+    sessions: scope.get('sessions') as SessionNotificationSources['sessions'],
+    pending: scope.uiSession.pendingInteractions,
+    remote: ctx.get('remote') as SessionNotificationSources['remote'],
+    center: notificationCenter, form: configForm, openSession, t: notificationText,
+  }))
   ctx.effect(() => {
     const stopPublishing = installPluginUpdateNotifications(pluginUpdates, notificationCenter, notificationText)
     const stopChecking = pluginUpdates.start()
@@ -127,6 +135,7 @@ export function apply(ctx: ClientContext): void {
         name: 'sidebar.footer.action', id: 'dsh-tools-notification-bell', locale: NS_NOTIFICATIONS,
         inject: () => ({
           center: notificationCenter,
+          openSession, updatePlugin,
           openBundle: (packageName: string) => { ctx.get('pluginNavigation')?.openBundle(packageName) },
         }),
       }, NotificationBell)

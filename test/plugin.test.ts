@@ -13,6 +13,7 @@ describe('dsh-tools host entry', () => {
     const tools: Array<{ name: string }> = []
     const injected: string[][] = []
     const context = {
+      registry: new Map(),
       effect: (run: () => unknown) => { run(); return () => undefined },
       on: (event: string, listener: unknown, options?: unknown) => { listeners.push({ event, listener, options }); return () => undefined },
       inject: (names: string[]) => { injected.push(names); return () => undefined },
@@ -43,6 +44,20 @@ describe('dsh-tools host entry', () => {
     expect(Config({ promptOptimizer }).promptOptimizer?.get()).toEqual(promptOptimizer)
     const withEffort = { ...promptOptimizer, reasoningEffort: 'xhigh' }
     expect(Config({ promptOptimizer: withEffort }).promptOptimizer?.get()).toEqual(withEffort)
+  })
+
+  it('enables session alerts and window notifications by default', () => {
+    const config = Config({})
+    expect(config.windowNotifications?.get()).toBe('always')
+    expect(config.turnNotifications?.get()).toBe(true)
+    expect(config.interactionNotifications?.get()).toBe(true)
+    expect(Object.keys(config)).not.toContain('pressureNotifications')
+    expect(Config({ windowNotifications: 'off' }).windowNotifications?.get()).toBe('off')
+  })
+
+  it('disables automatic compaction by default and accepts an explicit opt-in', () => {
+    expect(Config({}).autoCompaction?.get()).toBe(false)
+    expect(Config({ autoCompaction: true }).autoCompaction?.get()).toBe(true)
   })
 
   it('ships with the plugin page document hidden by default', () => {

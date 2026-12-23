@@ -41,23 +41,36 @@
       display: grid; grid-template-columns: minmax(0, 1fr) 384px; grid-template-areas: "stage messages" "controls controls";
       overflow: hidden; border-radius: 24px; box-shadow: 0 18px 48px #13296214, 0 2px 5px #13296208; background: var(--panel);
     }
-    .messages { grid-area: messages; display: grid; justify-items: center; padding: 20px 24px; min-width: 0; }
+    .messages { grid-area: messages; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 12px; justify-items: center; padding: 20px 24px; min-width: 0; }
     .center { width: 336px; max-width: 100%; min-width: 0; padding: 4px 2px 2px; display: flex; flex-direction: column; gap: 6px; }
     .heading { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 6px 4px; }
     .heading h2 { font-size: 15px; line-height: 22px; font-weight: 600; margin: 0; }
     .heading span { font-size: 12px; color: var(--muted); }
     #clear { margin-left: 8px; padding: 3px 4px; border-radius: 6px; font-size: 12px; line-height: 18px; }
-    #empty { align-self: center; font-size: 13px; line-height: 20px; color: var(--muted); padding: 14px 8px 16px; }
+    .foot { display: flex; align-items: center; justify-content: space-between; width: 100%; position: relative; font-size: 13px; color: var(--muted); }
+    #mini { color: var(--bell-ink); }
+    #mini:hover { background: var(--hover); }
+    #empty { position: absolute; right: 4px; bottom: calc(100% + 10px); --empty-fill: color-mix(in srgb, var(--bell-blue) 12%, var(--panel)); background: var(--empty-fill); color: var(--ink); padding: 10px 16px; border-radius: 16px; font-size: 14px; }
+    #empty .empty-tail { position: absolute; right: 8px; bottom: -10px; overflow: visible; }
+    #empty .empty-tail path { fill: var(--empty-fill); }
     #stream { display: flex; flex-direction: column; gap: 6px; max-height: 330px; overflow-y: auto; overflow-anchor: none; }
     .card {
-      flex: none; align-items: flex-start; background: transparent; border: .5px solid var(--edge); border-radius: 10px;
+      display: flex; flex-direction: column; flex: none; background: transparent; border: .5px solid var(--edge); border-radius: 10px;
       font-size: 13px; line-height: 18px; gap: 10px; padding: 10px; text-align: left; width: 100%;
       scale: 1; transition: scale 240ms cubic-bezier(.2,1,.4,1);
     }
     .card:hover, #clear:hover { background: var(--paper); }
-    .card:focus-visible { outline-offset: -3px; }
+    .card-main { align-items: flex-start; text-align: left; width: 100%; gap: 10px; }
+    .card button:focus-visible { outline-offset: -3px; }
+    .card-actions { display: flex; gap: 6px; justify-content: flex-end; }
+    .card-actions button { padding: 4px 12px; border-radius: 8px; }
+    .update { border: 1px solid var(--edge); }
+    .update.confirming { background: var(--blue); color: white; }
+    .update:disabled { cursor: wait; }
+    .confirm-copy { color: var(--muted); }
     .card.pressed { scale: .975; transition: scale 85ms ease-out; }
-    .icon { width: 30px; height: 30px; flex: none; border-radius: 10px; display: grid; place-items: center; background: var(--paper); }
+    .icon { position: relative; width: 30px; height: 30px; flex: none; border-radius: 10px; display: grid; place-items: center; background: var(--paper); }
+    .unread .icon::after { content: ""; position: absolute; top: 1px; right: 1px; width: 5px; height: 5px; border-radius: 50%; background: var(--bell-blue); }
     .text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
     .title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 600; }
     time { color: var(--muted); font-weight: 400; flex: none; font-size: 11px; }
@@ -164,13 +177,17 @@
         </div>
       </section>
       <section class="messages" aria-label="消息卡片预览">
-        <div id="empty">暂无通知</div>
         <div class="center" hidden>
           <div class="heading">
             <h2>通知中心</h2>
             <div><span id="count" role="status"></span><button id="clear">全部清除</button></div>
           </div>
           <div id="stream" role="group" aria-label="通知列表"></div>
+        </div>
+        <div class="foot">
+          <span id="hint"></span>
+          <button class="original" id="mini" aria-label="通知" aria-controls="stream"></button>
+          <div id="empty" role="status" hidden>当前没有消息<svg class="empty-tail" aria-hidden="true" width="20" height="12" viewBox="0 0 20 12"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg></div>
         </div>
       </section>
       <div class="controls">
@@ -189,22 +206,29 @@
         <label><input id="loop" type="checkbox">循环</label>
       </div>
     </div>
-    <p>点击浅色或深色切换预览主题，点击大铃铛重播。切到 0.25× 看卡片依次入场，按住再松开试试回弹。<br>通知仅在本页模拟，不会打开插件或写入通知中心。</p>
+    <p>点击右下角的小铃铛收起或展开消息。卡片在视野中停留半秒后标为已读，全部读完蓝点消失。<br>点「全部清除」再点铃铛，试试空消息气泡。点击大铃铛可重播。演示不会联网、修改插件或写入真实通知。</p>
   </main>
   <template id="card">
-    <button class="card">
-      <span class="icon" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1">
-          <path vector-effect="non-scaling-stroke" d="M8 1.95317V10.0469"/>
-          <path vector-effect="non-scaling-stroke" d="M4.25 6.29688L8 10.0469L11.75 6.29688"/>
-          <path vector-effect="non-scaling-stroke" d="M1.5 10.0469V13.158C1.5 13.3937 1.60536 13.6198 1.79289 13.7865C1.98043 13.9532 2.23478 14.0469 2.5 14.0469H13.5C13.7652 14.0469 14.0196 13.9532 14.2071 13.7865C14.3946 13.6198 14.5 13.3937 14.5 13.158V10.0469"/>
-        </svg>
-      </span>
-      <span class="text">
-        <span class="title">插件更新<time></time></span>
-        <span class="message"></span>
-      </span>
-    </button>
+    <div class="card">
+      <button class="card-main">
+        <span class="icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1">
+            <path vector-effect="non-scaling-stroke" d="M8 1.95317V10.0469"/>
+            <path vector-effect="non-scaling-stroke" d="M4.25 6.29688L8 10.0469L11.75 6.29688"/>
+            <path vector-effect="non-scaling-stroke" d="M1.5 10.0469V13.158C1.5 13.3937 1.60536 13.6198 1.79289 13.7865C1.98043 13.9532 2.23478 14.0469 2.5 14.0469H13.5C13.7652 14.0469 14.0196 13.9532 14.2071 13.7865C14.3946 13.6198 14.5 13.3937 14.5 13.158V10.0469"/>
+          </svg>
+        </span>
+        <span class="text">
+          <span class="title">插件更新<time></time></span>
+          <span class="message"></span>
+        </span>
+      </button>
+      <span class="confirm-copy" hidden></span>
+      <div class="card-actions">
+        <button class="cancel" hidden>取消</button>
+        <button class="update">更新</button>
+      </div>
+    </div>
   </template>
   <script>
     const systemTheme = matchMedia('(prefers-color-scheme: dark)')
@@ -289,7 +313,7 @@
     clock.onfinish = () => {
       if (loop.checked && clock.playState === 'finished') repeat = setTimeout(replay, 1100)
     }
-    large.addEventListener('click', replay)
+    large.addEventListener('click', () => stream.childElementCount ? replay() : ringEmpty())
     play.addEventListener('click', () => setPlayback(clock.playState !== 'running'))
     seek.addEventListener('input', () => setPlayback(false, seek.valueAsNumber))
     loop.addEventListener('change', () => {
@@ -325,15 +349,74 @@
       return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
     }
 
-    function updateCenter() {
-      const count = stream.childElementCount
-      document.querySelector('.center').hidden = count === 0
-      document.querySelector('#empty').hidden = count > 0
-      document.querySelector('#count').textContent = `共 ${count} 条通知`
-      for (const original of originals) original.classList.toggle('notified', count > 0)
+    const mini = document.querySelector('#mini')
+    const empty = document.querySelector('#empty')
+    let expanded = true
+    let hideBubble, readTimer
+    const visible = new Set()
+    function scheduleRead() {
+      clearTimeout(readTimer)
+      if (!expanded || document.hidden || !document.hasFocus() || !visible.size) return
+      readTimer = setTimeout(() => {
+        for (const card of visible) markRead(card)
+        updateCenter()
+      }, 500)
+    }
+    const reader = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.intersectionRatio >= .6) visible.add(entry.target)
+        else visible.delete(entry.target)
+      }
+      scheduleRead()
+    }, { threshold: .6 })
+    window.addEventListener('focus', scheduleRead)
+    window.addEventListener('blur', scheduleRead)
+    document.addEventListener('visibilitychange', scheduleRead)
+    function markRead(card) {
+      card.classList.remove('unread')
+      reader.unobserve(card)
+      visible.delete(card)
     }
 
-    function sendBatch(size, autoplay = true) {
+    function updateCenter() {
+      const count = stream.childElementCount
+      const unread = stream.querySelectorAll('.unread').length
+      document.querySelector('.center').hidden = !expanded || !count
+      document.querySelector('#count').textContent = `共 ${count} 条通知`
+      document.querySelector('#hint').textContent = !count ? '点击铃铛试试' : unread ? `${unread} 条未读` : '全部已读'
+      for (const original of originals) original.classList.toggle('notified', unread > 0)
+      mini.setAttribute('aria-expanded', String(expanded && count > 0))
+    }
+
+    function ringEmpty() {
+      clearTimeout(hideBubble)
+      empty.hidden = false
+      hideBubble = setTimeout(() => { empty.hidden = true }, 2000)
+      if (reducedMotion.matches) return
+      for (const track of cardTracks) track.cancel()
+      const stroke = '#ff0000'
+      const timing = { duration, easing: 'ease-out' }
+      cardTracks = bells.flatMap(bell => [
+        bell.querySelector('svg').animate([
+          { transform: 'scale(1)', stroke }, { offset: .18, transform: 'scale(1.38)', stroke },
+          { offset: .51, transform: 'scale(1.2)', stroke }, { offset: .76, transform: 'scale(1)', stroke },
+          { transform: 'scale(1)' },
+        ], timing),
+        bell.querySelector('.clapper').animate([{ stroke }, { offset: .18, stroke }, { offset: .51, stroke }, { offset: .76, stroke }, {}], timing),
+      ])
+      setPlayback(true, 0)
+    }
+    mini.addEventListener('click', () => {
+      if (!stream.childElementCount) return ringEmpty()
+      expanded = !expanded
+      updateCenter()
+      scheduleRead()
+    })
+
+    function sendBatch(size, autoplay = !reducedMotion.matches) {
+      expanded = true
+      clearTimeout(hideBubble)
+      empty.hidden = true
       for (const track of cardTracks) track.cancel()
       const now = Date.now()
       sent += size
@@ -342,17 +425,45 @@
         const id = sent - index - 1
         const name = names[id % names.length]
         const patch = Math.floor(id / names.length) + 1
+        card.classList.add('unread')
+        card.addEventListener('click', () => { markRead(card); updateCenter() }, { once: true })
         card.querySelector('time').textContent = formatNotificationTime(now)
         card.querySelector('.message').textContent = `${name} 有新版本 1.0.${patch}（当前 1.0.${patch - 1}）`
-        card.addEventListener('pointerdown', event => {
+        const update = card.querySelector('.update')
+        const cancel = card.querySelector('.cancel')
+        const copy = card.querySelector('.confirm-copy')
+        copy.textContent = `将 ${name} 从 1.0.${patch - 1} 更新至 1.0.${patch}？DSH 会先移除当前版本，再安装新版本。`
+        function setConfirm(confirming) {
+          copy.hidden = cancel.hidden = !confirming
+          update.classList.toggle('confirming', confirming)
+          update.textContent = confirming ? '确认更新' : '更新'
+        }
+        cancel.addEventListener('click', () => setConfirm(false))
+        update.addEventListener('click', () => {
+          if (copy.hidden) return setConfirm(true)
+          setConfirm(false)
+          update.disabled = true
+          update.textContent = '正在更新…'
+          setTimeout(() => {
+            card.querySelector('.title').firstChild.textContent = '已更新'
+            card.querySelector('.message').textContent = `${name} · 1.0.${patch - 1} → 1.0.${patch}`
+            card.querySelector('.card-actions').hidden = true
+          }, 600)
+        })
+        const main = card.querySelector('.card-main')
+        main.addEventListener('pointerdown', event => {
           if (event.button === 0 && !reducedMotion.matches) card.classList.add('pressed')
         })
         const release = () => card.classList.remove('pressed')
-        for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) card.addEventListener(event, release)
+        for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) main.addEventListener(event, release)
         return card
       })
       stream.prepend(...batch)
-      while (stream.childElementCount > 50) stream.lastElementChild.remove()
+      while (stream.childElementCount > 50) {
+        markRead(stream.lastElementChild)
+        stream.lastElementChild.remove()
+      }
+      for (const card of batch) reader.observe(card)
       updateCenter()
       cardTracks = batch.map((card, index) => {
         const delay = index * 22
@@ -371,10 +482,14 @@
       loop.checked = false
       for (const track of cardTracks) track.cancel()
       cardTracks = []
+      reader.disconnect()
+      visible.clear()
+      clearTimeout(readTimer)
+      expanded = false
       stream.replaceChildren()
       updateCenter()
       setPlayback(false, 0)
-      document.querySelector('.sample input:checked').focus({ preventScroll: true })
+      mini.focus({ preventScroll: true })
     })
     sendBatch(3, !reducedMotion.matches)
   </script>

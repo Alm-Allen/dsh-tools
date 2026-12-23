@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { IconDownloadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconDownloadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { NotificationLocaleKey } from './locales.ts'
 import { BellIcon } from './BellIcon.tsx'
 import type { NotificationRecord } from './center.ts'
 
@@ -8,10 +9,11 @@ const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLay
 const itemStyle: React.CSSProperties = {
   alignItems: 'flex-start', background: 'transparent', border: '0.5px solid var(--dsw-alias-border-l1)',
   borderRadius: 'var(--dsw-radius-md)', boxSizing: 'border-box', color: 'var(--dsw-alias-label-primary)',
-  display: 'flex', fontFamily: 'inherit', fontSize: 13, gap: 10, lineHeight: '18px',
+  display: 'flex', flexDirection: 'column', fontFamily: 'inherit', fontSize: 13, gap: 6, lineHeight: '18px',
   padding: '10px', textAlign: 'start', width: '100%',
 }
 const itemIconStyle: React.CSSProperties = {
+  position: 'relative',
   alignItems: 'center', background: 'var(--dsw-alias-bg-skeleton)', borderRadius: 'var(--dsw-radius-md)',
   color: 'var(--dsw-alias-label-secondary)', display: 'inline-flex', flex: 'none', height: 30, justifyContent: 'center', width: 30,
 }
@@ -30,18 +32,25 @@ function formatNotificationTime(value: number): string {
 interface NotificationItemProps {
   readonly record: NotificationRecord
   readonly index: number
+  readonly markRead: (id: string) => void
   readonly onActivate: (record: NotificationRecord) => void
+  readonly updatePlugin: (record: NotificationRecord) => Promise<void>
+  readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
-export function NotificationItem({ record, index, onActivate }: NotificationItemProps): React.JSX.Element {
-  const button = useRef<HTMLButtonElement>(null)
+export function NotificationItem({ record, index, markRead, onActivate, updatePlugin, t }: NotificationItemProps): React.JSX.Element {
+  const container = useRef<HTMLDivElement>(null)
+  const [confirm, setConfirm] = useState(false)
+  const [updating, setUpdating] = useState(false)
+  const plugin = record.action?.type === 'open-plugin' ? record.action : undefined
+  const target = plugin?.update
   const initialIndex = useRef(index)
   const [hovered, setHovered] = useState(false)
   const [pressed, setPressed] = useState(false)
   const actionable = record.action !== undefined
 
   useClientLayoutEffect(() => {
-    const card = button.current
+    const card = container.current
     if (!card || initialIndex.current >= 6 || matchMedia('(prefers-reduced-motion: reduce)').matches) return
     // 位移或放大超过原尺寸会让滚动容器短暂溢出
     const enter = card.animate([
@@ -54,24 +63,46 @@ export function NotificationItem({ record, index, onActivate }: NotificationItem
   }, [])
 
   const release = (): void => setPressed(false)
-  return <button type="button" role="menuitem" data-notification-id={record.id} ref={button} disabled={!actionable}
+  return <div data-notification-id={record.id} ref={container}
+    data-notification-unread={record.read ? undefined : ''} onClickCapture={() => markRead(record.id)}
     style={{
       ...itemStyle,
-      cursor: actionable ? 'pointer' : 'default',
       ...(actionable && hovered ? { background: 'var(--dsw-alias-interactive-bg-hover)' } : {}),
       scale: pressed ? '.975' : '1',
       transition: pressed ? 'scale 85ms ease-out' : 'scale 240ms cubic-bezier(.2,1,.4,1)',
     }}
-    onClick={() => onActivate(record)}
-    onPointerDown={event => { if (event.button === 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches) setPressed(true) }}
-    onPointerUp={release} onPointerCancel={release} onPointerLeave={release} onBlur={release}
-    onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
-    <span style={itemIconStyle} aria-hidden="true">
-      {record.source === 'plugin-update' ? <IconDownloadOutlineRegular size={16} /> : <BellIcon size={16} />}
-    </span>
-    <span style={itemTextStyle}>
-      <span style={itemHeadingStyle}><span style={itemTitleStyle}>{record.title}</span><span style={itemTimeStyle}>{formatNotificationTime(record.createdAt)}</span></span>
-      <span style={itemMessageStyle}>{record.message}</span>
-    </span>
-  </button>
+  >
+    <button type="button" role="menuitem" disabled={!actionable} onClick={() => onActivate(record)}
+      style={{ display: 'flex', padding: 0, border: 0, background: 'transparent', gap: 10, textAlign: 'start',
+        alignItems: 'flex-start', color: 'inherit', font: 'inherit', width: '100%', cursor: actionable ? 'pointer' : 'default' }}
+      onPointerDown={event => { if (event.button === 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches) setPressed(true) }}
+      onPointerUp={release} onPointerCancel={release} onPointerLeave={release} onBlur={release}
+      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+      <span style={itemIconStyle} aria-hidden="true">
+        {record.source === 'plugin-update' ? <IconDownloadOutlineRegular size={16} /> : <BellIcon size={16} />}
+        {!record.read && <span style={{
+          position: 'absolute', top: 1, insetInlineEnd: 1, width: 5, height: 5, borderRadius: '50%',
+          background: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color)',
+        }} />}
+      </span>
+      <span style={itemTextStyle}>
+        <span style={itemHeadingStyle}><span style={itemTitleStyle}>{record.title}</span><span style={itemTimeStyle}>{formatNotificationTime(record.createdAt)}</span></span>
+        <span style={itemMessageStyle}>{record.message}</span>
+      </span>
+    </button>
+    {target && plugin && <>
+      {confirm && <span style={itemMessageStyle}>
+        {t('updateConfirm', { name: plugin.packageName, from: target.from, to: target.to })}
+      </span>}
+      <div style={{ display: 'flex', alignSelf: 'flex-end', gap: 6 }}>
+        {confirm && <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>{t('cancelUpdate')}</Button>}
+        <Button size="sm" variant={confirm ? 'primary' : 'outline'} disabled={updating} onClick={() => {
+          if (!confirm) return setConfirm(true)
+          setConfirm(false)
+          setUpdating(true)
+          void updatePlugin(record).finally(() => setUpdating(false))
+        }}>{t(updating ? 'updating' : confirm ? 'confirmUpdate' : 'update')}</Button>
+      </div>
+    </>}
+  </div>
 }

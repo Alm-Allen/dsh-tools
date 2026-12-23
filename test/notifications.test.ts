@@ -60,6 +60,28 @@ describe('notification center', () => {
     expect(createNotificationCenter({ storage, limit: 1 }).getSnapshot()).toEqual([latest])
   })
 
+  it('旧记录默认为未读，只持久化读过的卡片，替换内容不重置已读', () => {
+    const storage = memoryStorage()
+    const old = { id: 'a', source: 'test', title: '旧通知', message: '', createdAt: 1 }
+    storage.value = JSON.stringify([old])
+    const center = createNotificationCenter({ storage })
+    center.publish({ ...old, id: 'b', createdAt: 2 }, { ...old, id: 'c', transient: true, createdAt: 3 })
+    expect(center.getSnapshot().every(item => !item.read)).toBe(true)
+    const listener = vi.fn()
+    center.subscribe(listener)
+    center.markRead('a', 'c')
+    center.markRead('a', 'unknown')
+    expect(listener).toHaveBeenCalledOnce()
+    expect(center.getSnapshot().filter(item => !item.read).map(item => item.id)).toEqual(['b'])
+    center.replace({ ...old, title: '新标题' })
+    const restored = createNotificationCenter({ storage })
+    expect(restored.getSnapshot().map(item => [item.id, !!item.read])).toEqual([['b', false], ['a', true]])
+    restored.markRead('b')
+    expect(restored.getSnapshot().every(item => item.read)).toBe(true)
+    restored.publish({ ...old, id: 'new', createdAt: 4 })
+    expect(restored.getSnapshot()[0].read).toBeFalsy()
+  })
+
   it('persists the stream and restores it for a new center', () => {
     const storage = memoryStorage()
     const first = createNotificationCenter({ storage })

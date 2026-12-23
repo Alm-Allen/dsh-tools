@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, Switch, Tag, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, SegmentedControl, Switch, Tag, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import { OPTIMIZER_FIELD, OPTIMIZER_PATH, optimizerModelOf, type OptimizerEfforts, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import {
   isExcludedSeedModel,
@@ -11,7 +11,9 @@ import type { SeedLocaleKey } from './locales.ts'
 import { selectableEfforts } from '../reasoning.ts'
 import {
   ADVISOR_DEFAULT_ENABLED_FIELD,
+  AUTO_COMPACTION_FIELD,
   DEFAULT_ADVISOR_DEFAULT_ENABLED,
+  DEFAULT_AUTO_COMPACTION,
   DEFAULT_HIDE_PLUGIN_README,
   DEFAULT_REASONING_SEED,
   HIDE_PLUGIN_README_FIELD,
@@ -410,21 +412,21 @@ function OptimizerModelRow({ configForm, snapshot, t, groups, loading, loadFaile
   </>
 }
 
-function ConfigSwitchRow({
+function ConfigControlRow({
   configForm, snapshot, field, fallback, label, hint, t,
 }: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
   readonly snapshot: SettingsSnapshot
   readonly field: string
-  readonly fallback: boolean
+  readonly fallback: boolean | 'always'
   readonly label: string
   readonly hint: string
 }): React.JSX.Element {
-  const [pending, setPending] = useState<boolean | null>()
+  const id = useId()
+  const [pending, setPending] = useState<boolean | 'off' | 'unfocused' | 'always' | null>()
   const [failed, setFailed] = useState(false)
-  const stored = snapshot?.value?.[field]
-  const checked = pending ?? (typeof stored === 'boolean' ? stored : fallback)
+  const value = pending ?? snapshot?.value?.[field]
   const disabled = pending !== undefined || snapshot?.status !== 'ready' || !snapshot.writable
-  const save = async (next: boolean | null) => {
+  const save = async (next: boolean | 'off' | 'unfocused' | 'always' | null) => {
     if (!configForm || disabled) return
     setPending(next)
     setFailed(false)
@@ -437,13 +439,18 @@ function ConfigSwitchRow({
       setPending(undefined)
     }
   }
-  return <div style={{ ...settingRowStyle, borderTop: divider }}>
+  return <div style={{ ...settingRowStyle, borderTop: divider, flexWrap: 'wrap' }}>
     <div style={settingTextStyle}>
       <SettingLabel label={label} t={t} user={snapshot?.user} field={field} disabled={disabled} reset={() => { void save(null) }} />
       <p style={settingHintStyle}>{hint}</p>
       {failed && <p style={settingHintStyle} role="alert">{t('configSaveFailed')}</p>}
     </div>
-    <Switch checked={checked} disabled={disabled} label={label} onChange={next => { void save(next) }} />
+    {fallback === 'always'
+      ? <SegmentedControl id={id} disabled={disabled} label={label}
+          value={value === 'off' || value === 'unfocused' ? value : fallback}
+          options={(['off', 'unfocused', 'always'] as const).map(mode => ({ value: mode, label: t(`window_${mode}`) }))}
+          onChange={next => { void save(next) }} />
+      : <Switch checked={typeof value === 'boolean' ? value : fallback} disabled={disabled} label={label} onChange={next => { void save(next) }} />}
   </div>
 }
 
@@ -566,7 +573,7 @@ function SeedModelFilterPage({ t, configForm }: {
     {(!settings || settings.status === 'unavailable') && <p style={settingHintStyle} role="status">{t('configUnavailable')}</p>}
     {settings?.status === 'ready' && !settings.writable && <p style={settingHintStyle} role="status">{t('configReadOnly')}</p>}
     <OptimizerModelRow {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
-    <ConfigSwitchRow {...rowProps} field={REASONING_SEED_FIELD} fallback={DEFAULT_REASONING_SEED}
+    <ConfigControlRow {...rowProps} field={REASONING_SEED_FIELD} fallback={DEFAULT_REASONING_SEED}
       label={t('seedDefaultLabel')} hint={t('seedDefaultHint')} />
     <section style={childStyle} aria-label={t('filterTitle')}>
       <div style={childRowStyle}>
@@ -654,9 +661,17 @@ function SeedModelFilterPage({ t, configForm }: {
         </div>
       </div>}
     </section>
-    <ConfigSwitchRow {...rowProps} field={ADVISOR_DEFAULT_ENABLED_FIELD} fallback={DEFAULT_ADVISOR_DEFAULT_ENABLED}
+    <ConfigControlRow {...rowProps} field={ADVISOR_DEFAULT_ENABLED_FIELD} fallback={DEFAULT_ADVISOR_DEFAULT_ENABLED}
       label={t('advisorDefaultLabel')} hint={t('advisorDefaultHint')} />
-    <ConfigSwitchRow {...rowProps} field={HIDE_PLUGIN_README_FIELD} fallback={DEFAULT_HIDE_PLUGIN_README}
+    <ConfigControlRow {...rowProps} field={AUTO_COMPACTION_FIELD} fallback={DEFAULT_AUTO_COMPACTION}
+      label={t('autoCompactionLabel')} hint={t('autoCompactionHint')} />
+    <ConfigControlRow {...rowProps} field="turnNotifications" fallback={true}
+      label={t('turnNotificationsLabel')} hint={t('turnNotificationsHint')} />
+    <ConfigControlRow {...rowProps} field="interactionNotifications" fallback={true}
+      label={t('interactionNotificationsLabel')} hint={t('interactionNotificationsHint')} />
+    <ConfigControlRow {...rowProps} field="windowNotifications" fallback="always"
+      label={t('windowNotificationsLabel')} hint={t('windowNotificationsHint')} />
+    <ConfigControlRow {...rowProps} field={HIDE_PLUGIN_README_FIELD} fallback={DEFAULT_HIDE_PLUGIN_README}
       label={t('readmeHideLabel')} hint={t('readmeHideHint')} />
   </div>
 }

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { installAdvisor } from './host/advisor/index.ts'
+import { installAutoCompaction } from './host/auto-compaction.ts'
 import { registerPromptOptimizer } from './host/prompt-optimizer.ts'
 import type { OptimizerModel } from './shared/prompt-optimizer.ts'
 import { installReasoningSeed, resolveReasoningSeedEnabled } from './host/seed/reasoning-seed.ts'
@@ -13,6 +14,10 @@ interface Volatile<T> { get(): T }
 export interface Config {
   promptOptimizer?: Volatile<OptimizerModel>
   reasoningSeed?: Volatile<boolean>
+  autoCompaction?: Volatile<boolean>
+  windowNotifications?: Volatile<'off' | 'unfocused' | 'always'>
+  turnNotifications?: Volatile<boolean>
+  interactionNotifications?: Volatile<boolean>
   hidePluginReadme?: Volatile<boolean>
   advisorFeatureEnabled?: Volatile<boolean>
   advisorDefaultEnabled?: Volatile<boolean>
@@ -29,6 +34,10 @@ export interface Config {
 export interface ConfigInput {
   promptOptimizer?: OptimizerModel
   reasoningSeed?: boolean
+  autoCompaction?: boolean
+  windowNotifications?: 'off' | 'unfocused' | 'always'
+  turnNotifications?: boolean
+  interactionNotifications?: boolean
   hidePluginReadme?: boolean
   advisorFeatureEnabled?: boolean
   advisorDefaultEnabled?: boolean
@@ -48,6 +57,12 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('提示词优化专用供应商、模型和思考强度；未选择模型时不调用，未指定强度时使用模型默认值。'),
   reasoningSeed: z.boolean().default(false).volatile()
     .description('新 Session 默认开启精简思考；每个 Session 可在模型菜单覆盖。默认关闭。'),
+  autoCompaction: z.boolean().default(false).volatile()
+    .description('覆盖各预设的 DSH 自动上下文压缩设置；默认关闭，仍可使用 /compact 手动压缩。'),
+  windowNotifications: z.union([z.const('off'), z.const('unfocused'), z.const('always')]).default('always').volatile()
+    .description('会话等待操作或任务结束时显示系统通知。'),
+  turnNotifications: z.boolean().default(true).volatile().description('当前会话和后台会话完成、出错或中断时，都在铃铛中提醒。'),
+  interactionNotifications: z.boolean().default(true).volatile().description('任一会话等待回答、审批或确认计划时，在铃铛中提醒，处理后自动移除。'),
   hidePluginReadme: z.boolean().default(true).volatile()
     .description('在插件管理页隐藏所有插件的 README / 详细介绍；默认开启。'),
   advisorFeatureEnabled: z.boolean().default(true).volatile()
@@ -78,6 +93,8 @@ export function apply(ctx: Context, config: Config): void {
   const seedSessions = new ReasoningSeedSessionStore()
   void seedSessions.hydrate().catch(() => undefined)
   const seedDefault = (): boolean => resolveReasoningSeedEnabled(config)
+
+  ctx.effect(() => installAutoCompaction(ctx, () => config.autoCompaction?.get() ?? false), 'dsh-tools: auto compaction')
 
   ctx.effect(() => installReasoningSeed(ctx, {
     enabled: (sessionId) => seedSessions.enabledAsync(sessionId, seedDefault()),

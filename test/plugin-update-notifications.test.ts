@@ -33,6 +33,25 @@ describe('plugin update notification publisher', () => {
     expect(center.getSnapshot()).toEqual([])
   })
 
+  it('给原有提醒补上更新按钮，不改动时间或覆盖后续操作结果', async () => {
+    const center = createNotificationCenter()
+    const old = { id: 'plugin-update:a@2', source: 'plugin-update', title: 'Plugin update', message: 'a', createdAt: 12,
+      action: { type: 'open-plugin' as const, packageName: 'a' } }
+    center.publish(old)
+    const monitor = createPluginUpdateMonitor({ getRemote: () => ({
+      listBundles: async () => ({ ok: true, value: [{ name: 'a', installed: true, version: '1', update: 'registry' }] }),
+      listVersions: async () => ({ ok: true, value: { status: 'listed', installed: '1',
+        versions: [{ version: '2', bundle: true, prerelease: false }] } }),
+    }) })
+    const stop = installPluginUpdateNotifications(monitor, center, translate)
+    await monitor.checkNow()
+    expect(center.getSnapshot()).toMatchObject([{ createdAt: 12, action: { update: { from: '1', to: '2' } } }])
+    center.replace({ ...old, title: '已更新' })
+    await monitor.checkNow()
+    expect(center.getSnapshot()).toEqual([{ ...old, title: '已更新' }])
+    stop()
+  })
+
   it('adds one stream item per update and does not duplicate it on later checks', async () => {
     const remote: PluginUpdateRemote = {
       listBundles: async () => ({ ok: true, value: [{ name: '@scope/a', installed: true, version: '1.0.0', update: 'registry' }] }),
@@ -49,7 +68,7 @@ describe('plugin update notification publisher', () => {
     expect(center.getSnapshot()).toEqual([{
       id: 'plugin-update:@scope/a@1.1.0', source: 'plugin-update', title: 'Plugin update',
       message: '@scope/a has an update available: 1.0.0 → 1.1.0', createdAt: 1234,
-      action: { type: 'open-plugin', packageName: '@scope/a' },
+      action: { type: 'open-plugin', packageName: '@scope/a', update: { from: '1.0.0', to: '1.1.0' } },
     }])
     stop()
   })

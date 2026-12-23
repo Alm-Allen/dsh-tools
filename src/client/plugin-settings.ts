@@ -8,6 +8,8 @@ export const REASONING_SEED_FIELD = 'reasoningSeed'
 export const DEFAULT_REASONING_SEED = false
 export const ADVISOR_DEFAULT_ENABLED_FIELD = 'advisorDefaultEnabled'
 export const DEFAULT_ADVISOR_DEFAULT_ENABLED = false
+export const AUTO_COMPACTION_FIELD = 'autoCompaction'
+export const DEFAULT_AUTO_COMPACTION = false
 
 export interface ConfigFormSnapshotLike<T> {
   readonly status?: 'loading' | 'ready' | 'unavailable'

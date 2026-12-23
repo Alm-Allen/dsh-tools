@@ -35,7 +35,7 @@ export interface PluginUpdateVersion {
 }
 
 export type PluginUpdateVersionList =
-  | { readonly status: 'listed'; readonly installed: string; readonly versions: readonly PluginUpdateVersion[] }
+  | { readonly status: 'listed'; readonly installed: string; readonly registry?: string | null; readonly versions: readonly PluginUpdateVersion[] }
   | { readonly status: 'refused'; readonly problem: string; readonly reason: string }
 
 export interface PluginUpdateRemote {

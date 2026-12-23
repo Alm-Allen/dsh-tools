@@ -1,7 +1,6 @@
-export interface NotificationAction {
-  readonly type: 'open-plugin'
-  readonly packageName: string
-}
+export type NotificationAction =
+  | { readonly type: 'open-plugin'; readonly packageName: string; readonly update?: { from: string; to: string } }
+  | { readonly type: 'open-session'; readonly sessionId: string }
 
 export interface NotificationRecord {
   readonly id: string
@@ -9,6 +8,8 @@ export interface NotificationRecord {
   readonly title: string
   readonly message: string
   readonly createdAt: number
+  readonly transient?: boolean
+  readonly read?: boolean
   readonly action?: NotificationAction
 }
 
@@ -31,6 +32,9 @@ export interface NotificationCenter {
   getSnapshot(): readonly NotificationRecord[]
   subscribe(listener: () => void): () => void
   publish(...notifications: NotificationInput[]): boolean
+  markRead(...ids: string[]): void
+  dismiss(id: string): void
+  replace(notification: NotificationInput): void
   clearAll(): void
 }
 
@@ -43,10 +47,16 @@ function isNotificationRecord(value: unknown): value is NotificationRecord {
   if (typeof record.id !== 'string' || typeof record.source !== 'string') return false
   if (typeof record.title !== 'string' || typeof record.message !== 'string') return false
   if (typeof record.createdAt !== 'number' || !Number.isFinite(record.createdAt)) return false
+  if (record.read !== undefined && typeof record.read !== 'boolean') return false
   if (record.action === undefined) return true
   if (typeof record.action !== 'object' || record.action === null) return false
   const action = record.action as Record<string, unknown>
-  return action.type === 'open-plugin' && typeof action.packageName === 'string'
+  if (action.type === 'open-session') return typeof action.sessionId === 'string'
+  if (action.type !== 'open-plugin' || typeof action.packageName !== 'string') return false
+  if (action.update === undefined) return true
+  return typeof action.update === 'object' && action.update !== null
+    && 'from' in action.update && typeof action.update.from === 'string'
+    && 'to' in action.update && typeof action.update.to === 'string'
 }
 
 export function createNotificationCenter(options: NotificationCenterOptions = {}): NotificationCenter {
@@ -75,7 +85,9 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 
   const save = (): void => {
     if (options.storage === undefined) return
-    try { options.storage.setItem(storageKey, JSON.stringify(records)) } catch { /* browser storage may be unavailable */ }
+    try {
+      options.storage.setItem(storageKey, JSON.stringify(records.filter(record => !record.transient)))
+    } catch { /* browser storage may be unavailable */ }
   }
 
   const update = (next: readonly NotificationRecord[]): void => {
@@ -105,6 +117,23 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
       if (next.length === records.length && next.every((record, index) => record === records[index])) return false
       update(next)
       return true
+    },
+    markRead: (...ids) => {
+      const selected = new Set(ids)
+      if (!records.some(record => !record.read && selected.has(record.id))) return
+      update(records.map(record => !record.read && selected.has(record.id) ? { ...record, read: true } : record))
+    },
+    dismiss: id => {
+      const next = records.filter(record => record.id !== id)
+      if (next.length !== records.length) update(next)
+    },
+    replace: notification => {
+      const index = records.findIndex(record => record.id === notification.id)
+      if (index < 0) return
+      const next = [...records]
+      const previous = records[index]
+      next[index] = { ...notification, createdAt: previous.createdAt, ...(previous.read && { read: true }) }
+      update(next)
     },
     clearAll: () => {
       if (records.length > 0) update([])
