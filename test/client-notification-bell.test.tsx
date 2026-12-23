@@ -14,7 +14,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   UserMessageBubble: ({ children, style }: { children?: ReactNode; style?: object }) => createElement('div', { style }, children),
 }))
 
-import { NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isPersistentNotificationBubble, newestUnannouncedNotification, notificationBubbleTimeout } from '../src/client/notifications/NotificationBell.tsx'
+import { NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, newestUnannouncedNotification, notificationBubbleTimeout } from '../src/client/notifications/NotificationBell.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
 
@@ -146,5 +146,15 @@ describe('notification bell', () => {
     expect(notificationBubbleTimeout(ordinary, false)).toBe(5500)
     expect(notificationBubbleTimeout(ordinary, true)).toBeUndefined()
     expect(newestUnannouncedNotification([{ ...persistent, bubbleDismissed: true }], new Set())).toBeUndefined()
+  })
+
+  it('DSH 版本更新气泡 pinned：可关闭本次展示但不会被记录清除，重载仍展示', () => {
+    const pinned = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: '0.4.0 已可用', createdAt: 10, bubble: { persistent: true, pinned: true } }
+    expect(isPinnedNotificationBubble(pinned)).toBe(true)
+    expect(isArrivalBubbleSuppressed({ ...pinned, bubbleDismissed: true })).toBe(false)
+    expect(newestUnannouncedNotification([{ ...pinned, read: true }], new Set())).toEqual({ ...pinned, read: true })
+    expect(initiallyAnnouncedNotificationIds([{ ...pinned, read: true }]).has(pinned.id)).toBe(false)
+    expect(initiallyAnnouncedNotificationIds([{ ...pinned, bubbleDismissed: true }]).has(pinned.id)).toBe(false)
+    expect(NOTIFICATION_BUBBLE_TAIL_SELECTOR).toBe('[data-notification-bubble-tail]')
   })
 })

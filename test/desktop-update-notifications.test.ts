@@ -22,7 +22,7 @@ describe('DSH desktop update notifications', () => {
     expect(center.getSnapshot()).toMatchObject([{
       id: 'desktop-update:0.4.0', source: 'desktop-update', title: zh.desktopUpdateTitle,
       message: 'DSH 新版本 0.4.0 已可用',
-      action: { type: 'desktop-update', phase: 'available' }, bubble: { persistent: true },
+      action: { type: 'desktop-update', phase: 'available' }, bubble: { persistent: true, pinned: true },
     }])
     listener?.({ phase: 'downloading', version: '0.4.0', percent: 42.9 })
     expect(center.getSnapshot()).toHaveLength(1)
@@ -40,7 +40,7 @@ describe('DSH desktop update notifications', () => {
     expect(center.getSnapshot()).toEqual([])
   })
 
-  it('同一版本重复状态不反复替换记录，保留已关闭的气泡状态', async () => {
+  it('DSH 更新记录不可被全部清除，旧版关闭标记在同步时失效', async () => {
     const center = createNotificationCenter()
     let listener: ((state: DesktopUpdatePresentation) => void) | undefined
     const bridge: DesktopUpdateBridge = {
@@ -51,12 +51,12 @@ describe('DSH desktop update notifications', () => {
     const stop = installDesktopUpdateNotifications(center, translate, bridge)
     await Promise.resolve()
     const record = center.getSnapshot()[0]
+    expect(record.bubble).toMatchObject({ persistent: true, pinned: true })
     center.replace({ ...record, bubbleDismissed: true })
-    listener?.({ phase: 'available', version: '0.4.1' })
-    expect(center.getSnapshot()[0].bubbleDismissed).toBe(true)
     listener?.({ phase: 'downloading', version: '0.4.1', percent: 10 })
-    expect(center.getSnapshot()[0].bubbleDismissed).toBe(true)
+    expect(center.getSnapshot()[0].bubbleDismissed).toBe(false)
+    center.clearAll()
+    expect(center.getSnapshot()).toHaveLength(1)
     stop()
   })
 })
-

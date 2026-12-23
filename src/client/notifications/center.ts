@@ -28,6 +28,7 @@ export interface NotificationBubbleQuestion {
 
 export interface NotificationBubble {
   readonly persistent?: boolean
+  readonly pinned?: boolean
   readonly question?: NotificationBubbleQuestion
 }
 
@@ -46,6 +47,10 @@ export interface NotificationRecord {
 
 export interface NotificationInput extends Omit<NotificationRecord, 'createdAt'> {
   readonly createdAt?: number
+}
+
+export function isPinnedNotificationRecord(record: NotificationRecord): boolean {
+  return record.bubble?.pinned === true
 }
 
 export interface NotificationStorage {
@@ -100,6 +105,7 @@ function isNotificationBubble(value: unknown): value is NotificationBubble {
   if (typeof value !== 'object' || value === null) return false
   const bubble = value as Record<string, unknown>
   if (bubble.persistent !== undefined && typeof bubble.persistent !== 'boolean') return false
+  if (bubble.pinned !== undefined && typeof bubble.pinned !== 'boolean') return false
   if (bubble.question === undefined) return true
   if (typeof bubble.question !== 'object' || bubble.question === null) return false
   const question = bubble.question as Record<string, unknown>
@@ -188,7 +194,8 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
       update(next)
     },
     clearAll: () => {
-      if (records.length > 0) update([])
+      const next = records.filter(record => isPinnedNotificationRecord(record))
+      if (next.length !== records.length) update(next)
     },
   }
 }

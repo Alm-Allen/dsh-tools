@@ -114,4 +114,14 @@ describe('notification center', () => {
     expect(restored.bubble).toEqual({ persistent: true })
     expect(restored.bubbleDismissed).toBe(true)
   })
+
+  it('clearAll keeps pinned version update records and removes ordinary records', () => {
+    const center = createNotificationCenter()
+    center.publish(
+      { id: 'dsh', source: 'desktop-update', title: 'DSH 新版本', message: '新版本', createdAt: 2, bubble: { persistent: true, pinned: true } },
+      { id: 'plugin', source: 'plugin-update', title: '插件更新', message: '更新', createdAt: 1, bubble: { persistent: true } },
+    )
+    center.clearAll()
+    expect(center.getSnapshot().map(record => record.id)).toEqual(['dsh'])
+  })
 })

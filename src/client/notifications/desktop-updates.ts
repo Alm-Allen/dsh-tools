@@ -45,7 +45,7 @@ export function desktopUpdateNotification(presentation: DesktopUpdatePresentatio
     title: t('desktopUpdateTitle'),
     message,
     action: { type: 'desktop-update', phase: phase as DesktopUpdateNotificationPhase },
-    bubble: { persistent: true },
+    bubble: { persistent: true, pinned: true },
   }
 }
 
@@ -81,7 +81,8 @@ export function installDesktopUpdateNotifications(
       if (record.source === 'desktop-update' && record.id !== notification.id) center.dismiss(record.id)
     }
     if (existing === undefined) center.publish(notification)
-    else center.replace({ ...existing, ...notification })
+    // 旧版曾允许点叉关闭 DSH 更新气泡，新版固定不可清除，重新出现时清掉旧关闭标记
+    else center.replace({ ...existing, ...notification, bubbleDismissed: false })
   }
   let unsubscribe = (): void => {}
   try {

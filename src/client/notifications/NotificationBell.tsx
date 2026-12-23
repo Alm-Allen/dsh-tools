@@ -52,13 +52,14 @@ export const NOTIFICATION_BUBBLE_FONT_SIZE = 14
 const bubbleTextStyle: React.CSSProperties = { boxSizing: 'border-box', fontSize: NOTIFICATION_BUBBLE_FONT_SIZE, lineHeight: '22px' }
 export const NOTIFICATION_BUBBLE_LIFETIME_MS = 5500
 export const NOTIFICATION_BUBBLE_COOLDOWN_MS = 1500
+export const NOTIFICATION_BUBBLE_TAIL_SELECTOR = '[data-notification-bubble-tail]'
 const bubbleTitleStyle: React.CSSProperties = { display: 'block', fontWeight: 600, overflowWrap: 'anywhere', paddingRight: 18 }
 const bubbleMessageStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-secondary)', display: 'block', overflowWrap: 'anywhere' }
 const bubbleMetaStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', display: 'block', fontSize: 12, lineHeight: '18px' }
 const bubbleQuestionStyle: React.CSSProperties = { display: 'block', fontSize: 15, fontWeight: 600, marginTop: 6, overflowWrap: 'anywhere', paddingRight: 18 }
 const bubbleOptionStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-secondary)', display: 'block', fontSize: 12, lineHeight: '18px' }
 const bubbleErrorStyle: React.CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', display: 'block', fontSize: 12, lineHeight: '18px' }
-const bubbleActionsStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }
+const bubbleActionsStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end', marginTop: 8, width: '100%' }
 const bubbleReplyFormStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, marginTop: 8 }
 const bubbleCloseStyle: React.CSSProperties = {
   alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)',
@@ -69,7 +70,8 @@ export function newestUnannouncedNotification(
   notifications: readonly NotificationRecord[],
   announced: ReadonlySet<string>,
 ): NotificationRecord | undefined {
-  return notifications.find(record => !record.read && record.bubbleDismissed !== true && !announced.has(record.id))
+  return notifications.find(record => (isPinnedNotificationBubble(record) || !record.read)
+    && !isArrivalBubbleSuppressed(record) && !announced.has(record.id))
 }
 
 export function bubbleCooldownRemaining(shownAt: number, now = Date.now()): number {
@@ -84,6 +86,14 @@ export function isPersistentNotificationBubble(record: NotificationRecord): bool
   return record.bubble?.persistent === true
 }
 
+export function isPinnedNotificationBubble(record: NotificationRecord): boolean {
+  return record.bubble?.pinned === true
+}
+
+export function isArrivalBubbleSuppressed(record: NotificationRecord): boolean {
+  return !isPinnedNotificationBubble(record) && record.bubbleDismissed === true
+}
+
 export function notificationBubbleTimeout(record: NotificationRecord, active: boolean): number | undefined {
   if (active || isPersistentNotificationBubble(record)) return undefined
   return NOTIFICATION_BUBBLE_LIFETIME_MS
@@ -92,7 +102,8 @@ export function notificationBubbleTimeout(record: NotificationRecord, active: bo
 export function initiallyAnnouncedNotificationIds(notifications: readonly NotificationRecord[]): Set<string> {
   const ids = new Set<string>()
   for (const record of notifications) {
-    if (record.bubble?.persistent === true && !record.read && record.bubbleDismissed !== true) continue
+    if (isPinnedNotificationBubble(record)) continue
+    if (record.bubble?.persistent === true && !record.read && !isArrivalBubbleSuppressed(record)) continue
     ids.add(record.id)
   }
   return ids
@@ -106,7 +117,8 @@ function positionBubbleAbove(bubble: HTMLElement, anchor: HTMLButtonElement): vo
   const left = bubbleFrameLeft(centerX, width, window.innerWidth)
   bubble.style.left = `${left}px`
   bubble.style.top = `${anchorRect.top - bubbleRect.height - 10}px`
-  const tail = bubble.querySelector('svg')
+  // 关闭按钮也渲染 svg，只能按专用标记找气泡尾巴，否则会把叉号当成尾巴测量
+  const tail = bubble.querySelector<SVGElement>(NOTIFICATION_BUBBLE_TAIL_SELECTOR)
   if (tail === null) return
   // 气泡受视口夹住时不能靠移动整个气泡对尾巴，改在气泡内部单独把尾巴的尖端移到铃铛中心
   const tailWidth = tail.getBoundingClientRect().width || 20
@@ -131,7 +143,7 @@ function EmptyBubble({ anchor, text }: { anchor: HTMLButtonElement; text: string
     style={{ position: 'fixed', width: 'max-content', maxWidth: 'calc(100vw + 8px)', zIndex: 1100, pointerEvents: 'none' }}>
     <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
       {text}
-      <svg aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
+      <svg data-notification-bubble-tail="" aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
     </UserMessageBubble>
   </div>, document.body)
 }
@@ -253,7 +265,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
           {desktopActionLabel}
         </Button>
       </div>}
-      <svg aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
+      <svg data-notification-bubble-tail="" aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
     </UserMessageBubble>
   </div>, document.body)
 }
@@ -289,7 +301,8 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     ? t('notificationAnnouncement', { title: newestArrival.title, count: String(unread.length) }) : ''
   useEffect(() => {
     const current = new Set(notifications.map(record => record.id))
-    const fresh = notifications.filter(record => !record.read && record.bubbleDismissed !== true && !announced.current.has(record.id))
+    const fresh = notifications.filter(record => (isPinnedNotificationBubble(record) || !record.read)
+      && !isArrivalBubbleSuppressed(record) && !announced.current.has(record.id))
     for (const id of announced.current) if (!current.has(id)) announced.current.delete(id)
     for (const id of current) announced.current.add(id)
     if (fresh.length === 0 || open) return
@@ -304,7 +317,8 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     const [next, ...rest] = arrivalQueue
     setArrivalQueue(rest)
     const record = notifications.find(candidate => candidate.id === next)
-    if (record === undefined || record.read || record.bubbleDismissed === true) return
+    if (record === undefined) return
+    if (!isPinnedNotificationBubble(record) && (record.read || record.bubbleDismissed === true)) return
     setArrivalBubbleId(next)
     setBubbleActive(false)
   }, [arrivalBubbleId, arrivalQueue, open, notifications])
@@ -321,7 +335,8 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     const present = new Set(notifications.map(record => record.id))
     setArrivalQueue(queue => queue.every(id => present.has(id)) ? queue : queue.filter(id => present.has(id)))
     const current = arrivalBubbleId === null ? undefined : notifications.find(record => record.id === arrivalBubbleId)
-    if (arrivalBubbleId !== null && (current === undefined || current.read || current.bubbleDismissed === true)) {
+    if (arrivalBubbleId !== null && (current === undefined
+      || (!isPinnedNotificationBubble(current) && (current.read || current.bubbleDismissed === true)))) {
       setArrivalBubbleId(null)
       setBubbleActive(false)
     }
@@ -334,9 +349,13 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   }, [center])
   const onBellClick = () => {
     if (hasNotifications) {
-      setArrivalBubbleId(null)
-      setArrivalQueue([])
-      setBubbleActive(false)
+      const keepBubble = arrivalBubble !== null && isPinnedNotificationBubble(arrivalBubble)
+      if (!keepBubble) setArrivalBubbleId(null)
+      setArrivalQueue(queue => queue.filter(id => {
+        const record = notifications.find(candidate => candidate.id === id)
+        return record !== undefined && isPinnedNotificationBubble(record)
+      }))
+      if (!keepBubble) setBubbleActive(false)
       setOpen(value => !value)
     } else setEmptyPulse(value => value + 1)
   }
