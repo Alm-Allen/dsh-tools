@@ -48,12 +48,17 @@ const bubbleTailTipRatio = 17 / 20
 export const NOTIFICATION_BUBBLE_FONT_SIZE = 14
 const bubbleTextStyle: React.CSSProperties = { boxSizing: 'border-box', fontSize: NOTIFICATION_BUBBLE_FONT_SIZE, lineHeight: '22px' }
 export const NOTIFICATION_BUBBLE_LIFETIME_MS = 4000
+export const NOTIFICATION_BUBBLE_COOLDOWN_MS = 1500
 
 export function newestUnannouncedNotification(
   notifications: readonly NotificationRecord[],
   announced: ReadonlySet<string>,
 ): NotificationRecord | undefined {
   return notifications.find(record => !record.read && !announced.has(record.id))
+}
+
+export function bubbleCooldownRemaining(shownAt: number, now = Date.now()): number {
+  return Math.min(NOTIFICATION_BUBBLE_COOLDOWN_MS, Math.max(0, shownAt + NOTIFICATION_BUBBLE_COOLDOWN_MS - now))
 }
 
 export function bubbleLeftForAnchor(centerX: number, bubbleWidth: number, tipFromLeft: number, viewportWidth: number): number {
@@ -142,9 +147,11 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   const [open, setOpen] = useState(false)
   const [emptyPulse, setEmptyPulse] = useState(0)
   const [arrivalBubble, setArrivalBubble] = useState<NotificationRecord | null>(null)
+  const [arrivalQueue, setArrivalQueue] = useState<NotificationRecord[]>([])
   const [stream, setStream] = useState<HTMLDivElement | null>(null)
   const [hovered, setHovered] = useState(false)
   const bellRef = useRef<HTMLButtonElement>(null)
+  const arrivalShownAt = useRef(0)
   const [placement, setPlacement] = useState({ top: 12, right: 6 })
   const onClose = useCallback(() => { setOpen(false) }, [])
   const onActivate = useCallback((record: NotificationRecord): void => {
@@ -164,13 +171,29 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     ? t('notificationAnnouncement', { title: newestArrival.title, count: String(unread.length) }) : ''
   useEffect(() => {
     const current = new Set(notifications.map(record => record.id))
+    const fresh = notifications.filter(record => !record.read && !announced.current.has(record.id))
     for (const id of announced.current) if (!current.has(id)) announced.current.delete(id)
     for (const id of current) announced.current.add(id)
-  }, [notifications])
+    if (fresh.length > 0 && !open) setArrivalQueue(queue => [...queue, ...fresh])
+  }, [notifications, open])
   useEffect(() => {
-    if (newestArrival === undefined || open) return
-    setArrivalBubble(newestArrival)
-  }, [newestArrival?.id, open])
+    if (arrivalBubble !== null || arrivalQueue.length === 0) return
+    const [next, ...rest] = arrivalQueue
+    arrivalShownAt.current = Date.now()
+    setArrivalQueue(rest)
+    setArrivalBubble(next)
+  }, [arrivalBubble, arrivalQueue])
+  useEffect(() => {
+    if (arrivalBubble === null || arrivalQueue.length === 0) return
+    const wait = bubbleCooldownRemaining(arrivalShownAt.current)
+    const timer = setTimeout(() => {
+      const [next, ...rest] = arrivalQueue
+      arrivalShownAt.current = Date.now()
+      setArrivalQueue(rest)
+      setArrivalBubble(next)
+    }, wait)
+    return () => clearTimeout(timer)
+  }, [arrivalBubble, arrivalQueue])
   useEffect(() => {
     if (arrivalBubble === null) return
     const timer = setTimeout(() => {
@@ -179,13 +202,14 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     return () => clearTimeout(timer)
   }, [arrivalBubble])
   useEffect(() => {
-    if (arrivalBubble === null) return
-    if (notifications.some(record => record.id === arrivalBubble.id)) return
-    setArrivalBubble(null)
+    const present = new Set(notifications.map(record => record.id))
+    setArrivalQueue(queue => queue.every(record => present.has(record.id)) ? queue : queue.filter(record => present.has(record.id)))
+    if (arrivalBubble !== null && !present.has(arrivalBubble.id)) setArrivalBubble(null)
   }, [notifications, arrivalBubble])
   const onBellClick = () => {
     if (hasNotifications) {
       setArrivalBubble(null)
+      setArrivalQueue([])
       setOpen(value => !value)
     } else setEmptyPulse(value => value + 1)
   }
@@ -274,7 +298,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     </Menu>
     {arrivalBubble !== null && !open && bellRef.current && <ArrivalBubble key={arrivalBubble.id}
       anchor={bellRef.current} record={arrivalBubble} t={t}
-      onOpen={() => { setArrivalBubble(null); if (hasNotifications) setOpen(true) }} />}
+      onOpen={() => { setArrivalBubble(null); setArrivalQueue([]); if (hasNotifications) setOpen(true) }} />}
     {showEmpty && bellRef.current && <EmptyBubble key={emptyPulse} anchor={bellRef.current} text={t('empty')} />}
   </div>
 }
