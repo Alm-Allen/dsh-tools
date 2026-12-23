@@ -3,6 +3,7 @@ import { Button, IconDownloadOutlineRegular } from '@deepseek-ai/dsh-client-ui-p
 import type { NotificationLocaleKey } from './locales.ts'
 import { BellIcon } from './BellIcon.tsx'
 import type { NotificationRecord } from './center.ts'
+import { desktopUpdateBubbleAction } from './desktop-updates.ts'
 
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
@@ -22,6 +23,7 @@ const itemHeadingStyle: React.CSSProperties = { alignItems: 'baseline', display:
 const itemTitleStyle: React.CSSProperties = { fontWeight: 600 }
 const itemTimeStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', flex: 'none', fontSize: 11 }
 const itemMessageStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' }
+const itemActionsStyle: React.CSSProperties = { alignSelf: 'flex-end', display: 'flex', gap: 6 }
 
 function formatNotificationTime(value: number): string {
   const date = new Date(value)
@@ -35,19 +37,26 @@ interface NotificationItemProps {
   readonly markRead: (id: string) => void
   readonly onActivate: (record: NotificationRecord) => void
   readonly updatePlugin: (record: NotificationRecord) => Promise<void>
+  readonly openDesktopUpdate?: () => void
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
-export function NotificationItem({ record, index, markRead, onActivate, updatePlugin, t }: NotificationItemProps): React.JSX.Element {
+export function notificationItemActionable(record: NotificationRecord): boolean {
+  return record.action !== undefined && record.action.type !== 'desktop-update'
+}
+
+export function NotificationItem({ record, index, markRead, onActivate, updatePlugin, openDesktopUpdate, t }: NotificationItemProps): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const [confirm, setConfirm] = useState(false)
   const [updating, setUpdating] = useState(false)
   const plugin = record.action?.type === 'open-plugin' ? record.action : undefined
   const target = plugin?.update
+  const desktopUpdate = record.action?.type === 'desktop-update' ? record.action : undefined
+  const desktopActionLabel = desktopUpdate === undefined ? undefined : desktopUpdateBubbleAction(desktopUpdate.phase, t)
   const initialIndex = useRef(index)
   const [hovered, setHovered] = useState(false)
   const [pressed, setPressed] = useState(false)
-  const actionable = record.action !== undefined
+  const actionable = notificationItemActionable(record)
 
   useClientLayoutEffect(() => {
     const card = container.current
@@ -72,10 +81,10 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
       transition: pressed ? 'scale 85ms ease-out' : 'scale 240ms cubic-bezier(.2,1,.4,1)',
     }}
   >
-    <button type="button" role="menuitem" disabled={!actionable} onClick={() => onActivate(record)}
+    <button type="button" role="menuitem" disabled={!actionable} onClick={() => { if (actionable) onActivate(record) }}
       style={{ display: 'flex', padding: 0, border: 0, background: 'transparent', gap: 10, textAlign: 'start',
         alignItems: 'flex-start', color: 'inherit', font: 'inherit', width: '100%', cursor: actionable ? 'pointer' : 'default' }}
-      onPointerDown={event => { if (event.button === 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches) setPressed(true) }}
+      onPointerDown={event => { if (actionable && event.button === 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches) setPressed(true) }}
       onPointerUp={release} onPointerCancel={release} onPointerLeave={release} onBlur={release}
       onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <span style={itemIconStyle} aria-hidden="true">
@@ -94,7 +103,7 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
       {confirm && <span style={itemMessageStyle}>
         {t('updateConfirm', { name: plugin.packageName, from: target.from, to: target.to })}
       </span>}
-      <div style={{ display: 'flex', alignSelf: 'flex-end', gap: 6 }}>
+      <div style={itemActionsStyle}>
         {confirm && <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>{t('cancelUpdate')}</Button>}
         <Button size="sm" variant={confirm ? 'primary' : 'outline'} disabled={updating} onClick={() => {
           if (!confirm) return setConfirm(true)
@@ -104,5 +113,10 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
         }}>{t(updating ? 'updating' : confirm ? 'confirmUpdate' : 'update')}</Button>
       </div>
     </>}
+    {desktopActionLabel !== undefined && <div style={itemActionsStyle}>
+      <Button size="sm" variant="primary" disabled={openDesktopUpdate === undefined} onClick={() => openDesktopUpdate?.()}>
+        {desktopActionLabel}
+      </Button>
+    </div>}
   </div>
 }

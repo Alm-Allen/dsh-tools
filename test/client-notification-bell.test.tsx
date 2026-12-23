@@ -14,7 +14,8 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   UserMessageBubble: ({ children, style }: { children?: ReactNode; style?: object }) => createElement('div', { style }, children),
 }))
 
-import { NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, newestUnannouncedNotification, notificationBubbleTimeout } from '../src/client/notifications/NotificationBell.tsx'
+import { NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout } from '../src/client/notifications/NotificationBell.tsx'
+import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
 
@@ -156,5 +157,26 @@ describe('notification bell', () => {
     expect(initiallyAnnouncedNotificationIds([{ ...pinned, read: true }]).has(pinned.id)).toBe(false)
     expect(initiallyAnnouncedNotificationIds([{ ...pinned, bubbleDismissed: true }]).has(pinned.id)).toBe(false)
     expect(NOTIFICATION_BUBBLE_TAIL_SELECTOR).toBe('[data-notification-bubble-tail]')
+  })
+
+  it('只有常驻更新气泡有右上角关闭叉号，普通摘要气泡没有', () => {
+    const persistent = { id: 'plugin-update:x@2', source: 'plugin-update', title: '插件更新', message: 'x', createdAt: 10, bubble: { persistent: true } }
+    const pinned = { ...persistent, id: 'desktop-update:0.4.0', source: 'desktop-update', bubble: { persistent: true, pinned: true } }
+    const ordinary = { ...persistent, bubble: undefined }
+    expect(notificationBubbleShowsClose(persistent)).toBe(true)
+    expect(notificationBubbleShowsClose(pinned)).toBe(true)
+    expect(notificationBubbleShowsClose(ordinary)).toBe(false)
+  })
+
+  it('消息流 DSH 更新卡片有独立更新按钮，正文本身不再作为更新入口', () => {
+    const record = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: 'DSH 新版本 0.4.0 已可用', createdAt: 10,
+      action: { type: 'desktop-update' as const, phase: 'available' as const }, bubble: { persistent: true, pinned: true } }
+    const html = renderToStaticMarkup(createElement(NotificationItem, {
+      record, index: 0, markRead: vi.fn(), onActivate: vi.fn(), updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), t: translate,
+    }))
+    expect(html).toContain('role="menuitem" disabled=""')
+    expect(html).toContain('>更新</button>')
+    expect(notificationItemActionable(record)).toBe(false)
+    expect(notificationItemActionable({ ...record, action: { type: 'open-session', sessionId: 'a' } })).toBe(true)
   })
 })

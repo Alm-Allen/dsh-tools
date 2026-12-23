@@ -63,8 +63,10 @@ const bubbleActionsStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wr
 const bubbleReplyFormStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, marginTop: 8 }
 const bubbleCloseStyle: React.CSSProperties = {
   alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)',
-  cursor: 'pointer', display: 'flex', height: 22, justifyContent: 'center', padding: 0, position: 'absolute', right: 8, top: 6, width: 22,
+  cursor: 'pointer', display: 'flex', height: 22, justifyContent: 'center', padding: 0, position: 'absolute', right: 8, top: 6,
+  transition: 'background-color 120ms ease, color 120ms ease', width: 22,
 }
+const bubbleCloseHoverStyle: React.CSSProperties = { background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-label-primary)' }
 
 export function newestUnannouncedNotification(
   notifications: readonly NotificationRecord[],
@@ -84,6 +86,10 @@ export function bubbleFrameLeft(centerX: number, bubbleWidth: number, viewportWi
 
 export function isPersistentNotificationBubble(record: NotificationRecord): boolean {
   return record.bubble?.persistent === true
+}
+
+export function notificationBubbleShowsClose(record: NotificationRecord): boolean {
+  return isPersistentNotificationBubble(record)
 }
 
 export function isPinnedNotificationBubble(record: NotificationRecord): boolean {
@@ -164,6 +170,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   const bubble = useRef<HTMLDivElement>(null)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
+  const [closeHovered, setCloseHovered] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [replying, setReplying] = useState(false)
   const [reply, setReply] = useState('')
@@ -174,6 +181,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   const desktopPhase = record.action?.type === 'desktop-update' ? record.action.phase : undefined
   const desktopActionLabel = desktopPhase === undefined ? undefined : desktopUpdateBubbleAction(desktopPhase, t)
   const hasRichContent = question !== undefined || pluginUpdate !== undefined || desktopPhase !== undefined
+  const showClose = notificationBubbleShowsClose(record)
   useClientLayoutEffect(() => {
     const el = bubble.current
     if (!el) return
@@ -216,10 +224,12 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
       width: 'max-content', maxWidth: 'min(560px, calc(100vw - 16px))', zIndex: 1100,
     }}>
     <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
-      <button type="button" aria-label={t('notificationBubbleClose')} data-notification-bubble-close=""
+      {showClose && <button type="button" aria-label={t('notificationBubbleClose')} data-notification-bubble-close=""
         onClick={event => { event.stopPropagation(); onClose() }} onPointerDown={event => event.stopPropagation()}
         onKeyDown={event => event.stopPropagation()}
-        style={bubbleCloseStyle}><IconCloseOutlineRegular size={14} /></button>
+        onPointerEnter={() => setCloseHovered(true)} onPointerLeave={() => setCloseHovered(false)}
+        onFocus={() => setCloseHovered(true)} onBlur={() => setCloseHovered(false)}
+        style={{ ...bubbleCloseStyle, ...(closeHovered ? bubbleCloseHoverStyle : {}) }}><IconCloseOutlineRegular size={14} /></button>}
       {!hasRichContent && <>
         <span style={{ display: 'block', overflowWrap: 'anywhere', paddingRight: 18 }}>
           {t('notificationBubbleSummary', { title: record.title, message: record.message })}
@@ -438,7 +448,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
         </div>
         <div ref={setStream} style={streamStyle} role="group" aria-label={t('centerTitle')}>
           {notifications.map((record, index) => <NotificationItem key={record.id} record={record} index={index}
-            markRead={center.markRead} onActivate={onActivate} updatePlugin={updatePlugin} t={t} />)}
+            markRead={center.markRead} onActivate={onActivate} updatePlugin={updatePlugin} openDesktopUpdate={openDesktopUpdate} t={t} />)}
         </div>
       </div>}
     </Menu>
