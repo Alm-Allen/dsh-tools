@@ -61,23 +61,25 @@ export function bubbleCooldownRemaining(shownAt: number, now = Date.now()): numb
   return Math.min(NOTIFICATION_BUBBLE_COOLDOWN_MS, Math.max(0, shownAt + NOTIFICATION_BUBBLE_COOLDOWN_MS - now))
 }
 
-export function bubbleLeftForAnchor(centerX: number, bubbleWidth: number, tipFromLeft: number, viewportWidth: number): number {
-  return Math.max(-8, Math.min(centerX - tipFromLeft, viewportWidth - bubbleWidth - 8))
+export function bubbleFrameLeft(centerX: number, bubbleWidth: number, viewportWidth: number): number {
+  return Math.max(8, Math.min(centerX - bubbleWidth / 2, viewportWidth - bubbleWidth - 8))
 }
 
 function positionBubbleAbove(bubble: HTMLElement, anchor: HTMLButtonElement): void {
   const anchorRect = anchor.getBoundingClientRect()
   const bubbleRect = bubble.getBoundingClientRect()
-  const tail = bubble.querySelector('svg')
-  const tailRect = tail?.getBoundingClientRect()
-  // 以尾巴实际尖端而不是外框估值为锚，气泡因宽度或 padding 变化后仍对准铃铛中心
-  const tipFromLeft = tailRect === undefined
-    ? bubbleRect.width - 11
-    : tailRect.left - bubbleRect.left + tailRect.width * bubbleTailTipRatio
+  const centerX = anchorRect.left + anchorRect.width / 2
   const width = Math.max(bubbleRect.width, bubble.scrollWidth)
-  const left = bubbleLeftForAnchor(anchorRect.left + anchorRect.width / 2, width, tipFromLeft, window.innerWidth)
+  const left = bubbleFrameLeft(centerX, width, window.innerWidth)
   bubble.style.left = `${left}px`
   bubble.style.top = `${anchorRect.top - bubbleRect.height - 10}px`
+  const tail = bubble.querySelector('svg')
+  if (tail === null) return
+  // 气泡受视口夹住时不能靠移动整个气泡对尾巴，改在气泡内部单独把尾巴的尖端移到铃铛中心
+  const tailWidth = tail.getBoundingClientRect().width || 20
+  const tailLeft = centerX - left - tailWidth * bubbleTailTipRatio
+  tail.style.right = 'auto'
+  tail.style.left = `${Math.max(4, Math.min(tailLeft, width - tailWidth - 4))}px`
 }
 
 
