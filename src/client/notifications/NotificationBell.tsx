@@ -63,7 +63,7 @@ const bubbleActionsStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wr
 const bubbleReplyFormStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, marginTop: 8 }
 const bubbleCloseStyle: React.CSSProperties = {
   alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)',
-  cursor: 'pointer', display: 'flex', height: 22, justifyContent: 'center', padding: 0, position: 'absolute', right: 3, top: 3, width: 22,
+  cursor: 'pointer', display: 'flex', height: 22, justifyContent: 'center', padding: 0, position: 'absolute', right: 8, top: 6, width: 22,
 }
 
 export function newestUnannouncedNotification(
