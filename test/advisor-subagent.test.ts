@@ -114,7 +114,15 @@ describe('advisor subagent preset', () => {
     const byId = new Map(definition.plugins.map((plugin) => [plugin.id, plugin]))
     expect(byId.get('tool-fs-search')?.config).toMatchObject({ sampleOverCapGlobResults: false })
     expect(byId.get('tool-fs')?.config).toMatchObject({ applyPatch: true, write: false, edit: false })
-    expect(String((byId.get('persona')?.config as Record<string, unknown> | undefined)?.['prefix'])).toContain('You are a read-only advisor subagent')
+    expect(byId.get('tool-registry-ptc')?.name).toBe('@deepseek-ai/dsh-tool-registry-ptc')
+    expect(byId.get('tool-bash')?.config).toEqual({ enableRunInBackground: false })
+    expect(byId.get('tool-pwsh')?.config).toEqual({ enableRunInBackground: false })
+    const persona = byId.get('persona')?.config as { prefix: string; complete?: boolean }
+    expect(persona.complete).not.toBe(true)
+    expect(persona.prefix).toContain('You are a read-only advisor subagent')
+    for (const token of ['run_code', 'Promise.all', 'await', 'inspect', 'tools.bash', 'tools.pwsh']) {
+      expect(persona.prefix).toContain(token)
+    }
     const compaction = byId.get('compaction')
     expect(compaction).toMatchObject({
       name: 'cordis:group', group: true, isolate: { compaction: true, toolResultPruner: true },
@@ -131,7 +139,8 @@ describe('advisor subagent preset', () => {
     expect(advisorSubagentAllowedToolNames('win32')).toEqual(['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'apply_patch', 'pwsh'])
     expect(advisorSubagentAllowedToolNames('linux')).toContain('bash')
     expect(advisorSubagentAllowedToolNames('win32')).not.toContain('consult_advisor')
-    expect(filterAdvisorSubagentTools([{ name: 'read' }, { name: 'cua_run_code' }, { name: 'consult_advisor' }]).map((tool) => tool.name)).toEqual(['read'])
+    const direct = [{ name: 'run_code' }, { name: 'read' }, { name: 'cua_run_code' }, { name: 'consult_advisor' }]
+    expect(filterAdvisorSubagentTools(direct)).toEqual([{ name: 'run_code' }])
     const patch = await fs.readFile(path.join(process.cwd(), 'cordis.patch.yml'), 'utf8')
     expect(patch).not.toContain('dsh-tools-advisor')
   })
@@ -144,10 +153,10 @@ describe('advisor subagent preset', () => {
     expect(advisorSubagentToolRestriction({ session: { header: {} } })).toBeUndefined()
   })
   it('filters every non-allowlisted tool from the completed advisor assembly', async () => {
-    const service = { assemble: async (_context?: { agent?: unknown }) => ({ tools: [{ name: 'read' }, { name: 'cua_run_code' }, { name: 'timeline_tasks' }], sections: [], contexts: [], variables: {} }) }
+    const service = { assemble: async (_context?: { agent?: unknown }) => ({ tools: [{ name: 'run_code' }, { name: 'read' }, { name: 'cua_run_code' }, { name: 'timeline_tasks' }], sections: [], contexts: [], variables: {} }) }
     const dispose = installAdvisorAssemblyToolFilter({ systemPrompt: service } as never, () => true)
     const assembly = await service.assemble({ agent: {} })
-    expect(assembly.tools.map((tool) => tool.name)).toEqual(['read'])
+    expect(assembly.tools.map((tool) => tool.name)).toEqual(['run_code'])
     dispose()
   })
 })

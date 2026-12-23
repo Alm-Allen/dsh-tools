@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { defineTool, RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -104,13 +105,42 @@ export function withoutAdvisorSettlementMessages<T extends { source?: unknown }>
   return messages.filter((message) => advisorSettlementChildIdOf(message) !== childId)
 }
 
-/** The advisor preset has no implicit isolation from globally registered tools. */
+interface AdvisorToolScope {
+  allow: readonly string[]
+  release: () => void
+}
+
+const advisorToolScopes = new WeakMap<object, AdvisorToolScope>()
+
 export function advisorSubagentToolRestriction(agent: unknown): (() => void) | undefined {
   const candidate = agent as AdvisorAgent | undefined
   if (candidate?.session?.header?.agentPreset !== ADVISOR_SUBAGENT_PRESET) return undefined
   const tools = candidate.ctx?.tools
   if (typeof tools?.restrict !== 'function') return undefined
-  return tools.restrict.call(tools, { allow: [...advisorSubagentAllowedToolNames()] })
+  const allow = advisorSubagentAllowedToolNames()
+  const scope = { allow, release: tools.restrict({ allow }) }
+  advisorToolScopes.set(candidate, scope)
+  return () => {
+    if (advisorToolScopes.get(candidate) === scope) advisorToolScopes.delete(candidate)
+    scope.release()
+  }
+}
+
+// DSH 拒绝尚未注册的 allow 名称；两条限制取交集，需先装好新白名单再释放旧白名单
+export function useAdvisorGitBash(agent: Agent): () => void {
+  const scope = advisorToolScopes.get(agent)
+  if (!scope) throw new Error('顾问工具白名单尚未就绪')
+  const replace = (allow: readonly string[]): void => {
+    const release = scope.release
+    scope.release = agent.ctx.tools.restrict({ allow })
+    scope.allow = allow
+    release()
+  }
+  const original = scope.allow
+  replace(advisorSubagentAllowedToolNames('win32', true))
+  return () => {
+    if (advisorToolScopes.get(agent) === scope) replace(original)
+  }
 }
 
 /** Filter the completed assembly: tools are attached after the system-prompt waterfall. */
@@ -469,7 +499,9 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   // conversation's list.
   const disposeGuard = ctx.tools.guard((execution) => {
     if (isAdvisorSubagent(execution.agent)) {
-      return advisorSubagentAllowedToolNames().includes(execution.name) ? undefined : 'The advisor may only use its read-only tools.'
+      const scope = execution.agent && advisorToolScopes.get(execution.agent)
+      if (scope && (execution.parent === undefined ? execution.name === RUN_CODE_NAME : scope.allow.includes(execution.name))) return undefined
+      return 'The advisor may only call run_code with its approved research tools.'
     }
     if (execution.name !== CONSULT_ADVISOR_TOOL_NAME) return undefined
     const agent = execution.agent
@@ -517,6 +549,19 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     try { return (agent as AdvisorAgent | undefined)?.session?.header?.agentPreset === ADVISOR_SUBAGENT_PRESET } catch { return false }
   }
   const disposeAdvisorAssemblyFilter = installAdvisorAssemblyToolFilter(ctx, isAdvisorSubagent)
+  // 自身作用域注册的工具不受 restrict 影响，隐藏原生 SDK 两张类型表中的额外成员，执行仍由 guard 拦截
+  const disposeAdvisorSdkFilter = ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    const assembly = await next()
+    if (!context.agent || !isAdvisorSubagent(context.agent)) return assembly
+    const sdk = assembly.sections.find(section => section.name === 'tools:sdk')
+    if (!sdk) return assembly
+    const allow = advisorToolScopes.get(context.agent)?.allow ?? []
+    sdk.text = sdk.text.replace(/^interface Tool(?:Args|Output)Map \{\n[\s\S]*?^\}/gm, table => table.replace(
+      /^(?:  \/\*\* .* \*\/\n)?  ([\w$]+|".*?"): .*\n(?:    .*\n|  \}.*\n)*/gm,
+      (member, name: string) => allow.includes(name) ? member : '',
+    ))
+    return assembly
+  })
   const releaseAdvisorRestriction = (agent: unknown): void => {
     const identity = advisorIdentityOf(agent)
     const active = advisorRestrictions.get(identity.id)
@@ -527,8 +572,9 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   const restrictAdvisorSubagent = (agent: unknown): void => {
     if (!isAdvisorSubagent(agent)) return
     const identity = advisorIdentityOf(agent)
-    if (advisorRestrictions.get(identity.id)?.agent === agent) return
-    releaseAdvisorRestriction(agent)
+    const previous = advisorRestrictions.get(identity.id)
+    if (previous?.agent === agent) return
+    if (previous) releaseAdvisorRestriction(previous.agent)
     try {
       const release = advisorSubagentToolRestriction(agent)
       if (release !== undefined) advisorRestrictions.set(identity.id, { agent, release })
@@ -655,6 +701,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     disposeCreated()
     disposeDisposed()
     disposeAdvisorSettlementFilter()
+    disposeAdvisorSdkFilter()
     disposeAdvisorAssemblyFilter()
     for (const active of masked.values()) active.release()
     masked.clear()

@@ -67,7 +67,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   advisorLanguage: z.union([z.const('auto'), z.const('zh'), z.const('en'), z.const('ru')]).default('auto').volatile()
     .description('顾问评语语言；auto 跟随当前对话。'),
   gitBashShellTakeover: z.boolean().default(true).volatile()
-    .description('Windows 且检测到 Git Bash 时，主 Agent 在 danger-full-access 会话中使用 Git Bash 的 bash 工具替代 pwsh；默认开启。'),
+    .description('Windows 检测到 Git Bash 时，主 Agent 和专用顾问各自在完全权限会话中用 bash 替代 pwsh；默认开启。'),
   gitBashPath: z.string().default('').volatile()
     .description('Git Bash 的 bash.exe 绝对路径；留空时自动检测 Git for Windows，不会使用 System32 的 WSL bash。'),
 })

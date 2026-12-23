@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
+import { advisorSubagentToolRestriction } from '../src/host/advisor/index.ts'
+import { advisorSubagentAllowedToolNames } from '../src/host/advisor/subagent.ts'
 import {
   installGitBashTakeover,
   isFullAccess,
@@ -15,6 +17,7 @@ interface FakeAgentOptions {
   mode?: 'read-only' | 'workspace-write' | 'danger-full-access'
   status?: 'idle' | 'running'
   main?: boolean
+  advisor?: boolean
 }
 
 interface RestrictionRecord {
@@ -29,7 +32,7 @@ function createFakeAgent(options: FakeAgentOptions = {}) {
     header: {
       id: options.id ?? 'main-session',
       origin: main ? 'user' : 'subagent',
-      agentPreset: main ? undefined : 'dsh-tools-advisor',
+      agentPreset: options.advisor ? 'dsh-tools-advisor' : undefined,
       delegationDepth: 0,
     },
     mode: options.mode ?? 'danger-full-access',
@@ -242,7 +245,7 @@ describe('Git Bash takeover routing', () => {
     expect(activeRestrictions(first)).toEqual([])
   })
 
-  it('keeps pwsh and hides bash for restricted main Agents and every non-main Agent', async () => {
+  it('keeps pwsh and hides bash for restricted main Agents and ordinary subagents', async () => {
     const fullMain = createFakeAgent({ id: 'full', mode: 'danger-full-access' })
     const limitedMain = createFakeAgent({ id: 'limited', mode: 'workspace-write' })
     const readOnlyMain = createFakeAgent({ id: 'readonly', mode: 'read-only' })
@@ -257,6 +260,40 @@ describe('Git Bash takeover routing', () => {
     expect(activeRestrictions(readOnlyMain)).toEqual([{ deny: ['bash'] }])
     expect(activeRestrictions(subagent)).toEqual([{ deny: ['bash'] }])
     stop()
+  })
+
+  it('switches the private advisor whitelist, never starts jobs and rechecks access before execution', async () => {
+    const advisor = createFakeAgent({ id: 'advisor', main: false, advisor: true })
+    const release = advisorSubagentToolRestriction(advisor.agent)!
+    const harness = createHarness([advisor])
+    const detection = createDetector(null)
+    const { config } = createConfig()
+    const stop = installGitBashTakeover(harness.ctx as never, config, { detector: detection.detector, platform: 'win32' })
+    await flush()
+    const allowed = () => activeRestrictions(advisor).find(filter => filter.allow)?.allow
+    expect(allowed()).toEqual(advisorSubagentAllowedToolNames())
+    detection.setFound(BASH_PATH)
+    harness.emit('loader/volatile-update', [['gitBashShellTakeover']])
+    await flush()
+    expect(allowed()).toEqual(advisorSubagentAllowedToolNames('win32', true))
+    harness.mountJobs({})
+    harness.controller(true)
+    const tool = harness.toolFor(advisor.agent) as unknown as { parameters: { properties: object }; execute: (args: unknown, exec: unknown) => Promise<unknown> }
+    expect(tool.parameters.properties).not.toHaveProperty('run_in_background')
+    advisor.agent.status = 'running'
+    advisor.session.mode = 'read-only'
+    harness.emit('session/event', advisor.session, { type: 'sandbox/mode' })
+    await expect(tool.execute({ command: 'pwd', description: 'Show directory' }, runContext(advisor.agent))).rejects.toThrow('danger-full-access')
+    expect(harness.spawn).not.toHaveBeenCalled()
+    harness.emit('session/event', advisor.session, { type: 'step/end' })
+    expect(allowed()).toEqual(advisorSubagentAllowedToolNames())
+    advisor.session.mode = 'danger-full-access'
+    harness.emit('session/event', advisor.session, { type: 'step/end' })
+    expect(allowed()).toContain('bash')
+    stop()
+    expect(allowed()).toEqual(advisorSubagentAllowedToolNames())
+    release()
+    expect(activeRestrictions(advisor)).toEqual([])
   })
 
   it('switches masks on sandbox/mode while idle', async () => {

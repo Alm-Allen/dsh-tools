@@ -28,13 +28,15 @@ registerHooks({
 })
 const { Context } = await import('@deepseek-ai/cordis')
 const { createScope } = await import('@deepseek-ai/dsh-scope')
-const { ToolsService } = await import('@deepseek-ai/dsh-tools')
+const { ToolsService, defineTool } = await import('@deepseek-ai/dsh-tools')
 const { PtcToolRegistry } = await import('@deepseek-ai/dsh-tool-registry-ptc')
 const { LocalJobRegistry } = await import('@deepseek-ai/dsh-jobs-local')
 const { LocalSubprocessRuntime } = await import('@deepseek-ai/dsh-subprocess-local')
 const controller = await import('@deepseek-ai/dsh-tool-jobs')
 const { runGitBashForeground } = await import('../src/host/git-bash-process.ts')
 const { installGitBashTakeover } = await import('../src/host/git-bash-takeover.ts')
+const { installAdvisor } = await import('../src/host/advisor/index.ts')
+const { advisorSubagentAllowedToolNames } = await import('../src/host/advisor/subagent.ts')
 
 test('Git Bash on Windows with the native job registry and PTC bindings', { timeout: 45000 }, async t => {
   const ctx = new Context()
@@ -239,4 +241,77 @@ test('Git Bash on Windows with the native job registry and PTC bindings', { time
   assert.ok(events.some(e => e.data.jobId === owned.id && e.data.cause === 'teardown'))
   assert.deepEqual(ctx.jobs.list(agent.id), [])
   await replacement.dispose()
+})
+
+test('advisor PTC bindings track Git Bash without exposing other tools or background jobs', { timeout: 15000 }, async t => {
+  const ctx = new Context()
+  const agent = { id: 'advisor-test', status: 'idle', session: { header: { origin: 'subagent', agentPreset: 'dsh-tools-advisor' } } }
+  const owner = createScope(ctx, agent)
+  t.after(async () => {
+    await owner.dispose()
+    await ctx.fiber.dispose()
+  })
+  let mode = 'danger-full-access'
+  ctx.provide('agents', { list: () => [agent] })
+  ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder: () => 0 })
+  ctx.provide('workingDirectory', { ensure: async () => process.cwd() })
+  ctx.provide('sandboxPolicy', { resolve: () => ({ mode }) })
+  ctx.provide('shellEnv', { collect: () => ({ DSH_INSTALL_DIR: installDir, DSH_NODE_EXECUTABLE: process.execPath }) })
+  ctx.provide('webServer', { register: () => () => {} })
+  ctx.provide('llm', {})
+  await ctx.plugin(ToolsService)
+  await ctx.plugin(LocalSubprocessRuntime)
+  await owner.ctx.inject(['tools'], scope => { agent.ctx = scope })
+  const ptc = new PtcToolRegistry(ctx, { name: 'run_code', runtime: { language: 'typescript' } })
+  ctx.tools.setRoot(ptc)
+  for (const name of [...advisorSubagentAllowedToolNames(), 'write']) {
+    ctx.tools.register(defineTool({
+      name, description: name, parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] }, execute: async () => '',
+    }))
+  }
+  const release = installAdvisor(ctx, {}, join(process.cwd(), `advisor-ptc-test-${process.pid}.json`))
+  const bindings = () => ptc.bindings(agent).map(tool => tool.name).sort()
+  assert.deepEqual(ctx.tools.getAll(agent).map(tool => tool.name), ['run_code'])
+  assert.deepEqual(bindings(), advisorSubagentAllowedToolNames().toSorted())
+  const ready = Promise.withResolvers()
+  const off = ctx.on('tools/change', () => { if (bindings().includes('bash')) ready.resolve() })
+  const takeover = await ctx.inject(['tools', 'subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], scope => {
+    return installGitBashTakeover(scope)
+  })
+  await ready.promise
+  off()
+  assert.deepEqual(bindings(), advisorSubagentAllowedToolNames('win32', true).toSorted())
+  const step = { agent, declarations: ctx.tools.getAll(agent) }
+  const sdk = ptc.renderSdk(step)
+  assert.match(sdk, /^  bash: /m)
+  assert.doesNotMatch(sdk, /pwsh:|run_in_background|consult_advisor:|write:/)
+  const ownTool = agent.ctx.tools.register(defineTool({
+    name: 'custom-tool', description: 'hidden helper', parameters: { payload: { type: 'string' } },
+    output: { schema: { type: 'string' }, render: () => [] }, execute: async () => '',
+  }))
+  const leaked = ptc.renderSdk({ agent, declarations: step.declarations })
+  assert.match(leaked, /custom-tool/)
+  const presentation = { sections: [{ name: 'tools:sdk', text: leaked }] }
+  const filtered = await ctx.waterfall('system-prompt/assemble', presentation, { agent }, async () => presentation)
+  assert.equal(filtered.sections[0].text, sdk)
+  assert.ok(ctx.tools.checkGuards({ agent, name: 'custom-tool', parent: {} }))
+  assert.equal(ctx.tools.checkGuards({ agent, name: 'bash', parent: {} }), undefined)
+  ownTool()
+  const bash = ptc.bindings(agent).find(binding => binding.name === 'bash')
+  const result = await bash.execute({ command: 'printf advisor' }, { agent, signal: new AbortController().signal })
+  assert.equal(result.stdout.text, 'advisor')
+  mode = 'workspace-write'
+  ctx.emit('session/event', agent.session, { type: 'sandbox/mode' })
+  assert.deepEqual(bindings(), advisorSubagentAllowedToolNames().toSorted())
+  assert.match(ptc.renderSdk({ agent, declarations: step.declarations }), /^  pwsh: /m)
+  assert.ok(ctx.tools.checkGuards({ agent, name: 'bash', parent: {} }))
+  assert.equal(ctx.tools.checkGuards({ agent, name: 'pwsh', parent: {} }), undefined)
+  assert.equal(ptc.renderSdk(step), sdk)
+  mode = 'danger-full-access'
+  ctx.emit('session/event', agent.session, { type: 'sandbox/mode' })
+  assert.ok(bindings().includes('bash'))
+  await takeover.dispose()
+  assert.deepEqual(bindings(), advisorSubagentAllowedToolNames().toSorted())
+  release()
 })

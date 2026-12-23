@@ -1,10 +1,10 @@
 # Windows Git Bash 接管：设计与验收记录
 
-> 状态：一期前台接管和二期后台任务均已完成。真实 PTC 对话已验证后台启动、任务 ID 返回和原生面板持续输出。
+> 当前范围：主 Agent 和专用顾问可在各自的完全权限会话中使用 Git Bash；后台任务仍仅限主 Agent。第 1–11 节保留早期设计与验收记录，顾问接管以[第 12 节](#12-专用顾问的前台接管)为准。
 > 编写日期：2026-12-21。
 > `dsh-tools` 基线：`cacaa0fb07146a135597c6cb1b9e573defa63625`（`main`，v0.2.1）。
 > DSH 源码基线：`9e7a0955611d0ce6ad198b8b750cbb90ee1d120b`（`master`）。
-> 最后更新：2026-12-21，补充真实对话验收结果。
+> 一、二期记录更新于 2026-12-21。
 
 ## 1. 目标与边界
 
@@ -326,3 +326,13 @@ node test/git-bash-jobs.windows.mjs "$(npm root -g)/@deepseek-ai/dsh"
 - 按暂存内容在临时目录验证，排除独立的顾问权限改动及其 5 项测试。使用已有开发依赖，`npm test` 通过 17 个文件、121 项用例；`npm run build`（含类型检查）通过，`npm pack --dry-run` 确认包内含 `lib/git-bash-launcher.js`。
 - **发版前需解决对等依赖冲突**：npm 12.2.2 离线执行 `npm ci --dry-run --ignore-scripts --offline` 时报告 `ERESOLVE`。项目固定 `@deepseek-ai/cordis@4.2.0`，但 `@deepseek-ai/dsh-agent@0.3.0-rc.4` 要求 `~4.2.1`，部分 DSH 包也仍为 `0.3.0-rc.2`。加 `--legacy-peer-deps` 仅验证了安装计划能解析，未做全新安装。发布工作流使用普通 `npm ci`，打标签前应统一开发依赖并验证全新安装。
 - 发版前已解决上述对等依赖冲突：全部 DSH 开发依赖统一为 `0.3.0-rc.4`，`@deepseek-ai/cordis` 升至 `4.2.1`，`@deepseek-ai/schemastery` 升至 `3.20.1`，并重新生成 `package-lock.json` 和 `pnpm-lock.yaml`。全新 `npm ci`、typecheck、test、build 和 `npm pack --dry-run` 均通过。
+
+## 12. 专用顾问的前台接管
+
+顾问使用私有预设 `dsh-tools-advisor`。模型只能直接调用 `run_code`，命令工具在 PTC 程序内使用。Windows 上开启接管并检测到 Git Bash 后，仅当专用顾问自己的会话处于 `danger-full-access` 时，才把程序内的 `pwsh` 换成 `bash`。普通子代理继续使用 `pwsh`。
+
+- 顾问创建时沿用主会话当时显式设置的沙箱模式，临时授权不继承。主会话之后切换权限，不会改变已创建顾问的权限。
+- 切换时同步调整工具白名单、SDK 声明和执行守卫。执行前重新检查当前权限，旧步骤持有的工具不能在权限收紧后启动 Git Bash。
+- 顾问不提供 `run_in_background`，也不把超时命令转为后台任务。主 Agent 的后台任务条件保持不变。
+
+沿用第 11 节的两条 Windows 验证命令。DSH `0.3.0-rc.4` 桌面版和 Web 版运行时均通过主 Agent 后台任务和顾问 PTC 两项集成测试。顾问用例覆盖工具列表过滤、实际前台命令、权限收紧时回退 `pwsh` 及卸载时恢复原白名单。

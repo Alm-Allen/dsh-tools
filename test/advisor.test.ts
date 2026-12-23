@@ -40,6 +40,7 @@ describe('advisor access', () => {
       assemble: async (_context: { agent: unknown }) => ({ tools: [{ name: 'write' }, { name: CONSULT_ADVISOR_TOOL_NAME }] }),
     }
     const dispose = installAdvisor({
+      logger: { warn: vi.fn() },
       get: (key: string) => key === 'agents' ? { list: () => agents } : undefined,
       on(event: string, listener: typeof created) {
         if (event === 'agent/created') created = listener
@@ -60,6 +61,20 @@ describe('advisor access', () => {
     expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME, agent: main } as never)).toBeUndefined()
     expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME } as never)).toBeTruthy()
     expect(isToolVisible(tool!, child)).toBe(false)
+    const advisor = makeAgent('advisor', { origin: 'subagent', agentPreset: 'dsh-tools-advisor' })
+    await created!({ agent: advisor })
+    expect(guard!({ name: 'run_code', agent: advisor } as never)).toBeUndefined()
+    expect(guard!({ name: 'read', agent: advisor } as never)).toBeTruthy()
+    const nestedCall = (name: string) => guard!({ name, agent: advisor, parent: { token: Symbol() } } as never)
+    expect(nestedCall('read')).toBeUndefined()
+    expect(nestedCall('apply_patch')).toBeUndefined()
+    for (const name of ['write', 'edit', 'run_code', 'consult_advisor', 'timeline_tasks', 'cua_run_code']) {
+      expect(nestedCall(name)).toBeTruthy()
+    }
+    const broken = makeAgent('broken', advisor.session.header)
+    broken.ctx.tools.restrict.mockImplementation(() => { throw new Error('mask rejected') })
+    await created!({ agent: broken })
+    expect(guard!({ name: 'run_code', agent: broken } as never)).toBeTruthy()
 
     const body = { sessionId: child.id, enabled: true, default: true }
     const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST', headers: { host: 'localhost' } })

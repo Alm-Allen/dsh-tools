@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { deriveEventMessage, SessionId } from '@deepseek-ai/dsh-session'
+import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import type { AdvisorFocus, AdvisorResult, AdvisorRoute, AdvisorUsage } from '../../shared/advisor-contracts.ts'
 import type { ProgressUpdateLanguage } from './language.ts'
-import { ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
+import { ADVISOR_OUTPUT_CONTRACT, ADVISOR_PTC_GUIDANCE, ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
 import type { AdvisorTranscriptProjection } from './transcript.ts'
 import { estimateAdvisorTokens, type AdvisorDelivery } from './compression.ts'
 import { textOfBlock } from '../quoted-message.ts'
@@ -14,15 +15,14 @@ export const ADVISOR_SUBAGENT_NAME = 'advisor'
 export const ADVISOR_SUBAGENT_LABEL = '顾问'
 export const ADVISOR_SUBAGENT_PRESET = 'dsh-tools-advisor'
 
-/** The tools the advisor preset actually loads; globally registered tools are not included. */
-export function advisorSubagentAllowedToolNames(platform: string = process.platform): readonly string[] {
-  return ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'apply_patch', platform === 'win32' ? 'pwsh' : 'bash']
+// run_code 是 PTC 根入口，DSH 禁止把它写入程序内工具的 allow 列表
+export function advisorSubagentAllowedToolNames(platform: string = process.platform, gitBash = false): readonly string[] {
+  const shell = platform === 'win32' && !gitBash ? 'pwsh' : 'bash'
+  return ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'apply_patch', shell]
 }
 
-/** Keep only the allowlist; globally included tools (for example cua_run_code) are own-scope leaks. */
 export function filterAdvisorSubagentTools<T extends { readonly name?: unknown }>(tools: readonly T[]): T[] {
-  const allowed = new Set<string>(advisorSubagentAllowedToolNames())
-  return tools.filter((tool) => typeof tool.name === 'string' && allowed.has(tool.name))
+  return tools.filter(tool => tool.name === RUN_CODE_NAME)
 }
 
 /**
@@ -36,12 +36,14 @@ export function advisorSubagentPresetDefinition() {
     id: ADVISOR_SUBAGENT_PRESET,
     order: 50,
     plugins: [
-      { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { complete: true, prefix: ADVISOR_SYSTEM_PROMPT } },
+      // complete 会丢弃原生 PTC 注册表生成的 SDK 和调用说明
+      { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: `${ADVISOR_SYSTEM_PROMPT}\n\n${ADVISOR_PTC_GUIDANCE}` } },
       { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: { read: true, readImage: true, write: false, edit: false, applyPatch: true } },
       { id: 'tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } },
-      { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { search: true, fetch: true } },
-      { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: process.platform === 'win32' },
-      { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh', disabled: process.platform !== 'win32' },
+      { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { search: true, fetch: true, searchTimeoutMs: 60000 } },
+      { id: 'tool-registry-ptc', name: '@deepseek-ai/dsh-tool-registry-ptc' },
+      { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: process.platform === 'win32', config: { enableRunInBackground: false } },
+      { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh', disabled: process.platform !== 'win32', config: { enableRunInBackground: false } },
       {
         id: 'compaction',
         name: 'cordis:group',

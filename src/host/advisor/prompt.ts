@@ -16,6 +16,12 @@ Rules:
 - Do not demand commits, branches, extra documentation, or other process the user did not request.
 - If the agent is on track, say so after the review.`
 
+export const ADVISOR_PTC_GUIDANCE = [
+  'Use `run_code` only when the quoted evidence is insufficient. When the next steps follow from the results, complete the review check in one program: search, read the matching lines with context, and `inspect` only the evidence needed for your decision.',
+  'Batch independent read-only calls with `Promise.all`; use `await` for dependent steps. Stop and reassess when the result changes the question. Do not repeat work already shown in the transcript.',
+  'Use only the declared `tools` bindings for I/O, never direct filesystem, process, or network APIs. For read-only commands use the shell in the current SDK: `tools.bash` takes Bash syntax and POSIX paths (Git Bash on Windows; pass a Windows path for workdir), `tools.pwsh` takes PowerShell syntax. Never request wider permissions.',
+].join(' ')
+
 /**
  * Appended after the projected transcript so the last instruction the advisor reads
  * defines the reply shape. Some models otherwise continue the main agent's progress

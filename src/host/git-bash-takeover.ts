@@ -6,6 +6,7 @@ import { ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-working-directory'
+import { useAdvisorGitBash } from './advisor/index.ts'
 import { ADVISOR_SUBAGENT_PRESET } from './advisor/subagent.ts'
 import { GitBashDetector } from './git-bash-detect.ts'
 import { createGitBashTool } from './git-bash-tool.ts'
@@ -66,6 +67,12 @@ export function isMainAgent(input: unknown): boolean {
     && (header?.delegationDepth ?? 0) === 0 && (agent.options?.subagentDepth ?? 0) === 0
 }
 
+function canUseGitBash(ctx: Context, agent: Agent): boolean {
+  const header = agent.session.header
+  const advisor = header.origin === 'subagent' && header.agentPreset === ADVISOR_SUBAGENT_PRESET
+  return (isMainAgent(agent) || advisor) && isFullAccess(ctx, agent)
+}
+
 export function isFullAccess(ctx: Context, agent: Agent): boolean {
   try {
     return ctx.sandboxPolicy.resolve({ session: agent.session }).mode === 'danger-full-access'
@@ -100,7 +107,7 @@ export function installGitBashTakeover(
   let jobs: JobRegistry | undefined
 
   const getJobs = (agent: Agent): JobRegistry | undefined => {
-    if (!jobs || disposed) return undefined
+    if (!jobs || disposed || !isMainAgent(agent)) return undefined
     // PTC 的 tools.get 只能看到 run_code，按原生任务控制器所在作用域判断，最终准入仍由 jobs.start 决定
     const chain = scopeChainOf(agent)
     for (const runtime of ctx.registry.values()) {
@@ -148,8 +155,12 @@ export function installGitBashTakeover(
     disposeRestriction(state)
     if (target === 'none') return
     try {
-      const deny = target === 'full' ? ['pwsh'] : ['bash']
-      state.dispose = state.agent.ctx.tools.restrict({ deny })
+      if (target === 'full' && !isMainAgent(state.agent)) {
+        state.dispose = useAdvisorGitBash(state.agent)
+      } else {
+        const deny = target === 'full' ? ['pwsh'] : ['bash']
+        state.dispose = state.agent.ctx.tools.restrict({ deny })
+      }
       state.applied = target
     } catch (error) {
       warn(`Git Bash 工具限制应用失败：${String(error)}`)
@@ -180,7 +191,7 @@ export function installGitBashTakeover(
       if (state.applied !== 'none' && (boundary || !isRunning(agent))) applyRestriction(state, 'none')
       return
     }
-    const target: RestrictionKind = isMainAgent(agent) && isFullAccess(ctx, agent) ? 'full' : 'restricted'
+    const target: RestrictionKind = canUseGitBash(ctx, agent) ? 'full' : 'restricted'
     if (!boundary && isRunning(agent)) return
     state.background = target === 'full' && getJobs(agent) !== undefined
     applyRestriction(state, target)
@@ -220,8 +231,8 @@ export function installGitBashTakeover(
     if (disposed || availablePath === undefined || registered === undefined) {
       throw new ToolContextUnavailableError('Git Bash is not available; use the built-in pwsh instead.')
     }
-    if (!isMainAgent(agent) || !isFullAccess(ctx, agent)) {
-      throw new ToolContextUnavailableError('Git Bash is available only to the main agent in danger-full-access mode; use pwsh instead.')
+    if (!canUseGitBash(ctx, agent) || (!isMainAgent(agent) && routing.get(agent)?.applied !== 'full')) {
+      throw new ToolContextUnavailableError('Git Bash is available only to the main agent or its advisor in danger-full-access mode; use pwsh instead.')
     }
     return availablePath
   }
