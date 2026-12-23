@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { NotificationRecord } from '../src/client/notifications/center.ts'
-import { buildQuestionReply, replyToPendingQuestion, type PendingQuestionSource } from '../src/client/notifications/question-replies.ts'
+import { buildQuestionReply, questionReplyDraft, replyToPendingQuestion, toggleQuestionOption, type PendingQuestionSource } from '../src/client/notifications/question-replies.ts'
 
 const question = { id: 'q1', question: '要一起发布吗？', detail: '确认后会立即继续', header: '发布确认', options: [{ label: '要' }, { label: '不要' }] }
 const record: NotificationRecord = {
@@ -32,5 +32,29 @@ describe('other-session question replies', () => {
     const plain: NotificationRecord = { id: 'x', source: 'turn', title: 't', message: 'm', createdAt: 1 }
     await expect(replyToPendingQuestion(stale, plain, '回复')).rejects.toThrow('没有可回复的提问')
   })
-})
 
+  it('选项支持单选/多选切换，单选的自由文本会替代已选选项', () => {
+    expect(toggleQuestionOption(question, [], '要')).toEqual(['要'])
+    expect(toggleQuestionOption(question, ['要'], '不要')).toEqual(['不要'])
+    expect(toggleQuestionOption(question, ['要'], '要')).toEqual([])
+    const multi = { ...question, multiSelect: true }
+    expect(toggleQuestionOption(multi, ['要'], '不要')).toEqual(['要', '不要'])
+    expect(toggleQuestionOption(multi, ['要', '不要'], '要')).toEqual(['不要'])
+    expect(questionReplyDraft(question, [], '  可以发布  ')).toEqual({ selected: [], custom: '可以发布' })
+    expect(questionReplyDraft(question, ['要'], '')).toEqual({ selected: ['要'] })
+    expect(questionReplyDraft(multi, ['要'], '补充')).toEqual({ selected: ['要'], custom: '补充' })
+  })
+
+  it('把选项选择与文本组成结构化答案批次并交给待回答对象', async () => {
+    expect(buildQuestionReply(record.bubble!.question!.questions, [
+      { selected: ['要'], custom: '' }, { selected: [] },
+    ])).toEqual({ answers: [{ id: 'q1', selected: ['要'] }, { id: 'q2', selected: [] }] })
+    expect(() => buildQuestionReply(record.bubble!.question!.questions, [{ selected: ['要'] }])).toThrow('答案数量与问题数量不一致')
+    const answer = vi.fn(async () => {})
+    const source: PendingQuestionSource = { getSnapshot: () => new Map([['b', { key: 'k', answer }]]) }
+    await replyToPendingQuestion(source, record, [{ selected: ['要'] }, { selected: [], custom: '补充' }])
+    expect(answer).toHaveBeenCalledWith({ answers: [
+      { id: 'q1', selected: ['要'] }, { id: 'q2', selected: [], custom: '补充' },
+    ] })
+  })
+})

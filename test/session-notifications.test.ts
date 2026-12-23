@@ -179,17 +179,24 @@ describe('跨会话和窗口通知', () => {
     expect(center.getSnapshot()).toHaveLength(0)
   })
 
-  it('其他会话的提问携带完整提问内容，当前会话仍只发普通提醒', () => {
+  it('其他会话的提问只进入内存气泡快照，不生成通知卡片，当前会话仍只发普通提醒', () => {
     const { center, pending, stop } = setup()
     pending.value.set('a', { key: 'qa', kind: 'question', questions: [{ id: 'q1', question: '当前会话的问题' }] })
     pending.value.set('b', { key: 'qb', kind: 'question', questions: [{ id: 'q2', question: '要一起发布吗？', detail: '确认后会继续', header: '发布确认', options: [{ label: '要' }, { label: '不要' }], multiSelect: false }] })
     pending.notify()
     const current = center.getSnapshot().find(item => item.message === 'a')
-    const other = center.getSnapshot().find(item => item.message === 'b')
+    expect(center.getSnapshot().map(item => item.message)).toEqual(['a'])
     expect(current?.bubble).toBeUndefined()
-    expect(other?.bubble).toEqual({ question: {
+    expect(center.getBubbleSnapshot()).toHaveLength(1)
+    expect(center.getBubbleSnapshot()[0]).toMatchObject({
+      id: 'pending:b:qb', source: 'pending', transient: true, title: 'question', message: 'b',
+      action: { type: 'open-session', sessionId: 'b' },
+    })
+    expect(center.getBubbleSnapshot()[0].bubble).toEqual({ question: {
       sessionId: 'b', key: 'qb', questions: [{ id: 'q2', question: '要一起发布吗？', detail: '确认后会继续', header: '发布确认', options: [{ label: '要' }, { label: '不要' }], multiSelect: false }],
     } })
+    pending.value.clear(); pending.notify()
+    expect(center.getBubbleSnapshot()).toEqual([])
     stop()
   })
 })

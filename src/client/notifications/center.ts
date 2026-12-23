@@ -66,8 +66,10 @@ export interface NotificationCenterOptions {
 
 export interface NotificationCenter {
   getSnapshot(): readonly NotificationRecord[]
+  getBubbleSnapshot(): readonly NotificationRecord[]
   subscribe(listener: () => void): () => void
   publish(...notifications: NotificationInput[]): boolean
+  publishBubble(...notifications: NotificationInput[]): boolean
   markRead(...ids: string[]): void
   dismiss(id: string): void
   replace(notification: NotificationInput): void
@@ -122,6 +124,7 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
   const limit = options.limit ?? DEFAULT_LIMIT
   const listenerSet = new Set<() => void>()
   let records: readonly NotificationRecord[] = []
+  let bubbles: readonly NotificationRecord[] = []
 
   if (options.storage !== undefined) {
     try {
@@ -156,13 +159,14 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 
   return {
     getSnapshot: () => records,
+    getBubbleSnapshot: () => bubbles,
     subscribe: (listener) => {
       listenerSet.add(listener)
       return () => { listenerSet.delete(listener) }
     },
     publish: (...notifications) => {
       if (notifications.length === 0) return false
-      const ids = new Set(records.map(record => record.id))
+      const ids = new Set([...records, ...bubbles].map(record => record.id))
       const added: NotificationRecord[] = []
       for (const notification of notifications) {
         if (ids.has(notification.id)) continue
@@ -176,14 +180,35 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
       update(next)
       return true
     },
+    publishBubble: (...notifications) => {
+      if (notifications.length === 0) return false
+      const ids = new Set([...records, ...bubbles].map(record => record.id))
+      const added: NotificationRecord[] = []
+      for (const notification of notifications) {
+        if (ids.has(notification.id)) continue
+        ids.add(notification.id)
+        added.push({ ...notification, createdAt: notification.createdAt ?? Date.now() })
+      }
+      if (added.length === 0) return false
+      const next = [...added.reverse(), ...bubbles].sort((left, right) => right.createdAt - left.createdAt).slice(0, limit)
+      if (next.length === bubbles.length && next.every((record, index) => record === bubbles[index])) return false
+      bubbles = next
+      for (const listener of listenerSet) listener()
+      return true
+    },
     markRead: (...ids) => {
       const selected = new Set(ids)
       if (!records.some(record => !record.read && selected.has(record.id))) return
       update(records.map(record => !record.read && selected.has(record.id) ? { ...record, read: true } : record))
     },
     dismiss: id => {
-      const next = records.filter(record => record.id !== id)
-      if (next.length !== records.length) update(next)
+      const nextRecords = records.filter(record => record.id !== id)
+      const nextBubbles = bubbles.filter(record => record.id !== id)
+      if (nextRecords.length === records.length && nextBubbles.length === bubbles.length) return
+      records = nextRecords
+      bubbles = nextBubbles
+      save()
+      for (const listener of listenerSet) listener()
     },
     replace: notification => {
       const index = records.findIndex(record => record.id === notification.id)

@@ -6,17 +6,18 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   ICON_REGULAR_STROKE: 1,
   Button: 'button',
   FishLogo: () => createElement('span', { 'data-mock-fish-logo': '' }),
+  IconCheckOutlineRegular: () => createElement('span', { 'data-mock-check': '' }),
   IconDownloadOutlineRegular: () => null,
   IconCloseOutlineRegular: () => null,
   Input: 'input',
   Menu: ({ anchor, children }: { anchor: ReactNode; children?: ReactNode }) =>
     createElement('div', { 'data-mock-menu': '' }, anchor, children),
-  Tooltip: ({ children }: { children: ReactNode }) => children,
+  Tooltip: ({ children, label }: { children: ReactNode; label?: string }) => createElement('span', { 'data-mock-tooltip': label ?? '' }, children),
   UserMessageBubble: ({ children, style }: { children?: ReactNode; style?: object }) => createElement('div', { style }, children),
 }))
 vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
 
-import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, sidebarWidthForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, isPendingUpdateNotification, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
+import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, sidebarWidthForAnchor, sidebarRightForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, isPendingUpdateNotification, isQuestionNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
@@ -161,13 +162,17 @@ describe('notification bell', () => {
     expect(NOTIFICATION_BUBBLE_TAIL_SELECTOR).toBe('[data-notification-bubble-tail]')
   })
 
-  it('只有常驻更新气泡有右上角关闭叉号，普通摘要气泡没有', () => {
+  it('常驻更新气泡和提问气泡有右上角关闭叉号，普通摘要气泡没有', () => {
     const persistent = { id: 'plugin-update:x@2', source: 'plugin-update', title: '插件更新', message: 'x', createdAt: 10, bubble: { persistent: true } }
     const pinned = { ...persistent, id: 'desktop-update:0.4.0', source: 'desktop-update', bubble: { persistent: true, pinned: true } }
     const ordinary = { ...persistent, bubble: undefined }
+    const question = { ...persistent, id: 'pending:b:k', source: 'pending', bubble: { question: { sessionId: 'b', key: 'k', questions: [{ id: 'q1', question: '继续吗？' }] } } }
     expect(notificationBubbleShowsClose(persistent)).toBe(true)
     expect(notificationBubbleShowsClose(pinned)).toBe(true)
     expect(notificationBubbleShowsClose(ordinary)).toBe(false)
+    expect(isQuestionNotificationBubble(question)).toBe(true)
+    expect(notificationBubbleShowsClose(question)).toBe(true)
+    expect(notificationBubbleTimeout(question, false)).toBeUndefined()
   })
 
   it('消息流 DSH 更新卡片横向排布，独立更新按钮在标题说明右侧且正文不再触发更新', () => {
@@ -241,12 +246,91 @@ describe('notification bell', () => {
     expect(after).not.toContain('data-plugin-notification-dot')
   })
 
-  it('摘要气泡最大宽度取左侧栏宽度的 120%，并受视口边距约束', () => {
+  it('摘要气泡宽度受侧栏 120%、右边界 130% 和视口边距约束', () => {
     expect(bubbleMaxWidthForSidebar(420, 1200)).toBe(504)
     expect(bubbleMaxWidthForSidebar(420, 500)).toBe(484)
     expect(bubbleMaxWidthForSidebar(1000, 1200)).toBe(1184)
-    const sidebar = { style: { width: '420px' }, getBoundingClientRect: () => ({ width: 420 }), parentElement: null }
+    expect(bubbleMaxWidthForSidebar(420, 1200, 300)).toBe(382)
+    expect(bubbleFrameLeft(380, 504, 1200, 420 * 1.3)).toBe(42)
+    expect(bubbleFrameLeft(380, 504, 1200, 420 * 1.3) + 504).toBe(546)
+    const sidebar = { style: { width: '420px' }, getBoundingClientRect: () => ({ width: 420, right: 420 }), parentElement: null }
     const container = { style: { width: '100%' }, getBoundingClientRect: () => ({ width: 999 }), parentElement: sidebar }
     expect(sidebarWidthForAnchor({ parentElement: container } as unknown as HTMLElement)).toBe(420)
+    expect(sidebarRightForAnchor({ parentElement: container } as unknown as HTMLElement)).toBe(420)
+  })
+
+  it('提问气泡渲染可选选项按钮，长描述单行省略并带完整 Tooltip', () => {
+    const description = '春天万物复苏，气温回暖，适合出门看花和踏青，也适合来一次很长的说明文字。'
+    const record = { id: 'pending:b:k', source: 'pending', title: '等待你回答', message: '会话 B', createdAt: 10,
+      action: { type: 'open-session' as const, sessionId: 'b' },
+      bubble: { question: { sessionId: 'b', key: 'k', questions: [{
+        id: 'q1', question: '你最喜欢哪个季节？', header: '随选一个',
+        options: [{ label: '春天', description }, { label: '夏天', description: '夏天阳光热烈' }],
+      }] } } }
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const html = renderToStaticMarkup(createElement(ArrivalBubble, {
+        anchor: {} as HTMLButtonElement, record, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
+        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
+      }))
+      expect(html).toContain('role="group"')
+      expect(html).toContain('aria-label="选项"')
+      expect(html).toContain('data-question-option="春天"')
+      expect(html).toContain('aria-pressed="false"')
+      expect(html).toContain('data-question-option-marker="number"')
+      expect(html).toContain('data-notification-bubble-close=""')
+      expect(html).toContain('aria-label="关闭气泡"')
+      const springStart = html.indexOf('data-question-option="春天"')
+      const springButton = html.slice(html.lastIndexOf('<button', springStart), html.indexOf('</button>', springStart))
+      expect(springButton).toContain('>1</span>')
+      expect(springButton).toContain('font-size:14px')
+      expect(springButton).toContain('variant="ghost"')
+      expect(html).toContain('data-question-option-description')
+      expect(html).toContain('text-overflow:ellipsis')
+      expect(html).toContain('data-mock-tooltip="' + description + '"')
+      const replyStart = html.indexOf('data-question-reply-input')
+      const replyForm = html.slice(html.lastIndexOf('<form', replyStart), html.indexOf('</form>', replyStart))
+      expect(replyForm).toContain('width:100%')
+      expect(replyForm).toContain('display:grid')
+      expect(replyForm).toContain('flex:1 1 0%')
+      expect(replyForm).toContain('min-width:0')
+      expect(replyForm).toContain('flex:none')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('提问气泡的多选选项使用复选框标记', () => {
+    const record = { id: 'pending:b:k', source: 'pending', title: '等待你回答', message: '会话 B', createdAt: 10,
+      action: { type: 'open-session' as const, sessionId: 'b' },
+      bubble: { question: { sessionId: 'b', key: 'k', questions: [{
+        id: 'q1', question: '你想带哪些东西？', multiSelect: true,
+        options: [{ label: '雨伞' }, { label: 'suncream', description: '防晒霜' }],
+      }] } } }
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const html = renderToStaticMarkup(createElement(ArrivalBubble, {
+        anchor: {} as HTMLButtonElement, record, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
+        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
+      }))
+      expect(html).toContain('data-question-option-marker="checkbox"')
+      expect(html).not.toContain('data-question-option-marker="number"')
+      expect(html).toContain('aria-pressed="false"')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('只有提问气泡时，铃铛不显示未读蓝点，也不展开通知中心卡片列表', () => {
+    const center = createNotificationCenter()
+    center.publishBubble({ id: 'pending:b:k', source: 'pending', title: '等待你回答', message: '会话 B', createdAt: 10, transient: true,
+      bubble: { question: { sessionId: 'b', key: 'k', questions: [{ id: 'q1', question: '继续吗？' }] } } })
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    expect(html).toContain('data-notifications="false"')
+    expect(html).not.toContain('data-plugin-notification-dot')
+    expect(html).not.toContain('data-plugin-notification-center')
+    expect(html).not.toContain('共 1 条通知')
   })
 })

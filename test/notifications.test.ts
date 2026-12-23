@@ -51,6 +51,29 @@ describe('notification center', () => {
     expect(after.map(record => record.id)).toEqual(['latest', 'incoming'])
   })
 
+  it('keeps bubble-only notices in a separate memory snapshot and never persists them', () => {
+    const storage = memoryStorage()
+    const center = createNotificationCenter({ storage })
+    const listener = vi.fn()
+    center.subscribe(listener)
+    const bubble = { id: 'pending:b:q', source: 'pending', title: '等待你回答', message: '会话 B', createdAt: 10, transient: true,
+      bubble: { question: { sessionId: 'b', key: 'q', questions: [{ id: 'q1', question: '要一起发布吗？' }] } } }
+
+    expect(center.publishBubble(bubble)).toBe(true)
+    expect(center.getSnapshot()).toEqual([])
+    expect(center.getBubbleSnapshot()).toEqual([bubble])
+    expect(storage.value).toBeNull()
+    expect(center.publishBubble(bubble)).toBe(false)
+    expect(center.publish({ ...bubble, id: 'same-id-card' })).toBe(true)
+    expect(center.getSnapshot().map(record => record.id)).toEqual(['same-id-card'])
+    expect(center.getBubbleSnapshot().map(record => record.id)).toEqual(['pending:b:q'])
+    expect(createNotificationCenter({ storage }).getBubbleSnapshot()).toEqual([])
+
+    center.dismiss(bubble.id)
+    expect(center.getBubbleSnapshot()).toEqual([])
+    expect(listener).toHaveBeenCalledTimes(3)
+  })
+
   it('restores valid records even with a malformed neighbor and applies the current limit', () => {
     const storage = memoryStorage()
     const first = { id: 'a', source: 'test', title: 'A', message: '', createdAt: 10 }

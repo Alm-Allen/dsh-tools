@@ -129,6 +129,7 @@ export function installSessionNotifications({ sessions, pending, remote, center,
       waiting.delete(sessionId)
     }
     const batch: NotificationInput[] = []
+    const bubbleBatch: NotificationInput[] = []
     for (const [sessionId, request] of requests) {
       if (!['question', 'plan-review', 'approval'].includes(request.kind)) continue
       const id = `pending:${sessionId}:${request.key}`
@@ -140,10 +141,11 @@ export function installSessionNotifications({ sessions, pending, remote, center,
       if (!notice.sent && enabled('interactionNotifications')) {
         const question = request.kind === 'question' && (row?.retainedBy.mainView ?? 0) === 0
           ? questionBubble(sessionId, request) : undefined
-        batch.push({
+        const record: NotificationInput = {
           id, source: 'pending', transient: true, title, message, action: { type: 'open-session', sessionId },
-          ...(question === undefined ? {} : { bubble: { question } }),
-        })
+        }
+        if (question === undefined) batch.push(record)
+        else bubbleBatch.push({ ...record, bubble: { question } })
         notice.sent = true
       }
       if (!notice.shown) {
@@ -152,6 +154,7 @@ export function installSessionNotifications({ sessions, pending, remote, center,
       }
     }
     center.publish(...batch)
+    center.publishBubble(...bubbleBatch)
   }
 
   const scanList = () => {

@@ -10,6 +10,11 @@ export interface PendingQuestionAnswer {
   readonly answers: readonly PendingQuestionAnswerItem[]
 }
 
+export interface QuestionReplyDraft {
+  readonly selected: readonly string[]
+  readonly custom?: string
+}
+
 export interface PendingQuestionValue {
   readonly key: string
   answer?(answer: PendingQuestionAnswer): Promise<void>
@@ -19,7 +24,30 @@ export interface PendingQuestionSource {
   getSnapshot(): ReadonlyMap<string, PendingQuestionValue>
 }
 
-export function buildQuestionReply(questions: readonly NotificationBubbleQuestionItem[], reply: string): PendingQuestionAnswer {
+export function toggleQuestionOption(question: NotificationBubbleQuestionItem, selected: readonly string[], label: string): readonly string[] {
+  if (question.multiSelect === true) {
+    return selected.includes(label) ? selected.filter(item => item !== label) : [...selected, label]
+  }
+  return selected.includes(label) ? [] : [label]
+}
+
+export function questionReplyDraft(question: NotificationBubbleQuestionItem, selected: readonly string[], reply: string): QuestionReplyDraft {
+  const text = reply.trim()
+  if (question.multiSelect !== true && text !== '') return { selected: [], custom: text }
+  return { selected: [...selected], ...(text === '' ? {} : { custom: text }) }
+}
+
+export function buildQuestionReply(questions: readonly NotificationBubbleQuestionItem[], reply: string | readonly QuestionReplyDraft[]): PendingQuestionAnswer {
+  if (typeof reply !== 'string') {
+    if (reply.length !== questions.length) throw new Error('答案数量与问题数量不一致')
+    return {
+      answers: questions.map((question, index) => {
+        const draft = reply[index] ?? { selected: [] }
+        const custom = draft.custom?.trim() ?? ''
+        return { id: question.id, selected: [...draft.selected], ...(custom === '' ? {} : { custom }) }
+      }),
+    }
+  }
   const text = reply.trim()
   if (text === '') throw new Error('回复内容不能为空')
   return {
@@ -34,7 +62,7 @@ export function buildQuestionReply(questions: readonly NotificationBubbleQuestio
 export async function replyToPendingQuestion(
   source: PendingQuestionSource,
   record: NotificationRecord,
-  reply: string,
+  reply: string | readonly QuestionReplyDraft[],
 ): Promise<void> {
   const question = record.bubble?.question
   if (question === undefined) throw new Error('这条通知没有可回复的提问')
@@ -44,4 +72,3 @@ export async function replyToPendingQuestion(
   }
   await pending.answer(buildQuestionReply(question.questions, reply))
 }
-

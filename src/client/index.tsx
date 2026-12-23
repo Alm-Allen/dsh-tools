@@ -21,7 +21,7 @@ import { createNotificationCenter, type NotificationRecord } from './notificatio
 import { dictionaries as notificationDicts, NS_NOTIFICATIONS, type NotificationLocaleKey } from './notifications/locales.ts'
 import { getDesktopUpdateBridge, installDesktopUpdateNotifications } from './notifications/desktop-updates.ts'
 import { hideOfficialDesktopUpdateButton } from './notifications/hide-desktop-update-button.ts'
-import { replyToPendingQuestion, type PendingQuestionSource } from './notifications/question-replies.ts'
+import { replyToPendingQuestion, type PendingQuestionSource, type QuestionReplyDraft } from './notifications/question-replies.ts'
 import { createPluginUpdateMonitor } from './plugin-updates/monitor.ts'
 import { createPluginUpdater, installPluginUpdateNotifications, type PluginManagerRemote } from './plugin-updates/notifications.ts'
 import { installSessionNotifications, type SessionNotificationSources } from './notifications/session-notifications.ts'
@@ -69,7 +69,7 @@ export function apply(ctx: ClientContext): void {
   const updatePlugin = createPluginUpdater(getRemote, notificationCenter, notificationText)
   const desktopUpdateBridge = getDesktopUpdateBridge()
   const openDesktopUpdate = (): void => { void desktopUpdateBridge?.open().catch(() => undefined) }
-  const answerQuestion = (record: NotificationRecord, reply: string): Promise<void> => {
+  const answerQuestion = (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]): Promise<void> => {
     const uiSession = ctx.get('uiSession')
     if (uiSession === undefined) return Promise.reject(new Error('会话界面尚未就绪'))
     return replyToPendingQuestion(uiSession.pendingInteractions as unknown as PendingQuestionSource, record, reply)
