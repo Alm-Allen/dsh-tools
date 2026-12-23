@@ -12,7 +12,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   UserMessageBubble: ({ children, style }: { children?: ReactNode; style?: object }) => createElement('div', { style }, children),
 }))
 
-import { NotificationBell, NOTIFICATION_BUBBLE_LIFETIME_MS, newestUnannouncedNotification } from '../src/client/notifications/NotificationBell.tsx'
+import { NotificationBell, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, bubbleLeftForAnchor, newestUnannouncedNotification } from '../src/client/notifications/NotificationBell.tsx'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
 
@@ -60,6 +60,11 @@ describe('notification bell', () => {
     expect(zh.notificationBubbleSummary.replace('{title}', record.title).replace('{message}', record.message)).toContain(record.title)
     expect(zh.notificationBubbleHint).toBe('点击查看详情')
     expect(NOTIFICATION_BUBBLE_LIFETIME_MS).toBe(4000)
+    expect(NOTIFICATION_BUBBLE_FONT_SIZE).toBe(14)
+    expect(bubbleLeftForAnchor(400, 360, 349, 1200)).toBe(51)
+    expect(bubbleLeftForAnchor(20, 300, 289, 1200)).toBe(-8)
+    expect(bubbleLeftForAnchor(1000, 360, 349, 1100)).toBe(651)
+    expect(bubbleLeftForAnchor(1100, 360, 349, 1100)).toBe(732)
   })
 
   it('最后一条已读后只去掉蓝点，已读记录仍可打开', () => {

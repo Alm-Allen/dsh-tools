@@ -44,7 +44,9 @@ const headerActionStyle: React.CSSProperties = {
 const liveStatusStyle: React.CSSProperties = {
   border: 0, clip: 'rect(0 0 0 0)', height: 1, margin: -1, overflow: 'hidden', padding: 0, position: 'absolute', whiteSpace: 'nowrap', width: 1,
 }
-const emptyBubbleTailTipInset = 11
+const bubbleTailTipRatio = 17 / 20
+export const NOTIFICATION_BUBBLE_FONT_SIZE = 14
+const bubbleTextStyle: React.CSSProperties = { boxSizing: 'border-box', fontSize: NOTIFICATION_BUBBLE_FONT_SIZE, lineHeight: '22px' }
 export const NOTIFICATION_BUBBLE_LIFETIME_MS = 4000
 
 export function newestUnannouncedNotification(
@@ -54,19 +56,32 @@ export function newestUnannouncedNotification(
   return notifications.find(record => !record.read && !announced.has(record.id))
 }
 
+export function bubbleLeftForAnchor(centerX: number, bubbleWidth: number, tipFromLeft: number, viewportWidth: number): number {
+  return Math.max(-8, Math.min(centerX - tipFromLeft, viewportWidth - bubbleWidth - 8))
+}
+
+function positionBubbleAbove(bubble: HTMLElement, anchor: HTMLButtonElement): void {
+  const anchorRect = anchor.getBoundingClientRect()
+  const bubbleRect = bubble.getBoundingClientRect()
+  const tail = bubble.querySelector('svg')
+  const tailRect = tail?.getBoundingClientRect()
+  // 以尾巴实际尖端而不是外框估值为锚，气泡因宽度或 padding 变化后仍对准铃铛中心
+  const tipFromLeft = tailRect === undefined
+    ? bubbleRect.width - 11
+    : tailRect.left - bubbleRect.left + tailRect.width * bubbleTailTipRatio
+  const width = Math.max(bubbleRect.width, bubble.scrollWidth)
+  const left = bubbleLeftForAnchor(anchorRect.left + anchorRect.width / 2, width, tipFromLeft, window.innerWidth)
+  bubble.style.left = `${left}px`
+  bubble.style.top = `${anchorRect.top - bubbleRect.height - 10}px`
+}
+
+
 function EmptyBubble({ anchor, text }: { anchor: HTMLButtonElement; text: string }): React.JSX.Element {
   const bubble = useRef<HTMLDivElement>(null)
   useClientLayoutEffect(() => {
     const el = bubble.current
     if (!el) return
-    const position = () => {
-      const rect = anchor.getBoundingClientRect()
-      const x = rect.left + rect.width / 2
-      // 尾巴尖端在气泡右缘内 11px，用尖端对齐铃铛中心而不是用气泡外框
-      const left = Math.max(-8, Math.min(x - el.offsetWidth + emptyBubbleTailTipInset, window.innerWidth - el.offsetWidth - 8))
-      el.style.left = `${left}px`
-      el.style.top = `${rect.top - el.offsetHeight - 10}px`
-    }
+    const position = () => positionBubbleAbove(el, anchor)
     position()
     window.addEventListener('resize', position)
     return () => {
@@ -75,7 +90,7 @@ function EmptyBubble({ anchor, text }: { anchor: HTMLButtonElement; text: string
   }, [anchor, text])
   return createPortal(<div ref={bubble} aria-hidden="true" data-notification-empty-bubble=""
     style={{ position: 'fixed', width: 'max-content', maxWidth: 'calc(100vw + 8px)', zIndex: 1100, pointerEvents: 'none' }}>
-    <UserMessageBubble style={{ position: 'relative' }}>
+    <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
       {text}
       <svg aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
     </UserMessageBubble>
@@ -92,13 +107,7 @@ function ArrivalBubble({ anchor, record, onOpen, t }: {
   useClientLayoutEffect(() => {
     const el = bubble.current
     if (!el) return
-    const position = () => {
-      const rect = anchor.getBoundingClientRect()
-      const x = rect.left + rect.width / 2
-      const left = Math.max(-8, Math.min(x - el.offsetWidth + emptyBubbleTailTipInset, window.innerWidth - el.offsetWidth - 8))
-      el.style.left = `${left}px`
-      el.style.top = `${rect.top - el.offsetHeight - 10}px`
-    }
+    const position = () => positionBubbleAbove(el, anchor)
     position()
     window.addEventListener('resize', position)
     return () => window.removeEventListener('resize', position)
@@ -114,13 +123,13 @@ function ArrivalBubble({ anchor, record, onOpen, t }: {
     style={{
       background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-xl)', color: 'inherit', cursor: 'pointer',
       font: 'inherit', padding: 0, pointerEvents: 'auto', position: 'fixed', textAlign: 'start',
-      width: 'max-content', maxWidth: 'min(360px, calc(100vw - 16px))', zIndex: 1100,
+      width: 'max-content', maxWidth: 'min(560px, calc(100vw - 16px))', zIndex: 1100,
     }}>
-    <UserMessageBubble style={{ position: 'relative' }}>
-      <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+    <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
+      <span style={{ display: 'block', overflowWrap: 'anywhere' }}>
         {t('notificationBubbleSummary', { title: record.title, message: record.message })}
       </span>
-      <span style={{ color: 'var(--dsw-alias-label-tertiary)', display: 'block', fontSize: 12, lineHeight: '18px' }}>
+      <span style={{ color: 'var(--dsw-alias-label-tertiary)', display: 'block' }}>
         {t('notificationBubbleHint')}
       </span>
       <svg aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
