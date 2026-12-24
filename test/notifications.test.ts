@@ -138,6 +138,35 @@ describe('notification center', () => {
     expect(restored.bubbleDismissed).toBe(true)
   })
 
+  it('已消费的气泡不入流，超时只归档指定气泡，打开列表不归档提问', () => {
+    const storage = memoryStorage()
+    const center = createNotificationCenter({ storage })
+    const turn = { id: 'one', source: 'turn', title: '完成', message: 'A', createdAt: 1 }
+    center.publishBubble(turn, { ...turn, id: 'two', createdAt: 2 }, { ...turn, id: 'three', createdAt: 3 },
+      { ...turn, id: 'ask', bubble: { question: { key: 'q', sessionId: 's', questions: [] } } })
+    center.dismiss('one')
+    center.archiveBubbles('one')
+    expect(storage.value).toBeNull()
+    center.archiveBubbles('two')
+    expect(center.getSnapshot().map(record => record.id)).toEqual(['two'])
+    center.archiveBubbles()
+    expect(center.getBubbleSnapshot().map(record => record.id)).toEqual(['ask'])
+    expect(createNotificationCenter({ storage }).getSnapshot().map(record => record.id)).toEqual(['three', 'two'])
+  })
+
+  it('普通通知不会挤掉旧的待更新记录，重载后仍不可清除', () => {
+    const storage = memoryStorage()
+    const center = createNotificationCenter({ storage, limit: 2 })
+    const turn = { id: 'one', source: 'turn', title: '完成', message: 'A', createdAt: 2 }
+    center.publish({ ...turn, id: 'update', createdAt: 1, source: 'plugin-update',
+      action: { type: 'open-plugin', packageName: 'a', update: { from: '1', to: '2' } } })
+    center.publish(turn, { ...turn, id: 'two', createdAt: 3 })
+    expect(center.getSnapshot().map(record => record.id)).toEqual(['two', 'update'])
+    const restored = createNotificationCenter({ storage, limit: 1 })
+    restored.clearAll()
+    expect(restored.getSnapshot().map(record => record.id)).toEqual(['update'])
+  })
+
   it('clearAll keeps pinned version update records and removes ordinary records', () => {
     const center = createNotificationCenter()
     center.publish(

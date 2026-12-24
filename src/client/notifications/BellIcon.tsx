@@ -42,20 +42,17 @@ export function BellIcon({ size = 18, ringOn, emptyPulse = 0 }: BellIconProps): 
       [0, 0], [.045, 6], [.12, -22], [.245, 21], [.37, -17],
       [.49, 14], [.61, -10], [.72, 7], [.83, -4], [.93, 2], [1, 0],
     ])
-    animations.current = [rocking, ringing]
-    if (empty) {
-      const stroke = '#ff0000'
-      // 首尾都保留原色会和红色混合出橙红过渡，先直接到纯红并一直保持到摇铃停放，最后才退回原色。
-      animations.current.push(
-        svg.current.animate([
-          { transform: 'scale(1)', stroke }, { offset: .18, transform: 'scale(1.38)', stroke },
-          { offset: .51, transform: 'scale(1.2)', stroke }, { offset: .76, transform: 'scale(1)', stroke },
-          { transform: 'scale(1)' },
-        ], { duration: 1180, easing: 'ease-out' }),
-        clapper.current.animate([{ stroke }, { offset: .18, stroke }, { offset: .51, stroke }, { offset: .76, stroke }, {}],
-          { duration: 1180, easing: 'ease-out' }),
-      )
-    }
+    const blue = document.body.hasAttribute('data-ds-dark-theme') ? '#719aff' : '#1949b8'
+    const stroke = empty ? '#ff0000' : blue
+    animations.current = [rocking, ringing,
+      svg.current.animate([
+        { transform: 'scale(1)', stroke }, { offset: .18, transform: 'scale(1.38)', stroke },
+        { offset: .51, transform: 'scale(1.2)', stroke }, { offset: .76, transform: 'scale(1)', stroke },
+        { transform: 'scale(1)' },
+      ], { duration: 1180, easing: 'ease-out' }),
+      clapper.current.animate([{ stroke }, { offset: .76, stroke }, {}],
+        { duration: 1180, easing: 'ease-out' }),
+    ]
   }, [ringOn, emptyPulse])
 
   return <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" overflow="visible" ref={svg}

@@ -1,4 +1,4 @@
-export const PLUGIN_UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000
+export const PLUGIN_UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000
 
 export interface PluginUpdateNotice {
   readonly name: string

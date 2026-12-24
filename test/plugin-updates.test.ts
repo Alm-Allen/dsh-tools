@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  PLUGIN_UPDATE_CHECK_INTERVAL_MS,
   createPluginUpdateMonitor,
   selectPluginUpdate,
   type PluginUpdateBundle,
@@ -32,6 +33,10 @@ describe('plugin update candidate', () => {
 
 describe('plugin update monitor', () => {
   afterEach(() => { vi.useRealTimers() })
+
+  it('默认每 10 分钟扫描一次插件更新', () => {
+    expect(PLUGIN_UPDATE_CHECK_INTERVAL_MS).toBe(10 * 60 * 1000)
+  })
 
   it('reports registry bundles with an eligible update and ignores other bundles', async () => {
     const bundles: readonly PluginUpdateBundle[] = [

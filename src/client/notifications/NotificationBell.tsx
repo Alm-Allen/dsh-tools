@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, IconCheckOutlineRegular, IconCloseOutlineRegular, Input, Menu, Tooltip, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckOutlineRegular, IconCloseOutlineRegular, Input, Menu, Toast, Tooltip, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives'
 import { observeUnreadCards } from './read-visibility.ts'
-import type { NotificationCenter, NotificationRecord } from './center.ts'
+import { isPendingUpdateNotification, isPinnedNotificationRecord, type NotificationCenter, type NotificationRecord } from './center.ts'
+import { DesktopUpdateProgress } from './DesktopUpdateProgress.tsx'
 import { BellIcon } from './BellIcon.tsx'
 import { NotificationItem } from './NotificationItem.tsx'
 import { desktopUpdateBubbleAction } from './desktop-updates.ts'
 import type { NotificationLocaleKey } from './locales.ts'
 import { questionReplyDraft, toggleQuestionOption, type QuestionReplyDraft } from './question-replies.ts'
+import { notificationActionButtonStyle, notificationBodyTextStyle, notificationMetaTextStyle, notificationMessageTextStyle, notificationPrimaryButtonProps, notificationSecondaryButtonProps, notificationTitleTextStyle } from './notification-styles.ts'
+import { pluginRestartReasonKey } from './notification-restart.ts'
 
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
@@ -15,8 +18,8 @@ export interface NotificationBellProps {
   readonly wide: boolean
   readonly center: NotificationCenter
   readonly openBundle: (packageName: string) => void
-  readonly openSession: (id: string) => void
-  readonly updatePlugin: (record: NotificationRecord) => Promise<void>
+  readonly openSession: (id: string) => boolean | void
+  readonly updatePlugin: (record: NotificationRecord, onBubbleUpdated?: (message: string) => void) => Promise<void>
   readonly openDesktopUpdate?: () => void
   readonly answerQuestion?: (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]) => Promise<void>
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
@@ -50,14 +53,14 @@ const liveStatusStyle: React.CSSProperties = {
 }
 const bubbleTailTipRatio = 17 / 20
 export const NOTIFICATION_BUBBLE_FONT_SIZE = 14
-const bubbleTextStyle: React.CSSProperties = { boxSizing: 'border-box', fontSize: NOTIFICATION_BUBBLE_FONT_SIZE, lineHeight: '22px' }
+const bubbleTextStyle: React.CSSProperties = { boxSizing: 'border-box', ...notificationBodyTextStyle, fontSize: NOTIFICATION_BUBBLE_FONT_SIZE }
 export const NOTIFICATION_BUBBLE_LIFETIME_MS = 5500
 export const NOTIFICATION_BUBBLE_COOLDOWN_MS = 1500
 export const NOTIFICATION_BUBBLE_TAIL_SELECTOR = '[data-notification-bubble-tail]'
-const bubbleTitleStyle: React.CSSProperties = { display: 'block', fontWeight: 600, overflowWrap: 'anywhere', paddingRight: 18 }
-const bubbleMessageStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-secondary)', display: 'block', overflowWrap: 'anywhere' }
-const bubbleMetaStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', display: 'block', fontSize: 12, lineHeight: '18px' }
-const bubbleQuestionStyle: React.CSSProperties = { display: 'block', fontSize: 15, fontWeight: 600, marginTop: 6, overflowWrap: 'anywhere', paddingRight: 18 }
+const bubbleTitleStyle: React.CSSProperties = { display: 'block', ...notificationTitleTextStyle, overflowWrap: 'anywhere', paddingRight: 18 }
+const bubbleMessageStyle: React.CSSProperties = { display: 'block', ...notificationMessageTextStyle }
+const bubbleMetaStyle: React.CSSProperties = { display: 'block', ...notificationMetaTextStyle }
+const bubbleQuestionStyle: React.CSSProperties = { display: 'block', ...notificationTitleTextStyle, marginTop: 6, overflowWrap: 'anywhere', paddingRight: 18 }
 const bubbleOptionListStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 2, marginTop: 8, width: '100%' }
 const bubbleOptionButtonStyle: React.CSSProperties = { alignItems: 'flex-start', display: 'flex', gap: 8, height: 'auto', justifyContent: 'flex-start', padding: '8px 8px', textAlign: 'start', whiteSpace: 'normal', width: '100%' }
 const bubbleOptionButtonSelectedStyle: React.CSSProperties = { background: 'var(--dsw-alias-interactive-bg-hover)', boxShadow: 'inset 0 0 0 0.5px var(--dsw-alias-border-l2)' }
@@ -132,17 +135,33 @@ export function notificationBubbleShowsClose(record: NotificationRecord): boolea
   return isPersistentNotificationBubble(record) || isQuestionNotificationBubble(record)
 }
 
-export function isPinnedNotificationBubble(record: NotificationRecord): boolean {
-  return record.bubble?.pinned === true
-}
-
 export function isArrivalBubbleSuppressed(record: NotificationRecord): boolean {
-  return !isPinnedNotificationBubble(record) && record.bubbleDismissed === true
+  return !isPinnedNotificationRecord(record) && record.bubbleDismissed === true
 }
 
-export function isPendingUpdateNotification(record: NotificationRecord): boolean {
-  if (record.source === 'desktop-update') return true
-  return record.source === 'plugin-update' && record.action?.type === 'open-plugin' && record.action.update !== undefined
+export function nextBubbleQueue(
+  queue: string[], notifications: readonly NotificationRecord[], fresh: readonly NotificationRecord[],
+  open: boolean, active: boolean,
+): string[] {
+  const eligible = new Map<string, NotificationRecord>()
+  for (const record of notifications) {
+    if (record.read || isArrivalBubbleSuppressed(record)) continue
+    if (open && !isQuestionNotificationBubble(record) && !isPinnedNotificationRecord(record)) continue
+    eligible.set(record.id, record)
+  }
+  const next = new Set(queue.filter(id => eligible.has(id)))
+  for (const record of fresh) {
+    if (open && !isQuestionNotificationBubble(record)) continue
+    if (eligible.has(record.id)) next.add(record.id)
+  }
+  const ids = [...next]
+  // 常驻更新不能挡住后续会话提醒，也不能在用户操作按钮时换掉气泡
+  const current = eligible.get(ids[0])
+  if (!active && current && isPendingUpdateNotification(current)) {
+    const index = ids.findIndex(id => eligible.get(id)?.action?.type === 'open-session')
+    if (index > 0) ids.unshift(...ids.splice(index, 1))
+  }
+  return ids.length === queue.length && ids.every((id, index) => id === queue[index]) ? queue : ids
 }
 
 export function notificationNeedsAttention(record: NotificationRecord): boolean {
@@ -230,9 +249,12 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   const firstQuestion = question?.questions[0]
   const questionOptions = firstQuestion?.options ?? []
   const pluginUpdate = record.action?.type === 'open-plugin' && record.action.update !== undefined ? record.action : undefined
+  const pluginRestart = record.action?.type === 'open-plugin' ? record.action.restart : undefined
   const desktopPhase = record.action?.type === 'desktop-update' ? record.action.phase : undefined
   const desktopActionLabel = desktopPhase === undefined ? undefined : desktopUpdateBubbleAction(desktopPhase, t)
-  const hasRichContent = question !== undefined || pluginUpdate !== undefined || desktopPhase !== undefined
+  const hasRichContent = question !== undefined || pluginUpdate !== undefined || pluginRestart !== undefined || desktopPhase !== undefined
+  const sessionLink = record.action?.type === 'open-session'
+  const hint = t(sessionLink ? 'openSession' : 'notificationBubbleHint')
   const showClose = notificationBubbleShowsClose(record)
   useClientLayoutEffect(() => {
     const el = bubble.current
@@ -241,8 +263,8 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     position()
     window.addEventListener('resize', position)
     return () => window.removeEventListener('resize', position)
-  }, [anchor, record])
-  useEffect(() => { onActivityChange(hovered || focused) }, [hovered, focused, onActivityChange])
+  }, [anchor, record, maxWidth, replyFailed, updating])
+  useEffect(() => { onActivityChange(hovered || focused || updating) }, [hovered, focused, updating, onActivityChange])
   useEffect(() => () => { onActivityChange(false) }, [onActivityChange])
   const submitQuestionReply = async (): Promise<void> => {
     if (replying || answerQuestion === undefined || question === undefined || firstQuestion === undefined) return
@@ -254,8 +276,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
         ? questionReplyDraft(firstQuestion, selectedOptions, reply)
         : { selected: [] })
       await answerQuestion(record, answers)
-      setReply('')
-      setSelectedOptions([])
+      onClose()
     } catch {
       setReplyFailed(true)
     } finally {
@@ -263,8 +284,8 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     }
   }
   return createPortal(<div ref={bubble} role={hasRichContent ? 'dialog' : 'button'} tabIndex={hasRichContent ? -1 : 0} data-notification-arrival-bubble=""
-    aria-label={`${t('notificationBubbleSummary', { title: record.title, message: record.message })} ${t('notificationBubbleHint')}`}
-    aria-haspopup={hasRichContent ? undefined : 'menu'} onClick={hasRichContent ? undefined : onOpen}
+    aria-label={hasRichContent ? record.title : `${t('notificationBubbleSummary', { title: record.title, message: record.message })} ${hint}`}
+    aria-haspopup={hasRichContent || sessionLink ? undefined : 'menu'} onClick={hasRichContent ? undefined : onOpen}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     onFocusCapture={() => setFocused(true)} onBlurCapture={event => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
@@ -292,30 +313,35 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
           {t('notificationBubbleSummary', { title: record.title, message: record.message })}
         </span>
         <span style={{ color: 'var(--dsw-alias-label-tertiary)', display: 'block', paddingRight: 18 }}>
-          {t('notificationBubbleHint')}
+          {hint}
         </span>
       </>}
       {hasRichContent && question === undefined && <>
         <span style={bubbleTitleStyle}>{record.title}</span>
         <div style={bubbleUpdateRowStyle} data-notification-update-bubble-row="">
-          <span style={bubbleUpdateMessageStyle}>{record.message}</span>
+          <span style={bubbleUpdateMessageStyle}>{record.message}<DesktopUpdateProgress record={record} />
+            {pluginRestart !== undefined && <span data-notification-restart-reason="" style={{ display: 'block', ...notificationMetaTextStyle }}>{t(pluginRestartReasonKey(pluginRestart.reason))}</span>}
+          </span>
         {pluginUpdate !== undefined && <div style={bubbleUpdateActionStyle}>
-          <Button size="sm" variant="primary" disabled={updating} onClick={event => {
+          <Button {...notificationPrimaryButtonProps} disabled={updating} onClick={event => {
             event.stopPropagation()
             if (updating) return
             setUpdating(true)
             void updatePlugin(record).finally(() => setUpdating(false))
-          }}>{t(updating ? 'updating' : 'confirmUpdate')}</Button>
+          }}>{t(updating ? 'updating' : 'update')}</Button>
         </div>}
         {desktopActionLabel !== undefined && openDesktopUpdate !== undefined && <div style={bubbleUpdateActionStyle}>
-          <Button size="sm" variant="primary" onClick={event => { event.stopPropagation(); openDesktopUpdate() }}>
+          <Button {...notificationPrimaryButtonProps} onClick={event => { event.stopPropagation(); openDesktopUpdate() }}>
             {desktopActionLabel}
           </Button>
         </div>}
         </div>
       </>}
       {question !== undefined && firstQuestion !== undefined && <>
-        <span style={bubbleMetaStyle}>{t('questionBubbleOrigin', { name: record.message })}</span>
+        <div style={{ ...bubbleUpdateRowStyle, paddingRight: 20, boxSizing: 'border-box' }}>
+          <span style={{ ...bubbleMetaStyle, flex: 1, overflowWrap: 'anywhere' }}>{t('questionBubbleOrigin', { name: record.message })}</span>
+          {sessionLink && <Button {...notificationSecondaryButtonProps} disabled={replying} onClick={onOpen}>{hint}</Button>}
+        </div>
         {firstQuestion.header !== undefined && <span style={bubbleMetaStyle}>{firstQuestion.header}</span>}
         <span style={bubbleQuestionStyle}>{firstQuestion.question}</span>
         {firstQuestion.detail !== undefined && <span style={bubbleMessageStyle}>{firstQuestion.detail}</span>}
@@ -327,8 +353,8 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
                 <span style={{ ...bubbleOptionCheckboxBoxStyle, ...(selected ? bubbleOptionCheckboxCheckedStyle : {}) }}>{selected && <IconCheckOutlineRegular size={12} />}</span>
               </span>
               : <span aria-hidden="true" data-question-option-marker="number" style={bubbleOptionMarkerStyle}>{optionIndex + 1}</span>
-            const optionButton = <Button key={option.label} size="sm" variant="ghost"
-              aria-pressed={selected} data-question-option={option.label} style={{ ...bubbleOptionButtonStyle, ...(selected ? bubbleOptionButtonSelectedStyle : {}) }}
+            const optionButton = <Button key={option.label} size="sm" variant="outline"
+              aria-pressed={selected} data-question-option={option.label} style={{ ...notificationActionButtonStyle, ...bubbleOptionButtonStyle, ...(selected ? bubbleOptionButtonSelectedStyle : {}) }}
               onClick={event => {
                 event.stopPropagation()
                 setReplyFailed(false)
@@ -356,7 +382,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
             }} disabled={replying}
               placeholder={t('questionBubblePlaceholder')} aria-label={t('questionBubblePlaceholder')} />
           </span>
-          <Button type="submit" size="sm" variant="primary" style={bubbleReplyButtonStyle} disabled={replying || (reply.trim() === '' && selectedOptions.length === 0)}>
+          <Button {...notificationPrimaryButtonProps} type="submit" style={{ ...notificationPrimaryButtonProps.style, ...bubbleReplyButtonStyle }} disabled={replying || (reply.trim() === '' && selectedOptions.length === 0)}>
             {t(replying ? 'questionBubbleSending' : 'questionBubbleSend')}
           </Button>
         </form>
@@ -372,8 +398,8 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   const bubbleNotifications = useSyncExternalStore(center.subscribe, center.getBubbleSnapshot, center.getBubbleSnapshot)
   const allNotifications = useMemo(() => [...notifications, ...bubbleNotifications].sort((left, right) => right.createdAt - left.createdAt), [notifications, bubbleNotifications])
   const [open, setOpen] = useState(false)
+  const [feedback, setFeedback] = useState<string>()
   const [emptyPulse, setEmptyPulse] = useState(0)
-  const [arrivalBubbleId, setArrivalBubbleId] = useState<string | null>(null)
   const [arrivalQueue, setArrivalQueue] = useState<string[]>([])
   const [bubbleActive, setBubbleActive] = useState(false)
   const [stream, setStream] = useState<HTMLDivElement | null>(null)
@@ -381,82 +407,59 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   const [bubbleWidthLimit, setBubbleWidthLimit] = useState<number | null>(null)
   const bellRef = useRef<HTMLButtonElement>(null)
   const [placement, setPlacement] = useState({ top: 12, right: 6 })
-  const arrivalBubble = arrivalBubbleId === null ? null : allNotifications.find(record => record.id === arrivalBubbleId) ?? null
+  const arrivalBubble = allNotifications.find(record => record.id === arrivalQueue[0]) ?? null
   const onClose = useCallback(() => { setOpen(false) }, [])
+  const goToSession = useCallback((id: string): boolean => {
+    try {
+      if (openSession(id) !== false) return true
+    } catch { /* 会话可能在通知展示期间被移除 */ }
+    setFeedback(t('openSessionFailed'))
+    return false
+  }, [openSession, t])
   const onActivate = useCallback((record: NotificationRecord): void => {
     const action = record.action
     if (!action) return
     setOpen(false)
-    if (action.type === 'open-session') openSession(action.sessionId)
+    if (action.type === 'open-session') goToSession(action.sessionId)
     else if (action.type === 'open-plugin') openBundle(action.packageName)
     else openDesktopUpdate?.()
-  }, [openBundle, openSession, openDesktopUpdate])
-  const hasNotifications = notifications.length > 0
-  const unread = notifications.filter(notificationNeedsAttention)
-  const announced = useRef(initiallyAnnouncedNotificationIds(allNotifications))
+  }, [openBundle, goToSession, openDesktopUpdate])
+  const hasNotifications = notifications.length > 0 || bubbleNotifications.some(record => !isQuestionNotificationBubble(record))
+  const unread = allNotifications.filter(record => !isQuestionNotificationBubble(record) && notificationNeedsAttention(record))
+  const announced = useRef(initiallyAnnouncedNotificationIds(notifications))
   const newestArrival = newestUnannouncedNotification(allNotifications, announced.current)
   const label = unread.length ? t('bellWithNotifications', { count: String(unread.length) }) : t('bell')
   const showEmpty = !hasNotifications && bubbleNotifications.length === 0 && emptyPulse > 0
   const announcement = showEmpty ? t('empty') : newestArrival
-    ? t('notificationAnnouncement', { title: newestArrival.title, count: String(unread.length + bubbleNotifications.length) }) : ''
+    ? t('notificationAnnouncement', { title: newestArrival.title, count: String(allNotifications.length) }) : ''
   useEffect(() => {
-    const current = new Set(allNotifications.map(record => record.id))
-    const fresh = allNotifications.filter(record => !record.read
-      && !isArrivalBubbleSuppressed(record) && !announced.current.has(record.id))
-    for (const id of announced.current) if (!current.has(id)) announced.current.delete(id)
-    for (const id of current) announced.current.add(id)
-    if (fresh.length === 0 || open) return
-    setArrivalQueue(queue => {
-      const queued = new Set(queue)
-      if (arrivalBubbleId !== null) queued.add(arrivalBubbleId)
-      return [...queue, ...fresh.filter(record => !queued.has(record.id)).map(record => record.id)]
-    })
-  }, [allNotifications, open, arrivalBubbleId])
+    if (open) center.archiveBubbles()
+  }, [open, center, bubbleNotifications])
   useEffect(() => {
-    if (arrivalBubbleId !== null || arrivalQueue.length === 0 || open) return
-    const [next, ...rest] = arrivalQueue
-    setArrivalQueue(rest)
-    const record = allNotifications.find(candidate => candidate.id === next)
-    if (record === undefined) return
-    if (record.read) return
-    if (!isPinnedNotificationBubble(record) && record.bubbleDismissed === true) return
-    setArrivalBubbleId(next)
-    setBubbleActive(false)
-  }, [arrivalBubbleId, arrivalQueue, open, allNotifications])
+    const fresh = allNotifications.filter(record => !announced.current.has(record.id))
+    announced.current = new Set(allNotifications.map(record => record.id))
+    setArrivalQueue(queue => nextBubbleQueue(queue, allNotifications, fresh, open, bubbleActive))
+  }, [allNotifications, open, bubbleActive])
   useEffect(() => {
-    if (arrivalBubbleId === null || arrivalBubble === null) return
+    if (open || !arrivalBubble) return
     const timeout = notificationBubbleTimeout(arrivalBubble, bubbleActive)
     if (timeout === undefined) return
     const timer = setTimeout(() => {
-      setArrivalBubbleId(current => current === arrivalBubbleId ? null : current)
+      center.archiveBubbles(arrivalBubble.id)
+      setArrivalQueue(queue => queue.filter(id => id !== arrivalBubble.id))
     }, timeout)
     return () => clearTimeout(timer)
-  }, [arrivalBubbleId, arrivalBubble, bubbleActive])
-  useEffect(() => {
-    const present = new Set(allNotifications.map(record => record.id))
-    setArrivalQueue(queue => queue.every(id => present.has(id)) ? queue : queue.filter(id => present.has(id)))
-    const current = arrivalBubbleId === null ? undefined : allNotifications.find(record => record.id === arrivalBubbleId)
-    if (arrivalBubbleId !== null && (current === undefined || current.read || current.bubbleDismissed === true)) {
-      setArrivalBubbleId(null)
-      setBubbleActive(false)
-    }
-  }, [allNotifications, arrivalBubbleId])
+  }, [open, arrivalBubble, bubbleActive, center])
   const onBubbleActivityChange = useCallback((active: boolean) => { setBubbleActive(active) }, [])
   const onBubbleClose = useCallback((record: NotificationRecord): void => {
-    setArrivalBubbleId(current => current === record.id ? null : current)
+    setArrivalQueue(queue => queue.filter(id => id !== record.id))
     setBubbleActive(false)
     if (isQuestionNotificationBubble(record)) center.dismiss(record.id)
-    else if (record.bubble?.persistent === true && record.bubbleDismissed !== true) center.replace({ ...record, bubbleDismissed: true })
+    else if (record.bubble?.persistent && !isPinnedNotificationRecord(record)) center.replace({ ...record, bubbleDismissed: true })
   }, [center])
   const onBellClick = () => {
     if (hasNotifications) {
-      const keepBubble = arrivalBubble !== null && (isPinnedNotificationBubble(arrivalBubble) || isQuestionNotificationBubble(arrivalBubble))
-      if (!keepBubble) setArrivalBubbleId(null)
-      setArrivalQueue(queue => queue.filter(id => {
-        const record = allNotifications.find(candidate => candidate.id === id)
-        return record !== undefined && (isPinnedNotificationBubble(record) || isQuestionNotificationBubble(record))
-      }))
-      if (!keepBubble) setBubbleActive(false)
+      center.archiveBubbles()
       setOpen(value => !value)
     } else if (bubbleNotifications.length === 0) setEmptyPulse(value => value + 1)
   }
@@ -467,9 +470,11 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     const timer = setTimeout(() => setEmptyPulse(0), 2000)
     return () => clearTimeout(timer)
   }, [hasNotifications, emptyPulse])
+  // 下载进度会频繁刷新同一张卡片，不能每次都重置半秒的已读计时。
+  const unreadCardIds = notifications.filter(record => !record.read).map(record => record.id).join('\0')
   useEffect(() => {
-    if (open && stream && unread.length) return observeUnreadCards(stream, center)
-  }, [open, stream, center, notifications])
+    if (open && stream && unreadCardIds) return observeUnreadCards(stream, center)
+  }, [open, stream, center, unreadCardIds])
 
   const onClearAll = (): void => {
     center.clearAll()
@@ -556,9 +561,14 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
       </div>}
     </Menu>
     {arrivalBubble !== null && !open && bellRef.current && <ArrivalBubble key={arrivalBubble.id}
-      anchor={bellRef.current} record={arrivalBubble} maxWidth={bubbleWidthLimit ?? undefined} t={t} updatePlugin={updatePlugin} openDesktopUpdate={openDesktopUpdate} answerQuestion={answerQuestion}
+      anchor={bellRef.current} record={arrivalBubble} maxWidth={bubbleWidthLimit ?? undefined} t={t}
+      updatePlugin={record => updatePlugin(record, setFeedback)} openDesktopUpdate={openDesktopUpdate} answerQuestion={answerQuestion}
       onActivityChange={onBubbleActivityChange} onClose={() => onBubbleClose(arrivalBubble)}
-      onOpen={() => { setArrivalBubbleId(null); setArrivalQueue([]); setBubbleActive(false); if (hasNotifications) setOpen(true) }} />}
+      onOpen={() => {
+        if (arrivalBubble.action?.type !== 'open-session') return onBellClick()
+        if (goToSession(arrivalBubble.action.sessionId)) center.dismiss(arrivalBubble.id)
+      }} />}
+    {feedback && <Toast key={feedback} text={feedback} onDone={() => setFeedback(undefined)} />}
     {showEmpty && bellRef.current && <EmptyBubble key={emptyPulse} anchor={bellRef.current} text={t('empty')} maxWidth={bubbleWidthLimit ?? undefined} />}
   </div>
 }

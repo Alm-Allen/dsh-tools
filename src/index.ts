@@ -61,8 +61,8 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('覆盖各预设的 DSH 自动上下文压缩设置；默认关闭，仍可使用 /compact 手动压缩。'),
   windowNotifications: z.union([z.const('off'), z.const('unfocused'), z.const('always')]).default('always').volatile()
     .description('会话等待操作或任务结束时显示系统通知。'),
-  turnNotifications: z.boolean().default(true).volatile().description('当前会话和后台会话完成、出错或中断时，都在铃铛中提醒。'),
-  interactionNotifications: z.boolean().default(true).volatile().description('任一会话等待回答、审批或确认计划时，在铃铛中提醒，处理后自动移除。'),
+  turnNotifications: z.boolean().default(true).volatile().description('其他会话完成、出错或中断时，在铃铛中提醒。'),
+  interactionNotifications: z.boolean().default(true).volatile().description('其他会话等待回答、审批或确认计划时，在铃铛中提醒，处理后自动移除。'),
   hidePluginReadme: z.boolean().default(true).volatile()
     .description('在插件管理页隐藏所有插件的 README / 详细介绍；默认开启。'),
   advisorFeatureEnabled: z.boolean().default(true).volatile()

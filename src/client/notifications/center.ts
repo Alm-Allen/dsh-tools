@@ -1,7 +1,15 @@
 export type NotificationAction =
-  | { readonly type: 'open-plugin'; readonly packageName: string; readonly update?: { from: string; to: string } }
+  | { readonly type: 'open-plugin'; readonly packageName: string; readonly update?: { from: string; to: string }; readonly restart?: PluginRestartState }
   | { readonly type: 'open-session'; readonly sessionId: string }
-  | { readonly type: 'desktop-update'; readonly phase: DesktopUpdateNotificationPhase }
+  | { readonly type: 'desktop-update'; readonly phase: DesktopUpdateNotificationPhase; readonly percent?: number }
+
+export const PLUGIN_RESTART_REASONS = ['no-hmr', 'package-moved', 'host-module', 'unmanaged-plugin', 'module-comparison'] as const
+export type PluginRestartReason = typeof PLUGIN_RESTART_REASONS[number]
+
+export interface PluginRestartState {
+  readonly version: string
+  readonly reason?: PluginRestartReason
+}
 
 export const DESKTOP_UPDATE_NOTIFICATION_PHASES = ['available', 'downloading', 'verifying', 'installing', 'ready', 'error'] as const
 export type DesktopUpdateNotificationPhase = typeof DESKTOP_UPDATE_NOTIFICATION_PHASES[number]
@@ -49,8 +57,26 @@ export interface NotificationInput extends Omit<NotificationRecord, 'createdAt'>
   readonly createdAt?: number
 }
 
+export function isPendingUpdateNotification(record: NotificationRecord): boolean {
+  if (record.source === 'desktop-update') return true
+  return record.source === 'plugin-update' && record.action?.type === 'open-plugin'
+    && (record.action.update !== undefined || record.action.restart !== undefined)
+}
+
+export function isRestartRequiredNotification(record: NotificationRecord): boolean {
+  return record.source === 'plugin-update' && record.action?.type === 'open-plugin' && record.action.restart !== undefined
+}
+
 export function isPinnedNotificationRecord(record: NotificationRecord): boolean {
-  return record.bubble?.pinned === true
+  return record.bubble?.pinned === true || isPendingUpdateNotification(record)
+}
+
+function limitRecords(records: NotificationRecord[], limit: number): NotificationRecord[] {
+  records.sort((left, right) => right.createdAt - left.createdAt)
+  if (records.length <= limit) return records
+  // 普通消息挤满列表时，优先保留仍需操作的更新
+  let slots = limit - records.filter(isPinnedNotificationRecord).length
+  return records.filter(record => isPinnedNotificationRecord(record) || slots-- > 0).slice(0, limit)
 }
 
 export interface NotificationStorage {
@@ -70,6 +96,7 @@ export interface NotificationCenter {
   subscribe(listener: () => void): () => void
   publish(...notifications: NotificationInput[]): boolean
   publishBubble(...notifications: NotificationInput[]): boolean
+  archiveBubbles(id?: string): void
   markRead(...ids: string[]): void
   dismiss(id: string): void
   replace(notification: NotificationInput): void
@@ -93,14 +120,19 @@ function isNotificationRecord(value: unknown): value is NotificationRecord {
   const action = record.action as Record<string, unknown>
   if (action.type === 'open-session') return typeof action.sessionId === 'string'
   if (action.type === 'desktop-update') {
-    return typeof action.phase === 'string'
+    return (action.percent === undefined || (typeof action.percent === 'number' && Number.isFinite(action.percent)))
+      && typeof action.phase === 'string'
       && (DESKTOP_UPDATE_NOTIFICATION_PHASES as readonly string[]).includes(action.phase)
   }
   if (action.type !== 'open-plugin' || typeof action.packageName !== 'string') return false
-  if (action.update === undefined) return true
-  return typeof action.update === 'object' && action.update !== null
-    && 'from' in action.update && typeof action.update.from === 'string'
-    && 'to' in action.update && typeof action.update.to === 'string'
+  if (action.update !== undefined && (typeof action.update !== 'object' || action.update === null
+    || !('from' in action.update) || typeof action.update.from !== 'string'
+    || !('to' in action.update) || typeof action.update.to !== 'string')) return false
+  if (action.restart === undefined) return true
+  if (typeof action.restart !== 'object' || action.restart === null || !('version' in action.restart) || typeof action.restart.version !== 'string') return false
+  const restart = action.restart as Record<string, unknown>
+  if (restart.reason === undefined) return true
+  return typeof restart.reason === 'string' && (PLUGIN_RESTART_REASONS as readonly string[]).includes(restart.reason)
 }
 
 function isNotificationBubble(value: unknown): value is NotificationBubble {
@@ -136,7 +168,7 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
           for (const record of parsed) {
             if (isNotificationRecord(record) && !unique.has(record.id)) unique.set(record.id, record)
           }
-          records = [...unique.values()].sort((left, right) => right.createdAt - left.createdAt).slice(0, limit)
+          records = limitRecords([...unique.values()], limit)
         }
       }
     } catch {
@@ -151,10 +183,33 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
     } catch { /* browser storage may be unavailable */ }
   }
 
-  const update = (next: readonly NotificationRecord[]): void => {
-    records = next
-    save()
+  const update = (next: readonly NotificationRecord[], nextBubbles = bubbles): void => {
+    if (next === records && nextBubbles === bubbles) return
+    if (next !== records) {
+      records = next
+      save()
+    }
+    bubbles = nextBubbles
     for (const listener of listenerSet) listener()
+  }
+
+  const publish = (notifications: NotificationInput[], bubbleOnly: boolean): boolean => {
+    if (notifications.length === 0) return false
+    const ids = new Set([...records, ...bubbles].map(record => record.id))
+    const added: NotificationRecord[] = []
+    for (const notification of notifications) {
+      if (ids.has(notification.id)) continue
+      ids.add(notification.id)
+      added.push({ ...notification, createdAt: notification.createdAt ?? Date.now() })
+    }
+    if (!added.length) return false
+    // 同一毫秒内后投递的排在前面，与逐条发布一致
+    const previous = bubbleOnly ? bubbles : records
+    const next = limitRecords([...added.reverse(), ...previous], limit)
+    if (next.length === previous.length && next.every((record, index) => record === previous[index])) return false
+    if (bubbleOnly) update(records, next)
+    else update(next)
+    return true
   }
 
   return {
@@ -164,37 +219,13 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
       listenerSet.add(listener)
       return () => { listenerSet.delete(listener) }
     },
-    publish: (...notifications) => {
-      if (notifications.length === 0) return false
-      const ids = new Set([...records, ...bubbles].map(record => record.id))
-      const added: NotificationRecord[] = []
-      for (const notification of notifications) {
-        if (ids.has(notification.id)) continue
-        ids.add(notification.id)
-        added.push({ ...notification, createdAt: notification.createdAt ?? Date.now() })
-      }
-      if (added.length === 0) return false
-      // 同一毫秒内后投递的排在前面，与逐条发布一致
-      const next = [...added.reverse(), ...records].sort((left, right) => right.createdAt - left.createdAt).slice(0, limit)
-      if (next.length === records.length && next.every((record, index) => record === records[index])) return false
-      update(next)
-      return true
-    },
-    publishBubble: (...notifications) => {
-      if (notifications.length === 0) return false
-      const ids = new Set([...records, ...bubbles].map(record => record.id))
-      const added: NotificationRecord[] = []
-      for (const notification of notifications) {
-        if (ids.has(notification.id)) continue
-        ids.add(notification.id)
-        added.push({ ...notification, createdAt: notification.createdAt ?? Date.now() })
-      }
-      if (added.length === 0) return false
-      const next = [...added.reverse(), ...bubbles].sort((left, right) => right.createdAt - left.createdAt).slice(0, limit)
-      if (next.length === bubbles.length && next.every((record, index) => record === bubbles[index])) return false
-      bubbles = next
-      for (const listener of listenerSet) listener()
-      return true
+    publish: (...notifications) => publish(notifications, false),
+    publishBubble: (...notifications) => publish(notifications, true),
+    archiveBubbles: id => {
+      const pending = bubbles.filter(record => !record.bubble?.question && (id === undefined || record.id === id))
+      if (!pending.length) return
+      const archived = new Set(pending)
+      update(limitRecords([...pending, ...records], limit), bubbles.filter(record => !archived.has(record)))
     },
     markRead: (...ids) => {
       const selected = new Set(ids)
@@ -204,11 +235,7 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
     dismiss: id => {
       const nextRecords = records.filter(record => record.id !== id)
       const nextBubbles = bubbles.filter(record => record.id !== id)
-      if (nextRecords.length === records.length && nextBubbles.length === bubbles.length) return
-      records = nextRecords
-      bubbles = nextBubbles
-      save()
-      for (const listener of listenerSet) listener()
+      update(nextRecords.length === records.length ? records : nextRecords, nextBubbles.length === bubbles.length ? bubbles : nextBubbles)
     },
     replace: notification => {
       const index = records.findIndex(record => record.id === notification.id)
@@ -219,8 +246,9 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
       update(next)
     },
     clearAll: () => {
-      const next = records.filter(record => isPinnedNotificationRecord(record))
-      if (next.length !== records.length) update(next)
+      const next = records.filter(isPinnedNotificationRecord)
+      const kept = bubbles.filter(record => record.bubble?.question || isPinnedNotificationRecord(record))
+      update(next.length === records.length ? records : next, kept.length === bubbles.length ? bubbles : kept)
     },
   }
 }

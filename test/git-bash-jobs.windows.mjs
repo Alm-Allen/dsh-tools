@@ -60,6 +60,20 @@ test('Git Bash on Windows with the native job registry and PTC bindings', { time
   }) })
   await ctx.plugin(ToolsService)
   await owner.ctx.inject(['tools'], scope => { agent.ctx = scope })
+  // 用原生 PTC 注册表分派嵌套调用，只缩短运行时预算，不需要真的等待两分钟
+  let nestedResult
+  ctx.provide('ptcRuntime', {
+    language: 'typescript',
+    timeout: { defaultMs: 1800, maxMs: 2500 },
+    resolve(request) { return { ...request, timeoutMs: Math.min(request.timeoutMs ?? this.timeout.defaultMs, this.timeout.maxMs) } },
+    async run(spec) {
+      const inspected = await spec.bindings[0].functions.bash({
+        description: 'Exercise nested timeout', command: 'printf before; sleep 3; printf after',
+      }, AbortSignal.timeout(spec.timeoutMs))
+      nestedResult = inspected.value
+      return { output: [] }
+    },
+  })
   const ptc = new PtcToolRegistry(ctx, { name: 'run_code' })
   ctx.tools.setRoot(ptc)
   await ctx.plugin(LocalSubprocessRuntime)
@@ -137,6 +151,21 @@ test('Git Bash on Windows with the native job registry and PTC bindings', { time
   assert.equal((await output(promoted.jobId, true)).text, 'last')
   assert.equal((await output(promoted.jobId)).text, '')
   assert.equal(notices.length, 0)
+
+  for (const budget of [undefined, 1400, 6000]) {
+    nestedResult = undefined
+    const args = { description: 'Test outer budget', code: 'await tools.bash(...)', timeoutMs: budget }
+    const batch = await ctx.tools.execute({
+      agent, signal: new AbortController().signal,
+      calls: [{ id: 'outer', name: 'run_code', arguments: JSON.stringify(args) }],
+    })
+    const { result } = batch.results[0]
+    assert.equal(result.isError, false, JSON.stringify(result.content))
+    assert.equal(nestedResult.kind, 'promoted')
+    assert.ok(nestedResult.timeoutMs < Math.min(budget ?? 1800, 2500))
+    assert.equal(nestedResult.output, 'before')
+    assert.equal((await output(nestedResult.jobId, true)).text, 'after')
+  }
 
   const settled = Promise.withResolvers()
   const off = ctx.jobs.events.subscribe({ owners: 'all' }, event => {

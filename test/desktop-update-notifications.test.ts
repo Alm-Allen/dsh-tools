@@ -26,8 +26,12 @@ describe('DSH desktop update notifications', () => {
     }])
     listener?.({ phase: 'downloading', version: '0.4.0', percent: 42.9 })
     expect(center.getSnapshot()).toHaveLength(1)
-    expect(center.getSnapshot()[0].message).toContain('42%')
-    expect(center.getSnapshot()[0].action).toEqual({ type: 'desktop-update', phase: 'downloading' })
+    expect(center.getSnapshot()[0].message).not.toContain('%')
+    expect(center.getSnapshot()[0].action).toEqual({ type: 'desktop-update', phase: 'downloading', percent: 42.9 })
+    listener?.({ phase: 'downloading', version: '0.4.0', percent: 130 })
+    expect(center.getSnapshot()[0].action).toMatchObject({ percent: 100 })
+    listener?.({ phase: 'downloading', version: '0.4.0' })
+    expect(center.getSnapshot()[0].action).not.toHaveProperty('percent')
     listener?.({ phase: 'ready', version: '0.4.0' })
     expect(center.getSnapshot()[0].action).toEqual({ type: 'desktop-update', phase: 'ready' })
     expect(desktopUpdateBubbleAction('available', translate)).toBe('更新')
@@ -38,6 +42,21 @@ describe('DSH desktop update notifications', () => {
     stop()
     listener?.({ phase: 'available', version: '0.4.0' })
     expect(center.getSnapshot()).toEqual([])
+  })
+
+  it('启动时较晚返回的初始状态不覆盖实时下载进度', async () => {
+    const center = createNotificationCenter()
+    const stop = installDesktopUpdateNotifications(center, translate, {
+      status: async () => ({ phase: 'available', version: '0.4.1' }),
+      open: async () => {},
+      subscribe: listener => {
+        listener({ phase: 'downloading', version: '0.4.1', percent: 40 })
+        return () => {}
+      },
+    })
+    await Promise.resolve()
+    expect(center.getSnapshot()[0].action).toMatchObject({ phase: 'downloading', percent: 40 })
+    stop()
   })
 
   it('DSH 更新记录不可被全部清除，旧版关闭标记在同步时失效', async () => {

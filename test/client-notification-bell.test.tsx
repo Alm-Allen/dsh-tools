@@ -17,9 +17,9 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 }))
 vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
 
-import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, sidebarWidthForAnchor, sidebarRightForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, isPinnedNotificationBubble, isPendingUpdateNotification, isQuestionNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
+import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, sidebarWidthForAnchor, sidebarRightForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, nextBubbleQueue, isQuestionNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
-import { createNotificationCenter } from '../src/client/notifications/center.ts'
+import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
 
 const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
@@ -154,12 +154,26 @@ describe('notification bell', () => {
 
   it('DSH 版本更新气泡 pinned：看到并标为已读后不再是气泡候选，重载也不再补弹', () => {
     const pinned = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: '0.4.0 已可用', createdAt: 10, bubble: { persistent: true, pinned: true } }
-    expect(isPinnedNotificationBubble(pinned)).toBe(true)
+    expect(isPinnedNotificationRecord(pinned)).toBe(true)
     expect(isArrivalBubbleSuppressed({ ...pinned, bubbleDismissed: true })).toBe(false)
     expect(newestUnannouncedNotification([{ ...pinned, read: true }], new Set())).toBeUndefined()
     expect(initiallyAnnouncedNotificationIds([{ ...pinned, read: true }]).has(pinned.id)).toBe(true)
     expect(initiallyAnnouncedNotificationIds([{ ...pinned, bubbleDismissed: true }]).has(pinned.id)).toBe(false)
     expect(NOTIFICATION_BUBBLE_TAIL_SELECTOR).toBe('[data-notification-bubble-tail]')
+  })
+
+  it('会话提醒能越过常驻更新，操作中的气泡不被替换，已读和已消费的消息不再排队', () => {
+    const update = { id: 'update', source: 'desktop-update', title: '更新', message: '', createdAt: 1, bubble: { persistent: true, pinned: true } }
+    const turn = { id: 'turn', source: 'turn', title: '任务', message: '', createdAt: 2, action: { type: 'open-session' as const, sessionId: 's' } }
+    const question = { ...turn, id: 'question', bubble: { question: { key: 'q', sessionId: 's', questions: [] } } }
+    const queue = nextBubbleQueue(['update'], [turn, update], [turn], false, true)
+    expect(queue).toEqual(['update', 'turn'])
+    const resumed = nextBubbleQueue(queue, [question, turn, update], [question], false, false)
+    expect(resumed).toEqual(['turn', 'update', 'question'])
+    expect(nextBubbleQueue(resumed, [question, update], [], false, false)).toEqual(['question', 'update'])
+    expect(nextBubbleQueue(resumed, [update], [], false, false)).toEqual(['update'])
+    expect(nextBubbleQueue(resumed, [{ ...update, read: true }], [], false, false)).toEqual([])
+    expect(nextBubbleQueue([], [question, turn], [question, turn], true, false)).toEqual(['question'])
   })
 
   it('常驻更新气泡和提问气泡有右上角关闭叉号，普通摘要气泡没有', () => {
@@ -219,10 +233,13 @@ describe('notification bell', () => {
     const plugin = { id: 'plugin-update:a@2', source: 'plugin-update', title: '插件更新', message: 'x', createdAt: 10,
       action: { type: 'open-plugin' as const, packageName: 'a', update: { from: '1', to: '2' } }, bubble: { persistent: true } }
     const finishedPlugin = { ...plugin, action: { type: 'open-plugin' as const, packageName: 'a' } }
+    const restartPlugin = { ...plugin, action: { type: 'open-plugin' as const, packageName: 'a', restart: { version: '2', reason: 'no-hmr' as const } } }
     const ordinary = { id: 'turn:a:1', source: 'turn', title: '本轮已完成', message: 'x', createdAt: 10 }
     expect(isPendingUpdateNotification(dsh)).toBe(true)
     expect(isPendingUpdateNotification(plugin)).toBe(true)
     expect(isPendingUpdateNotification(finishedPlugin)).toBe(false)
+    expect(isPendingUpdateNotification(restartPlugin)).toBe(true)
+    expect(isRestartRequiredNotification(restartPlugin)).toBe(true)
     expect(isPendingUpdateNotification(ordinary)).toBe(false)
     expect(notificationNeedsAttention({ ...dsh, read: true })).toBe(true)
     expect(notificationNeedsAttention({ ...plugin, read: true })).toBe(true)
@@ -259,6 +276,76 @@ describe('notification bell', () => {
     expect(sidebarRightForAnchor({ parentElement: container } as unknown as HTMLElement)).toBe(420)
   })
 
+  it('会话摘要直接跳转，不宣告菜单；插件气泡提供更新按钮，下载时气泡和卡片都显示进度条', () => {
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const base = { id: 'id', source: 'turn', title: '已完成', message: '会话 A', createdAt: 1 }
+      const props = { anchor: {} as HTMLButtonElement, t: translate, onOpen: vi.fn(), onClose: vi.fn(),
+        onActivityChange: vi.fn(), updatePlugin: vi.fn(), openDesktopUpdate: vi.fn() }
+      const turn = renderToStaticMarkup(createElement(ArrivalBubble, { ...props,
+        record: { ...base, action: { type: 'open-session', sessionId: 'a' } } }))
+      expect(turn).toContain('前往会话')
+      expect(turn).not.toContain('aria-haspopup')
+      const plugin = renderToStaticMarkup(createElement(ArrivalBubble, { ...props,
+        record: { ...base, source: 'plugin-update', bubble: { persistent: true, pinned: true },
+          action: { type: 'open-plugin', packageName: 'a', update: { from: '1', to: '2' } } } }))
+      expect(plugin).toContain('>更新</button>')
+      const record = { ...base, source: 'desktop-update', message: '正在下载 DSH',
+        action: { type: 'desktop-update' as const, phase: 'downloading' as const, percent: 42.9 } }
+      const bubble = renderToStaticMarkup(createElement(ArrivalBubble, { ...props, record }))
+      const card = renderToStaticMarkup(createElement(NotificationItem, { ...props, record, index: 0, markRead: vi.fn(), onActivate: vi.fn() }))
+      for (const html of [bubble, card]) {
+        expect(html).toContain('<progress max="100" value="42.9" aria-label="正在下载 DSH"')
+        expect(html).toContain('>查看进度</button>')
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('需要重启的通知在气泡和卡片中显示同一主题的重启说明与原因', () => {
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const record = { id: 'plugin-update:a@2.0.0', source: 'plugin-update', title: zh.restart,
+        message: 'a 2.0.0 已更新，重启 DSH 后生效', createdAt: 10, transient: true,
+        bubble: { persistent: true, pinned: true },
+        action: { type: 'open-plugin' as const, packageName: 'a', restart: { version: '2.0.0', reason: 'no-hmr' as const } } }
+      const props = { anchor: {} as HTMLButtonElement, t: translate, onOpen: vi.fn(), onClose: vi.fn(),
+        onActivityChange: vi.fn(), updatePlugin: vi.fn(), openDesktopUpdate: vi.fn() }
+      const bubble = renderToStaticMarkup(createElement(ArrivalBubble, { ...props, record }))
+      const card = renderToStaticMarkup(createElement(NotificationItem, { ...props, record, index: 0, markRead: vi.fn(), onActivate: vi.fn() }))
+      for (const html of [bubble, card]) {
+        expect(html).toContain('data-notification-restart-reason=""')
+        expect(html).toContain(zh.restartReasonNoHmr)
+        expect(html).toContain('font-size:14px')
+        expect(html).toContain('font-weight:600')
+        expect(html).not.toContain('>更新</button>')
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('气泡和卡片的主要操作按钮共用同一套原生主题样式', () => {
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const record = { id: 'plugin-update:a@2', source: 'plugin-update', title: '插件更新', message: 'a 有新版本',
+        createdAt: 10, bubble: { persistent: true, pinned: true },
+        action: { type: 'open-plugin' as const, packageName: 'a', update: { from: '1', to: '2' } } }
+      const props = { anchor: {} as HTMLButtonElement, t: translate, onOpen: vi.fn(), onClose: vi.fn(),
+        onActivityChange: vi.fn(), updatePlugin: vi.fn(), openDesktopUpdate: vi.fn() }
+      const bubble = renderToStaticMarkup(createElement(ArrivalBubble, { ...props, record }))
+      const card = renderToStaticMarkup(createElement(NotificationItem, { ...props, record, index: 0, markRead: vi.fn(), onActivate: vi.fn() }))
+      for (const html of [bubble, card]) {
+        const button = html.match(/<button[^>]*>更新<\/button>/)?.[0]
+        expect(button).toContain('variant="primary"')
+        expect(button).toContain('style="font-weight:500"')
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('提问气泡渲染可选选项按钮，长描述单行省略并带完整 Tooltip', () => {
     const description = '春天万物复苏，气温回暖，适合出门看花和踏青，也适合来一次很长的说明文字。'
     const record = { id: 'pending:b:k', source: 'pending', title: '等待你回答', message: '会话 B', createdAt: 10,
@@ -275,6 +362,7 @@ describe('notification bell', () => {
       }))
       expect(html).toContain('role="group"')
       expect(html).toContain('aria-label="选项"')
+      expect(html).toContain('>前往会话</button>')
       expect(html).toContain('data-question-option="春天"')
       expect(html).toContain('aria-pressed="false"')
       expect(html).toContain('data-question-option-marker="number"')
@@ -284,7 +372,7 @@ describe('notification bell', () => {
       const springButton = html.slice(html.lastIndexOf('<button', springStart), html.indexOf('</button>', springStart))
       expect(springButton).toContain('>1</span>')
       expect(springButton).toContain('font-size:14px')
-      expect(springButton).toContain('variant="ghost"')
+      expect(springButton).toContain('variant="outline"')
       expect(html).toContain('data-question-option-description')
       expect(html).toContain('text-overflow:ellipsis')
       expect(html).toContain('data-mock-tooltip="' + description + '"')

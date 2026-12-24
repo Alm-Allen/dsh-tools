@@ -241,6 +241,7 @@ describe('Git Bash takeover routing', () => {
     expect(first.restrictions).toHaveLength(1)
     stop()
     expect(harness.listenerCount('internal/status')).toBe(0)
+    expect(harness.listenerCount('tools/execute')).toBe(0)
     expect(harness.registrations[0].disposed).toBe(true)
     expect(activeRestrictions(first)).toEqual([])
   })

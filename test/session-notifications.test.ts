@@ -56,13 +56,14 @@ function setup(mode = 'always', remoteAvailable = true) {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('跨会话和窗口通知', () => {
-  it.each(['always', 'unfocused', 'off'])('当前会话完成也投递一次铃铛，窗口通知单独按 %s 生效', mode => {
+  it.each(['always', 'unfocused', 'off'])('当前会话完成不进铃铛，窗口通知单独按 %s 生效', mode => {
     const { center, running, popups, list, stop } = setup(mode)
     running('a', true); running('a', false)
     vi.advanceTimersByTime(600)
     list.notify()
     expect(popups).toHaveLength(mode === 'always' ? 1 : 0)
-    expect(center.getSnapshot()).toMatchObject([{ title: 'turnDone', action: { type: 'open-session', sessionId: 'a' } }])
+    expect(center.getSnapshot()).toEqual([])
+    expect(center.getBubbleSnapshot()).toEqual([])
     stop()
   })
 
@@ -71,16 +72,17 @@ describe('跨会话和窗口通知', () => {
     form.value.value.turnNotifications = false
     form.value.value.interactionNotifications = false
     form.notify()
-    running('a', true); running('a', false)
+    running('b', true); running('b', false)
     vi.advanceTimersByTime(600)
-    pending.value.set('a', { key: 'q', kind: 'question' })
+    pending.value.set('b', { key: 'q', kind: 'question' })
     pending.notify()
     expect(popups.map(item => item.title)).toEqual(['turnDone', 'question'])
     expect(center.getSnapshot()).toHaveLength(0)
+    expect(center.getBubbleSnapshot()).toEqual([])
     stop()
   })
 
-  it('前后台同时完成各进一次铃铛，弹窗按三秒排队，正文不写本地通知', () => {
+  it('前后台同时完成只给后台会话摇铃，弹窗按三秒排队，正文不写本地通知', () => {
     const { center, running, popups, openSession, storage, stop } = setup()
     running('a', true); running('b', true)
     running('a', false); running('b', false)
@@ -88,8 +90,11 @@ describe('跨会话和窗口通知', () => {
     expect(popups).toHaveLength(0)
     vi.advanceTimersByTime(1)
     expect(popups).toHaveLength(1)
+    expect(center.getSnapshot()).toEqual([])
+    expect(storage.setItem).not.toHaveBeenCalled()
+    center.archiveBubbles()
     expect(center.getSnapshot().map(item => item.action)).toEqual([
-      { type: 'open-session', sessionId: 'b' }, { type: 'open-session', sessionId: 'a' },
+      { type: 'open-session', sessionId: 'b' },
     ])
     vi.advanceTimersByTime(3000)
     expect(popups[1].options.body).toContain('私密回复')
@@ -107,30 +112,58 @@ describe('跨会话和窗口通知', () => {
     list.value.byId.b.running = false
     list.notify()
     vi.advanceTimersByTime(600)
-    expect(center.getSnapshot().map(item => item.title)).toEqual(['turnDone'])
+    expect(center.getBubbleSnapshot().map(item => item.title)).toEqual(['turnDone'])
     expect(popups).toHaveLength(1)
     stop()
   })
 
-  it('前台待办立即进铃铛，未聚焦时只补发弹窗，处理后自动移除且不持久化', () => {
-    const { center, hasFocus, pending, popups, storage, stop } = setup('unfocused')
+  it('聚焦会话的待办只按窗口设置补发弹窗，切走后不会补发铃铛', () => {
+    const { center, hasFocus, pending, list, popups, storage, stop } = setup('unfocused')
     pending.value.set('a', { key: 'key', kind: 'approval', reason: '私密审批' })
     pending.notify()
-    expect(center.getSnapshot().map(item => item.title)).toEqual(['approval'])
     expect(popups).toHaveLength(0)
     hasFocus.mockReturnValue(false)
     window.dispatchEvent(new Event('blur'))
-    pending.notify()
+    list.value.byId.a.retainedBy.mainView = 0
+    list.notify()
     expect(popups).toHaveLength(1)
     expect(popups[0].options.body).toContain('私密审批')
-    expect(center.getSnapshot().map(item => item.title)).toEqual(['approval'])
-    expect(storage.setItem).toHaveBeenLastCalledWith(expect.any(String), '[]')
+    expect(center.getBubbleSnapshot()).toEqual([])
+    expect(center.getSnapshot()).toEqual([])
+    expect(storage.setItem).not.toHaveBeenCalled()
     pending.value.set('a', { key: 'new', kind: 'plan-review' })
     pending.notify()
     expect(popups[0].close).toHaveBeenCalledOnce()
+    expect(center.getBubbleSnapshot().map(item => item.title)).toEqual(['planReview'])
+    center.archiveBubbles()
     expect(center.getSnapshot().map(item => item.title)).toEqual(['planReview'])
+    expect(storage.setItem).toHaveBeenLastCalledWith(expect.any(String), '[]')
     pending.value.clear(); pending.notify()
     expect(center.getSnapshot()).toHaveLength(0)
+    stop()
+  })
+
+  it('完成时或延迟投递时已聚焦都不发，切回会话撤销未消费气泡', () => {
+    const { center, list, pending, running, storage, stop } = setup()
+    running('a', true); running('a', false)
+    running('b', true); running('b', false)
+    list.value.byId.a.retainedBy.mainView = 0
+    list.value.byId.b.retainedBy.mainView = 1
+    list.notify()
+    vi.advanceTimersByTime(600)
+    expect(center.getBubbleSnapshot()).toEqual([])
+    running('a', true); running('a', false)
+    vi.advanceTimersByTime(600)
+    pending.value.set('a', { key: 'q', kind: 'question', questions: [{ id: 'one', question: '继续吗' }] })
+    pending.notify()
+    expect(center.getBubbleSnapshot()).toHaveLength(2)
+    list.value.byId.a.retainedBy.mainView = 1
+    list.notify()
+    list.value.byId.a.retainedBy.mainView = 0
+    list.notify()
+    expect(center.getBubbleSnapshot()).toEqual([])
+    expect(center.getSnapshot()).toEqual([])
+    expect(storage.setItem).not.toHaveBeenCalled()
     stop()
   })
 
@@ -142,11 +175,11 @@ describe('跨会话和窗口通知', () => {
     pending.value.set('b', { key: 'q', kind: 'question' }); pending.notify()
     running('b', false)
     vi.advanceTimersByTime(600)
-    expect(center.getSnapshot().map(item => item.title)).toEqual(['question'])
+    expect(center.getBubbleSnapshot().map(item => item.title)).toEqual(['question'])
     pending.value.clear(); pending.notify()
     running('b', true); events.get('api-session/error')!('b'); running('b', false)
     vi.advanceTimersByTime(600)
-    expect(center.getSnapshot()[0].title).toBe('turnFailed')
+    expect(center.getBubbleSnapshot()[0].title).toBe('turnFailed')
     expect(popups).toHaveLength(0)
     stop()
   })
@@ -163,7 +196,7 @@ describe('跨会话和窗口通知', () => {
     vi.advanceTimersByTime(4000)
     expect(popups).toHaveLength(1)
     expect(popups[0].close).toHaveBeenCalledOnce()
-    expect(center.getSnapshot()).toHaveLength(2)
+    expect(center.getBubbleSnapshot()).toHaveLength(1)
     stop()
   })
 
@@ -177,16 +210,15 @@ describe('跨会话和窗口通知', () => {
     expect(events.size).toBe(0)
     expect(popups).toHaveLength(0)
     expect(center.getSnapshot()).toHaveLength(0)
+    expect(center.getBubbleSnapshot()).toEqual([])
   })
 
-  it('其他会话的提问只进入内存气泡快照，不生成通知卡片，当前会话仍只发普通提醒', () => {
+  it('其他会话的提问只进入内存气泡快照，不生成通知卡片，当前会话不推送到铃铛', () => {
     const { center, pending, stop } = setup()
     pending.value.set('a', { key: 'qa', kind: 'question', questions: [{ id: 'q1', question: '当前会话的问题' }] })
     pending.value.set('b', { key: 'qb', kind: 'question', questions: [{ id: 'q2', question: '要一起发布吗？', detail: '确认后会继续', header: '发布确认', options: [{ label: '要' }, { label: '不要' }], multiSelect: false }] })
     pending.notify()
-    const current = center.getSnapshot().find(item => item.message === 'a')
-    expect(center.getSnapshot().map(item => item.message)).toEqual(['a'])
-    expect(current?.bubble).toBeUndefined()
+    expect(center.getSnapshot()).toEqual([])
     expect(center.getBubbleSnapshot()).toHaveLength(1)
     expect(center.getBubbleSnapshot()[0]).toMatchObject({
       id: 'pending:b:qb', source: 'pending', transient: true, title: 'question', message: 'b',

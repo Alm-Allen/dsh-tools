@@ -74,7 +74,12 @@ export function apply(ctx: ClientContext): void {
     if (uiSession === undefined) return Promise.reject(new Error('会话界面尚未就绪'))
     return replyToPendingQuestion(uiSession.pendingInteractions as unknown as PendingQuestionSource, record, reply)
   }
-  const openSession = (id: string) => ctx.get('uiWorkspace')?.openSession(id)
+  const openSession = (id: string) => {
+    const workspace = ctx.get('uiWorkspace')
+    if (!workspace) return false
+    workspace.openSession(id)
+    return true
+  }
   ctx.inject(['sessions', 'uiSession'], scope => installSessionNotifications({
     sessions: scope.get('sessions') as SessionNotificationSources['sessions'],
     pending: scope.uiSession.pendingInteractions,

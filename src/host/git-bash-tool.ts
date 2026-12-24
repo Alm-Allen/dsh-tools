@@ -1,7 +1,7 @@
 import { win32 } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
-import type { GenericCallView, TerminalCallView, ToolDefinition, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
+import type { GenericCallView, TerminalCallView, ToolDefinition, ToolExecutionToken, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { JobRegistry } from '@deepseek-ai/dsh-jobs'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { parseExitStatus } from '@deepseek-ai/dsh-shell'
@@ -126,6 +126,7 @@ export interface CreateGitBashToolOptions {
   resolveBashPath(agent: Agent, signal: AbortSignal): Promise<string>
   checkAccess?(agent: Agent): void
   getJobs?(agent: Agent): JobRegistry | undefined
+  programDeadlineMap?: ReadonlyMap<ToolExecutionToken, number>
 }
 
 export function createGitBashTool(ctx: Context, options: CreateGitBashToolOptions): ToolDefinition {
@@ -152,7 +153,7 @@ export function createGitBashTool(ctx: Context, options: CreateGitBashToolOption
       timeoutMs: {
         type: 'number',
         description: background
-          ? 'Timeout in milliseconds (default 120000, maximum 600000). On expiry the command moves to the background as a job.'
+          ? 'Timeout in milliseconds (default 120000, maximum 600000). On expiry or shortly before the enclosing run_code deadline, the command moves to the background as a job.'
           : 'Timeout in milliseconds. The default is 120000 and the maximum is 600000; expiry kills the command and reports timedOut.',
       },
       workdir: { type: 'string', description: 'Working directory for this command, as a Windows path. Defaults to the session workspace; a relative path is resolved against it.' },
@@ -222,6 +223,13 @@ export function createGitBashTool(ctx: Context, options: CreateGitBashToolOption
       const jobs = options.getJobs?.(agent)
       if (args.run_in_background && !jobs) throw new ToolContextUnavailableError(BACKGROUND_UNAVAILABLE)
       if (jobs) {
+        const deadline = exec.parent && options.programDeadlineMap?.get(exec.parent.token)
+        if (deadline !== undefined && !args.run_in_background) {
+          // 预留返回任务编号和已读输出的时间，短程序最多留出剩余时间的五分之一
+          const remaining = deadline - performance.now()
+          const waitMs = Math.floor(remaining - Math.min(2000, remaining / 5))
+          request.timeoutMs = Math.min(timeoutMs, Math.max(1, waitMs))
+        }
         const job = await runGitBashJob(ctx, jobs, exec, preparedPath === undefined
           ? { ...request, background: false, resolveBashPath: signal => options.resolveBashPath(agent, signal) }
           : { ...request, background: true, bashPath: preparedPath })

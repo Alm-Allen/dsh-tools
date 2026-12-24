@@ -7,10 +7,10 @@
   <style>
     * { box-sizing: border-box; }
     :root, .sample.light {
-      color-scheme: light; --bell-blue: #4176e6; --bell-ink: #0f1115; --sidebar: #f9fafb; --hover: #eceef0;
+      color-scheme: light; --bell-blue: #4176e6; --ring-blue: #1949b8; --bell-ink: #0f1115; --sidebar: #f9fafb; --hover: #eceef0;
     }
     :root:has(#theme-dark:checked), .sample.dark {
-      color-scheme: dark; --bell-blue: #5686fe; --bell-ink: #f9fafb; --sidebar: #1b1b1c; --hover: #2d2d2e;
+      color-scheme: dark; --bell-blue: #5686fe; --ring-blue: #719aff; --bell-ink: #f9fafb; --sidebar: #1b1b1c; --hover: #2d2d2e;
     }
     :root { --ink: #172138; --muted: #59667b; --paper: #f4f6fa; --panel: #fff; --edge: #dce1ea; --blue: #295de5; --track: #c1ccdc; }
     :root:has(#theme-dark:checked) {
@@ -59,16 +59,17 @@
     #stream { display: flex; flex-direction: column; gap: 6px; max-height: 330px; overflow-y: auto; overflow-anchor: none; }
     .card {
       display: flex; flex-direction: column; flex: none; background: transparent; border: .5px solid var(--edge); border-radius: 10px;
-      font-size: 13px; line-height: 18px; gap: 10px; padding: 10px; text-align: left; width: 100%;
+      font-size: 14px; line-height: 22px; gap: 8px; padding: 10px; text-align: left; width: 100%;
       scale: 1; transition: scale 240ms cubic-bezier(.2,1,.4,1);
     }
     .card:hover, #clear:hover { background: var(--paper); }
     .card-main { align-items: flex-start; text-align: left; width: 100%; gap: 10px; }
     .card button:focus-visible { outline-offset: -3px; }
     .card-actions { display: flex; gap: 6px; justify-content: flex-end; }
-    .card-actions button { padding: 4px 12px; border-radius: 8px; }
-    .update { border: 1px solid var(--edge); }
-    .update.confirming { background: var(--blue); color: white; }
+    .card-actions button { padding: 4px 12px; border-radius: 8px; font-weight: 500; }
+    .update { background: var(--blue); color: white; }
+    .update.confirming { filter: brightness(1.09); }
+    .cancel { border: 1px solid var(--edge); background: var(--panel); }
     .update:disabled { cursor: wait; }
     .confirm-copy { color: var(--muted); }
     .card.pressed { scale: .975; transition: scale 85ms ease-out; }
@@ -210,7 +211,7 @@
         <label><input id="loop" type="checkbox">循环</label>
       </div>
     </div>
-    <p>点击右下角的小铃铛收起或展开消息。卡片在视野中停留半秒后标为已读，全部读完蓝点消失。<br>点「模拟新通知」会先出现约 5.5 秒的摘要气泡，鼠标停在气泡上或让它获得焦点时不消失，移开并失焦后重新计时；点击气泡展开通知中心。点「全部清除」再点铃铛，试试空消息气泡。点击大铃铛可重播。演示不会联网、修改插件或写入真实通知。</p>
+    <p>点击右下角的小铃铛收起或展开消息。卡片在视野中停留半秒后标为已读，全部读完蓝点消失。<br>点「模拟新通知」会先出现约 5.5 秒的摘要气泡，鼠标停在气泡上或让它获得焦点时不消失，移开并失焦后重新计时；点击气泡展开通知中心。点「全部清除」再点铃铛，试试空消息气泡。来消息时铃铛放大并变蓝，空铃铛放大并变红。点击大铃铛可重播。更新完成若需要重启，卡片会保留并显示重启原因。演示不会联网、修改插件或写入真实通知。</p>
   </main>
   <template id="card">
     <div class="card">
@@ -285,6 +286,19 @@
       swing(bell.querySelector('.clapper'), clapperFrames),
     ])
     const clock = bellTracks[0]
+    let pulseTracks = []
+    function setPulse(stroke) {
+      for (const track of pulseTracks) track.cancel()
+      const timing = { duration, easing: 'ease-out' }
+      pulseTracks = bells.flatMap(bell => [
+        bell.querySelector('svg').animate([
+          { transform: 'scale(1)', stroke }, { offset: .18, transform: 'scale(1.38)', stroke },
+          { offset: .51, transform: 'scale(1.2)', stroke }, { offset: .76, transform: 'scale(1)', stroke },
+          { transform: 'scale(1)' },
+        ], timing),
+        bell.querySelector('.clapper').animate([{ stroke }, { offset: .76, stroke }, {}], timing),
+      ])
+    }
     let frame, repeat
 
     function showTime() {
@@ -301,7 +315,7 @@
     function setPlayback(running, time) {
       clearTimeout(repeat)
       cancelAnimationFrame(frame)
-      for (const track of [...bellTracks, ...cardTracks]) {
+      for (const track of [...bellTracks, ...pulseTracks, ...cardTracks]) {
         if (!running) track.pause()
         if (time !== undefined) track.currentTime = time
         if (track.playbackRate !== speed) track.playbackRate = speed
@@ -401,16 +415,8 @@
       hideBubble = setTimeout(() => { empty.hidden = true }, 2000)
       if (reducedMotion.matches) return
       for (const track of cardTracks) track.cancel()
-      const stroke = '#ff0000'
-      const timing = { duration, easing: 'ease-out' }
-      cardTracks = bells.flatMap(bell => [
-        bell.querySelector('svg').animate([
-          { transform: 'scale(1)', stroke }, { offset: .18, transform: 'scale(1.38)', stroke },
-          { offset: .51, transform: 'scale(1.2)', stroke }, { offset: .76, transform: 'scale(1)', stroke },
-          { transform: 'scale(1)' },
-        ], timing),
-        bell.querySelector('.clapper').animate([{ stroke }, { offset: .18, stroke }, { offset: .51, stroke }, { offset: .76, stroke }, {}], timing),
-      ])
+      cardTracks = []
+      setPulse('#ff0000')
       setPlayback(true, 0)
     }
     function showArrival(text) {
@@ -478,8 +484,10 @@
           update.disabled = true
           update.textContent = '正在更新…'
           setTimeout(() => {
-            card.querySelector('.title').firstChild.textContent = '已更新'
-            card.querySelector('.message').textContent = `${name} · 1.0.${patch - 1} → 1.0.${patch}`
+            card.querySelector('.title').firstChild.textContent = '需要重启 DSH'
+            card.querySelector('.message').textContent = `${name} 1.0.${patch} 已更新，重启 DSH 后生效`
+            copy.textContent = '当前配置只在启动时应用插件更改。'
+            copy.hidden = false
             card.querySelector('.card-actions').hidden = true
           }, 600)
         })
@@ -507,6 +515,7 @@
       })
       stream.scrollTop = 0
       showArrival(batch[0].querySelector('.message').textContent)
+      setPulse('var(--ring-blue)')
       setPlayback(autoplay, autoplay ? 0 : duration)
     }
 
@@ -523,6 +532,8 @@
       arrival.hidden = true
       expanded = false
       stream.replaceChildren()
+      for (const track of pulseTracks) track.cancel()
+      pulseTracks = []
       updateCenter()
       setPlayback(false, 0)
       mini.focus({ preventScroll: true })

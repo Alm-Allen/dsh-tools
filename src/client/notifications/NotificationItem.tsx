@@ -4,13 +4,16 @@ import type { NotificationLocaleKey } from './locales.ts'
 import { BellIcon } from './BellIcon.tsx'
 import type { NotificationRecord } from './center.ts'
 import { desktopUpdateBubbleAction } from './desktop-updates.ts'
+import { DesktopUpdateProgress } from './DesktopUpdateProgress.tsx'
+import { notificationMetaTextStyle, notificationMessageTextStyle, notificationPrimaryButtonProps, notificationSecondaryButtonProps, notificationTitleTextStyle } from './notification-styles.ts'
+import { pluginRestartReasonKey } from './notification-restart.ts'
 
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 const itemStyle: React.CSSProperties = {
   alignItems: 'flex-start', background: 'transparent', border: '0.5px solid var(--dsw-alias-border-l1)',
   borderRadius: 'var(--dsw-radius-md)', boxSizing: 'border-box', color: 'var(--dsw-alias-label-primary)',
-  display: 'flex', flexDirection: 'column', fontFamily: 'inherit', fontSize: 13, gap: 6, lineHeight: '18px',
+  display: 'flex', flexDirection: 'column', fontFamily: 'inherit', fontSize: 14, gap: 8, lineHeight: '22px',
   padding: '10px', textAlign: 'start', width: '100%',
 }
 const itemIconStyle: React.CSSProperties = {
@@ -20,9 +23,9 @@ const itemIconStyle: React.CSSProperties = {
 }
 const itemTextStyle: React.CSSProperties = { display: 'flex', flex: 1, flexDirection: 'column', gap: 2, minWidth: 0 }
 const itemHeadingStyle: React.CSSProperties = { alignItems: 'baseline', display: 'flex', gap: 8, justifyContent: 'space-between' }
-const itemTitleStyle: React.CSSProperties = { fontWeight: 600 }
-const itemTimeStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', flex: 'none', fontSize: 11 }
-const itemMessageStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' }
+const itemTitleStyle: React.CSSProperties = notificationTitleTextStyle
+const itemTimeStyle: React.CSSProperties = { ...notificationMetaTextStyle, flex: 'none' }
+const itemMessageStyle: React.CSSProperties = notificationMessageTextStyle
 const itemActionsStyle: React.CSSProperties = { alignSelf: 'flex-end', display: 'flex', gap: 6 }
 const itemSideActionStyle: React.CSSProperties = { display: 'flex', flex: 'none' }
 
@@ -52,6 +55,7 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
   const [updating, setUpdating] = useState(false)
   const plugin = record.action?.type === 'open-plugin' ? record.action : undefined
   const target = plugin?.update
+  const pluginRestart = plugin?.restart
   const desktopUpdate = record.action?.type === 'desktop-update' ? record.action : undefined
   const desktopActionLabel = desktopUpdate === undefined ? undefined : desktopUpdateBubbleAction(desktopUpdate.phase, t)
   const initialIndex = useRef(index)
@@ -102,6 +106,8 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
       <span style={itemTextStyle}>
         <span style={itemHeadingStyle}><span style={itemTitleStyle}>{record.title}</span><span style={itemTimeStyle}>{formatNotificationTime(record.createdAt)}</span></span>
         <span style={itemMessageStyle}>{record.message}</span>
+        {pluginRestart !== undefined && <span data-notification-restart-reason="" style={notificationMetaTextStyle}>{t(pluginRestartReasonKey(pluginRestart.reason))}</span>}
+        {desktopUpdate && <DesktopUpdateProgress record={record} />}
       </span>
     </button>
     {target && plugin && <>
@@ -109,8 +115,8 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
         {t('updateConfirm', { name: plugin.packageName, from: target.from, to: target.to })}
       </span>}
       <div style={itemActionsStyle}>
-        {confirm && <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>{t('cancelUpdate')}</Button>}
-        <Button size="sm" variant={confirm ? 'primary' : 'outline'} disabled={updating} onClick={() => {
+        {confirm && <Button {...notificationSecondaryButtonProps} onClick={() => setConfirm(false)}>{t('cancelUpdate')}</Button>}
+        <Button {...notificationPrimaryButtonProps} disabled={updating} onClick={() => {
           if (!confirm) return setConfirm(true)
           setConfirm(false)
           setUpdating(true)
@@ -119,7 +125,7 @@ export function NotificationItem({ record, index, markRead, onActivate, updatePl
       </div>
     </>}
     {desktopActionLabel !== undefined && <div style={itemSideActionStyle}>
-      <Button size="sm" variant="primary" disabled={openDesktopUpdate === undefined} onClick={() => openDesktopUpdate?.()}>
+      <Button {...notificationPrimaryButtonProps} disabled={openDesktopUpdate === undefined} onClick={() => openDesktopUpdate?.()}>
         {desktopActionLabel}
       </Button>
     </div>}

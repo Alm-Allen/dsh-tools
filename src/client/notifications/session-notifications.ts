@@ -86,7 +86,7 @@ function questionBubble(sessionId: string, interaction: Interaction) {
 export function installSessionNotifications({ sessions, pending, remote, center, form, openSession, t }: SessionNotificationSources): () => void {
   const windows = createWindowNotices(form, openSession)
   const running = new Map<string, { since: number; failed: boolean; timer?: ReturnType<typeof setTimeout> }>()
-  const waiting = new Map<string, { id: string; sent: boolean; shown: boolean }>()
+  const waiting = new Map<string, { id: string; bell: 'pending' | 'sent' | 'seen'; shown: boolean }>()
   const enabled = (field: string) => readConfigBoolean(form, field, true)
 
   const onRunning = (sessionId: string, active: boolean) => {
@@ -97,6 +97,7 @@ export function installSessionNotifications({ sessions, pending, remote, center,
       return
     }
     if (!run || run.timer !== undefined) return
+    const focusedAtEnd = (sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView ?? 0) > 0
     // 等待 turn/end 和交互状态跟上 running，短暂停顿后继续运行则取消本次提醒
     run.timer = setTimeout(() => {
       const list = sessions.list.getSnapshot()
@@ -111,8 +112,8 @@ export function installSessionNotifications({ sessions, pending, remote, center,
         : reason === 'aborted' || reason === 'interrupted' ? t('turnInterrupted') : t('turnDone')
       const message = t('turnElapsed', { name: row.displayTitle, duration: elapsed(Date.now() - run.since) })
       const id = `turn:${sessionId}:${last?.turn ?? run.since}`
-      if (enabled('turnNotifications')) {
-        center.publish({ id, source: 'turn', title, message, action: { type: 'open-session', sessionId } })
+      if (!focusedAtEnd && !row.retainedBy.mainView && enabled('turnNotifications')) {
+        center.publishBubble({ id, source: 'turn', title, message, action: { type: 'open-session', sessionId } })
       }
       windows.done({ id, sessionId, title, body: [message, preview(last?.response, 120)].filter(Boolean).join('\n') })
     }, 600)
@@ -129,36 +130,39 @@ export function installSessionNotifications({ sessions, pending, remote, center,
       waiting.delete(sessionId)
     }
     const batch: NotificationInput[] = []
-    const bubbleBatch: NotificationInput[] = []
     for (const [sessionId, request] of requests) {
       if (!['question', 'plan-review', 'approval'].includes(request.kind)) continue
       const id = `pending:${sessionId}:${request.key}`
-      const notice = waiting.get(sessionId) ?? { id, sent: false, shown: false }
+      const notice = waiting.get(sessionId) ?? { id, bell: 'pending' as const, shown: false }
       waiting.set(sessionId, notice)
       const row = byId[sessionId]
       const message = row?.displayTitle ?? sessionId
       const title = t(request.kind === 'approval' ? 'approval' : request.kind === 'plan-review' ? 'planReview' : 'question')
-      if (!notice.sent && enabled('interactionNotifications')) {
-        const question = request.kind === 'question' && (row?.retainedBy.mainView ?? 0) === 0
-          ? questionBubble(sessionId, request) : undefined
+      if (row?.retainedBy.mainView) {
+        // 已在主视图看到的待办，切走后也不补发
+        if (notice.bell === 'sent') center.dismiss(id)
+        notice.bell = 'seen'
+      } else if (notice.bell === 'pending' && enabled('interactionNotifications')) {
+        const question = request.kind === 'question' ? questionBubble(sessionId, request) : undefined
         const record: NotificationInput = {
           id, source: 'pending', transient: true, title, message, action: { type: 'open-session', sessionId },
         }
-        if (question === undefined) batch.push(record)
-        else bubbleBatch.push({ ...record, bubble: { question } })
-        notice.sent = true
+        batch.push(question === undefined ? record : { ...record, bubble: { question } })
+        notice.bell = 'sent'
       }
       if (!notice.shown) {
         const detail = preview(request.questions?.[0]?.question ?? request.reason ?? request.toolName, 140)
         notice.shown = windows.ask({ id, title, sessionId, body: detail ? `${message}\n${detail}` : message })
       }
     }
-    center.publish(...batch)
-    center.publishBubble(...bubbleBatch)
+    center.publishBubble(...batch)
   }
 
   const scanList = () => {
     const { byId, ids } = sessions.list.getSnapshot()
+    for (const record of center.getBubbleSnapshot()) {
+      if (record.source === 'turn' && record.action?.type === 'open-session' && byId[record.action.sessionId]?.retainedBy.mainView) center.dismiss(record.id)
+    }
     for (const sessionId of ids) onRunning(sessionId, byId[sessionId].running)
     for (const [id, run] of running) {
       if (byId[id]) continue

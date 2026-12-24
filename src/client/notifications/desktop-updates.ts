@@ -32,10 +32,11 @@ export function desktopUpdateNotification(presentation: DesktopUpdatePresentatio
   const phase = presentation.phase
   if (!(DESKTOP_UPDATE_NOTIFICATION_PHASES as readonly string[]).includes(phase)) return undefined
   const version = presentation.version ?? ''
-  const percent = String(Math.max(0, Math.floor(presentation.percent ?? 0)))
+  const percent = phase === 'downloading' && presentation.percent !== undefined && Number.isFinite(presentation.percent)
+    ? Math.min(100, Math.max(0, presentation.percent)) : undefined
   let message = t('desktopUpdateFailed')
   if (phase === 'available') message = t('desktopUpdateAvailable', { version })
-  else if (phase === 'downloading') message = t('desktopUpdateDownloading', { version, percent })
+  else if (phase === 'downloading') message = t('desktopUpdateDownloading', { version })
   else if (phase === 'verifying') message = t('desktopUpdateVerifying', { version })
   else if (phase === 'installing') message = t('desktopUpdateInstalling', { version })
   else if (phase === 'ready') message = t('desktopUpdateReady', { version })
@@ -44,7 +45,7 @@ export function desktopUpdateNotification(presentation: DesktopUpdatePresentatio
     source: 'desktop-update',
     title: t('desktopUpdateTitle'),
     message,
-    action: { type: 'desktop-update', phase: phase as DesktopUpdateNotificationPhase },
+    action: { type: 'desktop-update', phase: phase as DesktopUpdateNotificationPhase, ...(percent !== undefined && { percent }) },
     bubble: { persistent: true, pinned: true },
   }
 }
@@ -90,7 +91,9 @@ export function installDesktopUpdateNotifications(
   } catch {
     return () => {}
   }
-  void bridge.status().then(apply, () => undefined)
+  void bridge.status().then(initial => {
+    if (!signature) apply(initial)
+  }, () => undefined)
   return () => {
     disposed = true
     unsubscribe()

@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobRegistry } from '@deepseek-ai/dsh-jobs'
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
-import { ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { RUN_CODE_NAME, ToolContextUnavailableError, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-working-directory'
@@ -105,6 +105,24 @@ export function installGitBashTakeover(
   let cleanupPending = false
   let refreshVersion = 0
   let jobs: JobRegistry | undefined
+  const programDeadlineMap = new Map<ToolExecutionToken, number>()
+
+  // run_code 的计时覆盖嵌套调用，同一时限下会先取消 Bash 并丢弃任务编号
+  const disposeBudget = ctx.on('tools/execute', async (exec, next) => {
+    if (exec.name !== RUN_CODE_NAME || !exec.agent || !routing.get(exec.agent)?.background) return next()
+    const timeout = exec.agent.ctx.get('ptcRuntime')?.timeout
+    if (!timeout) return next()
+    const args = exec.arguments
+    const timeoutMs = args && typeof args === 'object' && 'timeoutMs' in args ? args.timeoutMs : undefined
+    if (timeoutMs !== undefined && (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0)) return next()
+    const budget = Math.min(timeoutMs ?? timeout.defaultMs, timeout.maxMs)
+    programDeadlineMap.set(exec.token, performance.now() + budget)
+    try {
+      return await next()
+    } finally {
+      programDeadlineMap.delete(exec.token)
+    }
+  })
 
   const getJobs = (agent: Agent): JobRegistry | undefined => {
     if (!jobs || disposed || !isMainAgent(agent)) return undefined
@@ -209,7 +227,7 @@ export function installGitBashTakeover(
       return
     }
     const foreground = createGitBashTool(ctx, { resolveBashPath, checkAccess })
-    const background = createGitBashTool(ctx, { resolveBashPath, checkAccess, getJobs })
+    const background = createGitBashTool(ctx, { resolveBashPath, checkAccess, getJobs, programDeadlineMap })
     // 每个 Agent 在步骤边界切换定义，避免另一会话重载服务时让已捕获的 PTC 绑定失效
     const toolFor = (scope?: object) => routing.get(scope as Agent)?.background ? background : foreground
     let release: () => void
@@ -341,6 +359,8 @@ export function installGitBashTakeover(
     disposeSession()
     disposeVolatile()
     disposeController()
+    disposeBudget()
+    programDeadlineMap.clear()
     void jobFiber.dispose()
     cleanupPending = false
     availablePath = undefined
