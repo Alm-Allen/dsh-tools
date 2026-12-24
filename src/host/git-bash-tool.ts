@@ -215,7 +215,7 @@ export function createGitBashTool(ctx: Context, options: CreateGitBashToolOption
       const sessionCwd = await ctx.workingDirectory.ensure(agent, exec.signal)
       const workdir = resolveGitBashWorkdir(args.workdir, sessionCwd)
       const timeoutMs = Math.min(args.timeoutMs ?? GIT_BASH_DEFAULT_TIMEOUT_MS, GIT_BASH_MAX_TIMEOUT_MS)
-      const request = { command: args.command, workdir, timeoutMs, dshEnv: ctx.shellEnv.collect(exec) }
+      const request = { command: args.command, description: args.description, workdir, timeoutMs, dshEnv: ctx.shellEnv.collect(exec) }
       // 后台任务发布前完成预检；前台任务的等待时间包含异步路径检查
       const preparedPath = args.run_in_background ? await options.resolveBashPath(agent, exec.signal) : undefined
       if (exec.signal.aborted) throw gitBashAborted()

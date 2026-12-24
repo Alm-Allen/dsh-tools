@@ -44,6 +44,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
+// α.1 的关联服务键规范是 remote:pluginManager，但其 Cordis 仍会把旧点号键归一为冒号。
+// rc.5 的 Cordis 4.2.1 不识别冒号键，直接改名会让插件等不到服务；因此保留两版都能加载的旧键。
 export const inject = ['slots', 'locale', 'modelDirectories', 'configForms', 'remote', 'remote.pluginManager']
 
 export function apply(ctx: ClientContext): void {

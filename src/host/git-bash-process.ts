@@ -28,6 +28,7 @@ export interface GitBashForegroundResult extends Omit<ShellRunResult, 'signal' |
 export interface GitBashRunRequest {
   bashPath: string
   command: string
+  description?: string
   workdir: string
   timeoutMs: number
   signal: AbortSignal

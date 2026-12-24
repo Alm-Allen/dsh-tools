@@ -19,7 +19,7 @@ import { omitCoveredCheckpoints, projectAdvisorTranscript } from './transcript.t
 import { AdvisorContextError, prepareAdvisorDelivery, type MainSummaryReplay } from './compression.ts'
 import { requestAdvisor, type AdvisorLlm, type AdvisorModelInfo } from './request.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
-import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
+import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSdk, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
 import { AdvisorInjectionStore } from './context-injection-store.ts'
 import { advisorSelectionFromConfig, registerAdvisorSettingsRoute } from './settings-route.ts'
 
@@ -523,17 +523,13 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     try { return (agent as AdvisorAgent | undefined)?.session?.header?.agentPreset === ADVISOR_SUBAGENT_PRESET } catch { return false }
   }
   const disposeAdvisorAssemblyFilter = installAdvisorAssemblyToolFilter(ctx, isAdvisorSubagent)
-  // 自身作用域注册的工具不受 restrict 影响，隐藏原生 SDK 两张类型表中的额外成员，执行仍由 guard 拦截
   const disposeAdvisorSdkFilter = ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
     if (!context.agent || !isAdvisorSubagent(context.agent)) return assembly
     const sdk = assembly.sections.find(section => section.name === 'tools:sdk')
     if (!sdk) return assembly
     const allow = advisorToolScopes.get(context.agent)?.allow ?? []
-    sdk.text = sdk.text.replace(/^interface Tool(?:Args|Output)Map \{\n[\s\S]*?^\}/gm, table => table.replace(
-      /^(?:  \/\*\* .* \*\/\n)?  ([\w$]+|".*?"): .*\n(?:    .*\n|  \}.*\n)*/gm,
-      (member, name: string) => allow.includes(name) ? member : '',
-    ))
+    sdk.text = filterAdvisorSdk(sdk.text, allow)
     return assembly
   })
   const releaseAdvisorRestriction = (agent: unknown): void => {

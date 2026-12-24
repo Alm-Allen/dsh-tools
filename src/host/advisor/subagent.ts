@@ -25,6 +25,28 @@ export function filterAdvisorSubagentTools<T extends { readonly name?: unknown }
   return tools.filter(tool => tool.name === RUN_CODE_NAME)
 }
 
+// 自身作用域的工具不受 restrict 影响，需连同说明一起从原生 SDK 中移除。调用仍由 guard 校验。
+export function filterAdvisorSdk(text: string, allow: readonly string[]): string {
+  if (!allow.includes('bash')) {
+    text = text.replace(/ When no separate `bash` schema is supplied, .*\n\n`run_code\(.*\)`/, '')
+  }
+
+  // 0.4 将工具拆成独立的标题、可选描述和签名块。标题会折叠空白，以实际绑定为准。
+  const section = /(?:^|\n\n)Available `run_code` tool `(.*)`:\n(?:\n.*\n)?```ts\n(tools.*?): \(args: [\s\S]*?\n```(?=\n|$)/g
+  text = text.replace(section, (block, name: string, binding: string) =>
+    allow.includes(name) && binding === `tools.${name}` ? block : '',
+  )
+
+  // 0.3 把参数和返回值分别放在两张类型表中。
+  return text.replace(/^(interface Tool(?:Args|Output)Map \{)\n([\s\S]*?)^\}/gm, (_, header: string, body: string) => {
+    const members = body.replace(
+      /^(?:  \/\*\* .* \*\/\n)?  ([\w$]+|".*?"): .*\n(?:    .*\n|  \}.*\n)*/gm,
+      (member, name: string) => allow.includes(name) ? member : '',
+    )
+    return members ? `${header}\n${members}}` : `${header}}`
+  })
+}
+
 /**
  * The advisor preset is an implementation detail, not a user-selectable preset:
  * it is registered only for the instant a child is mounted or resumed, then removed

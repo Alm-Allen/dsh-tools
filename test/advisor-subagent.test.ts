@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { AdvisorService } from '../src/host/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../src/host/advisor/selection-store.ts'
-import { AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, advisorSubagentPresetDefinition, filterAdvisorSubagentTools, type AdvisorSubagentRuntime } from '../src/host/advisor/subagent.ts'
+import { AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, advisorSubagentPresetDefinition, filterAdvisorSdk, filterAdvisorSubagentTools, type AdvisorSubagentRuntime } from '../src/host/advisor/subagent.ts'
 import { advisorSettlementChildIdOf, advisorSubagentToolRestriction, installAdvisorAssemblyToolFilter, withoutAdvisorSettlementMessages } from '../src/host/advisor/index.ts'
 import { AdvisorInjectionStore } from '../src/host/advisor/context-injection-store.ts'
 import { projectAdvisorTranscript } from '../src/host/advisor/transcript.ts'
@@ -163,6 +163,36 @@ describe('advisor subagent preset', () => {
     dispose()
   })
 })
+
+describe('advisor SDK visibility', () => {
+  it('filters both 0.3 maps without deleting keys inside retained declarations', () => {
+    const read = '  /** Read */\n  read: {\n    write?: boolean;\n  };'
+    const sdk = [
+      'interface ToolArgsMap {', read, '  /** Hidden */', '  "custom-tool": {};', '}',
+      'interface ToolOutputMap {', '  read: string;', '  "custom-tool": string;', '}',
+    ].join('\n')
+    expect(filterAdvisorSdk(sdk, ['read'])).toBe([
+      'interface ToolArgsMap {', read, '}', 'interface ToolOutputMap {', '  read: string;', '}',
+    ].join('\n'))
+    expect(filterAdvisorSdk(sdk, [])).toBe('interface ToolArgsMap {}\ninterface ToolOutputMap {}')
+  })
+
+  it('removes whole 0.4 sections with or without descriptions and verifies the actual binding', () => {
+    const read = 'Available `run_code` tool `read`:\n\nRead\n```ts\ntools.read: (args: {\n  write?: boolean;\n}) => Promise<string>\n```'
+    const hidden = 'Available `run_code` tool `custom-tool`:\n```ts\ntools["custom-tool"]: (args: {}) => Promise<string>\n```'
+    const alias = read.replace('tools.read', 'tools[" read "]')
+    const sdk = ['Intro', hidden, read, alias, 'End'].join('\n\n')
+    expect(filterAdvisorSdk(sdk, ['read'])).toBe(['Intro', read, 'End'].join('\n\n'))
+    expect(filterAdvisorSdk(sdk, [])).toBe('Intro\n\nEnd')
+  })
+
+  it('keeps the native Bash example only when the child can use Bash', () => {
+    const sdk = 'Intro. When no separate `bash` schema is supplied, invoke a declared `bash` binding inside `run_code`:\n\n`run_code({ code: "inspect(await tools.bash({ command: \'pwd\' }))", description: "Show current directory" })`'
+    expect(filterAdvisorSdk(sdk, ['pwsh'])).toBe('Intro.')
+    expect(filterAdvisorSdk(sdk, ['bash'])).toBe(sdk)
+  })
+})
+
 describe('advisor transcript projection', () => {
   it('drops only the parent system prompt and reasoning blocks', () => {
     const messages = [

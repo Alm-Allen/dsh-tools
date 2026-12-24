@@ -254,7 +254,7 @@ describe('Git Bash bash tool definition', () => {
   })
 })
 
-function jobContext(fixture: SpawnFixture = {}) {
+function jobContext(fixture: SpawnFixture = {}, withAlphaJobs = false) {
   const { ctx, subprocess } = toolContext(fixture)
   const warn = vi.fn()
   const resolveBashPath = vi.fn(async (_agent: unknown, _signal: AbortSignal) => bashPath)
@@ -268,6 +268,7 @@ function jobContext(fixture: SpawnFixture = {}) {
     kill: vi.fn((_id, _owner, reason) => hooks.cancel(reason)),
     read: vi.fn(),
     remove: vi.fn(),
+    ...(withAlphaJobs ? { detach: vi.fn() } : {}),
   }
   const tool = createGitBashTool({ ...ctx, logger: { warn } } as never, {
     resolveBashPath, getJobs: () => jobs as unknown as JobRegistry,
@@ -332,7 +333,8 @@ describe('Git Bash jobs', () => {
     const result = await run({ run_in_background: true, timeoutMs: 1 }, caller.signal)
     expect(result).toEqual({ kind: 'background', jobId: 'bash-1', cwd: workdir })
     const spec = jobs.start.mock.calls[0][0]
-    expect(spec).toMatchObject({ kind: 'bash', label: 'printf hello', owner: 'main-session', toolCall: { callId: 'call-1', rootCallId: 'call-1' } })
+    expect(spec).toMatchObject({ kind: 'bash', label: 'printf hello', description: 'Print greeting', owner: 'main-session', toolCall: { callId: 'call-1', rootCallId: 'call-1' } })
+    expect(spec).not.toHaveProperty('attached')
     expect(spec.output?.map(source => source.channel)).toEqual(['stdout', 'stderr'])
     expect(spec.output?.[0].read(3)).toMatchObject({ text: '文', nextOffset: 6 })
     caller.abort()
@@ -388,6 +390,50 @@ describe('Git Bash jobs', () => {
     expect(jobs.read).toHaveBeenCalledExactlyOnceWith('bash-1', 'main-session')
     expect(jobs.remove).not.toHaveBeenCalled()
     hooks().cancel()
+    await hooks().done
+  })
+
+  it('marks only foreground jobs attached when the alpha registry exposes detach', async () => {
+    const alpha = jobContext({}, true)
+    await alpha.run()
+    expect(alpha.jobs.start.mock.calls[0][0]).toMatchObject({ attached: true })
+
+    const alphaBackground = jobContext({}, true)
+    await alphaBackground.run({ run_in_background: true })
+    expect(alphaBackground.jobs.start.mock.calls[0][0]).not.toHaveProperty('attached')
+    await alphaBackground.hooks().done
+
+    const rc = jobContext()
+    await rc.run()
+    expect(rc.jobs.start.mock.calls[0][0]).not.toHaveProperty('attached')
+  })
+
+  it('detaches an alpha foreground job before the consuming read when its wait expires', async () => {
+    const { run, jobs, hooks } = jobContext({ resolveOnAbort: true }, true)
+    jobs.wait.mockResolvedValueOnce({ status: 'running' } as never)
+    jobs.read.mockReturnValueOnce({
+      chunks: [{ channel: 'stdout', text: 'partial' }], lossy: false,
+      job: { output: { spillPaths: [] } },
+    })
+    expect(await run({ timeoutMs: 42 })).toMatchObject({ kind: 'promoted', jobId: 'bash-1', output: 'partial' })
+    expect(jobs.detach).toHaveBeenCalledExactlyOnceWith('bash-1', 'main-session')
+    expect(jobs.detach!.mock.invocationCallOrder[0]).toBeLessThan(jobs.read.mock.invocationCallOrder[0])
+    expect(jobs.remove).not.toHaveBeenCalled()
+    hooks().cancel()
+    await hooks().done
+  })
+
+  it('detaches an alpha foreground job that is still stopping instead of removing it', async () => {
+    const { run, jobs, hooks, resolveBashPath } = jobContext({}, true)
+    resolveBashPath.mockImplementationOnce((_agent, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    }))
+    jobs.wait.mockResolvedValueOnce({ status: 'running' } as never).mockResolvedValue({ status: 'stopping' } as never)
+    const result = await run({ timeoutMs: 1 })
+    expect(result).toMatchObject({ kind: 'foreground', timedOut: true, aborted: false })
+    expect(jobs.kill).toHaveBeenCalledWith('bash-1', 'main-session', 'timed out during preparation')
+    expect(jobs.detach).toHaveBeenCalledExactlyOnceWith('bash-1', 'main-session')
+    expect(jobs.remove).not.toHaveBeenCalled()
     await hooks().done
   })
 

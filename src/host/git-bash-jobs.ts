@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { JobId, JobOutcome, JobOutputSource, JobRegistry, JobView } from '@deepseek-ai/dsh-jobs'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubprocessHandle, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { GIT_BASH_MAX_TIMEOUT_MS, gitBashAborted, gitBashForegroundResult, spawnGitBash, waitForGitBash } from './git-bash-process.ts'
@@ -14,6 +15,9 @@ type JobRequest = Omit<GitBashRunRequest, 'signal' | 'bashPath'> & (
   | { background: false; resolveBashPath(signal: AbortSignal): Promise<string> }
 )
 
+type GitBashJobSpec = Parameters<JobRegistry['start']>[0] & { attached?: boolean; description?: string }
+type AttachableJobRegistry = JobRegistry & { detach?(id: JobId, caller?: SessionId): void }
+
 export async function runGitBashJob(
   ctx: Context, jobs: JobRegistry, exec: ToolExecution, request: JobRequest,
 ): Promise<GitBashResult | undefined> {
@@ -25,6 +29,9 @@ export async function runGitBashJob(
   let outcome: SubprocessOutcome | undefined
   let failure: { error: unknown } | undefined
   let stopped: string | undefined
+  // α.1 才有的 attached/detach 协议；旧版 rc 的注册表没有 detach，保持原有可见行为
+  const attachableJobs = jobs as AttachableJobRegistry
+  const supportsAttachedJobs = typeof attachableJobs.detach === 'function'
   const source = (channel: 'stdout' | 'stderr'): JobOutputSource => ({
     channel,
     read: fromByte => handle?.collected[channel]?.readFrom(fromByte) ?? { text: '', nextOffset: fromByte, lossy: false },
@@ -32,9 +39,11 @@ export async function runGitBashJob(
 
   let jobId: JobId
   try {
-    jobId = jobs.start({
+    const spec: GitBashJobSpec = {
       kind: 'bash',
       label: request.command,
+      ...(request.description === undefined ? {} : { description: request.description }),
+      ...(supportsAttachedJobs && !request.background ? { attached: true } : {}),
       owner,
       toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
       output: [source('stdout'), source('stderr')],
@@ -68,7 +77,8 @@ export async function runGitBashJob(
           },
         }
       },
-    })
+    }
+    jobId = jobs.start(spec)
   } catch (error) {
     // 只有注册前被拒绝才可重试；启动失败由 done 报告，不能再执行一次命令
     ctx.logger.warn(`Git Bash 任务注册被拒绝，改用前台超时终止：${String(error)}`)
@@ -76,6 +86,7 @@ export async function runGitBashJob(
   }
   if (request.background) return { kind: 'background', jobId, cwd }
 
+  const detach = (): void => { attachableJobs.detach?.(jobId, owner) }
   const remove = (): void => {
     try {
       jobs.remove(jobId, owner)
@@ -90,8 +101,9 @@ export async function runGitBashJob(
     let settled: JobView
     do {
       settled = await jobs.wait(jobId, GIT_BASH_MAX_TIMEOUT_MS, owner)
-    } while (settled.status === 'running' || settled.status === 'stopping')
-    remove()
+    } while ((settled.status === 'running' || settled.status === 'stopping') && !supportsAttachedJobs)
+    if (settled.status === 'running' || settled.status === 'stopping') detach()
+    else remove()
   }
   let view: JobView
   try {
@@ -108,6 +120,8 @@ export async function runGitBashJob(
       await stop('timed out during preparation')
       return gitBashForegroundResult(request, undefined, undefined, true, false)
     }
+    // 超时晋升前必须先脱离 attached，否则不会进入后台名册和 job_list
+    detach()
     // 只消费一次，后续 job_output 从相同游标续读
     const { chunks, lossy, job } = jobs.read(jobId, owner)
     let output = chunks.filter(chunk => chunk.channel !== 'stderr' && chunk.channel !== 'log').map(chunk => chunk.text).join('')

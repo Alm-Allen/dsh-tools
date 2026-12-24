@@ -313,7 +313,7 @@ test('advisor PTC bindings track Git Bash without exposing other tools or backgr
   assert.deepEqual(bindings(), advisorSubagentAllowedToolNames('win32', true).toSorted())
   const step = { agent, declarations: ctx.tools.getAll(agent) }
   const sdk = ptc.renderSdk(step)
-  assert.match(sdk, /^  bash: /m)
+  assert.match(sdk, /^(?:  bash: |tools\.bash: \(args: )/m)
   assert.doesNotMatch(sdk, /pwsh:|run_in_background|consult_advisor:|write:/)
   const ownTool = agent.ctx.tools.register(defineTool({
     name: 'custom-tool', description: 'hidden helper', parameters: { payload: { type: 'string' } },
@@ -333,7 +333,7 @@ test('advisor PTC bindings track Git Bash without exposing other tools or backgr
   mode = 'workspace-write'
   ctx.emit('session/event', agent.session, { type: 'sandbox/mode' })
   assert.deepEqual(bindings(), advisorSubagentAllowedToolNames().toSorted())
-  assert.match(ptc.renderSdk({ agent, declarations: step.declarations }), /^  pwsh: /m)
+  assert.match(ptc.renderSdk({ agent, declarations: step.declarations }), /^(?:  pwsh: |tools\.pwsh: \(args: )/m)
   assert.ok(ctx.tools.checkGuards({ agent, name: 'bash', parent: {} }))
   assert.equal(ctx.tools.checkGuards({ agent, name: 'pwsh', parent: {} }), undefined)
   assert.equal(ptc.renderSdk(step), sdk)
