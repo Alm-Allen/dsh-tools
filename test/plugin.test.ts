@@ -4,6 +4,7 @@ import { apply, Config } from '../src/index.ts'
 import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
 import { OPTIMIZER_PATH } from '../src/shared/prompt-optimizer.ts'
 import { REASONING_SEED_MODELS_PATH } from '../src/shared/seed-contracts.ts'
+import { ARCHIVED_SESSIONS_PATH } from '../src/shared/archived-sessions.ts'
 import { ROUTE_PREFIX } from '../src/compat.ts'
 
 describe('dsh-tools host entry', () => {
@@ -34,6 +35,7 @@ describe('dsh-tools host entry', () => {
       ADVISOR_STATE_PATH,
       `${ROUTE_PREFIX}/advisor/settings`,
       OPTIMIZER_PATH,
+      ARCHIVED_SESSIONS_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
     expect(injected).toContainEqual(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'])

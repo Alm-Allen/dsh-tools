@@ -19,6 +19,7 @@ import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/l
 import { NotificationBell } from './notifications/NotificationBell.tsx'
 import { createNotificationCenter, type NotificationRecord } from './notifications/center.ts'
 import { dictionaries as notificationDicts, NS_NOTIFICATIONS, type NotificationLocaleKey } from './notifications/locales.ts'
+import { dictionaries as archivedSessionsDicts, NS_ARCHIVED_SESSIONS, type ArchivedSessionsLocaleKey } from './archived-sessions/locales.ts'
 import { getDesktopUpdateBridge, installDesktopUpdateNotifications } from './notifications/desktop-updates.ts'
 import { hideOfficialDesktopUpdateButton } from './notifications/hide-desktop-update-button.ts'
 import { replyToPendingQuestion, type PendingQuestionSource, type QuestionReplyDraft } from './notifications/question-replies.ts'
@@ -37,6 +38,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'dsh-tools-advisor': AdvisorLocaleKey
     'dsh-tools-seed': SeedLocaleKey
     'dsh-tools-notifications': NotificationLocaleKey
+    'dsh-tools-archived-sessions': ArchivedSessionsLocaleKey
   }
 
   interface SlotMap {
@@ -59,6 +61,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_ADVISOR, advisorDicts), 'dsh-tools: advisor dictionaries')
   ctx.effect(() => ctx.locale.register(NS_SEED, seedDicts), 'dsh-tools: seed dictionaries')
   ctx.effect(() => ctx.locale.register(NS_NOTIFICATIONS, notificationDicts), 'dsh-tools: notification dictionaries')
+  ctx.effect(() => ctx.locale.register(NS_ARCHIVED_SESSIONS, archivedSessionsDicts), 'dsh-tools: archived sessions dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
   ctx.effect(() => hideOfficialDesktopUpdateButton(), 'dsh-tools: hide official desktop update button')
   void refreshSeedDisabledModels()
@@ -143,7 +146,7 @@ export function apply(ctx: ClientContext): void {
     try {
       return ctx.slots.register({
         name: 'plugins.bundle.config', key: PACKAGE_ID, locale: NS_SEED,
-        inject: () => ({ configForm }),
+        inject: () => ({ configForm, archivedT: ctx.locale.bind(NS_ARCHIVED_SESSIONS) }),
       }, SeedModelFilterSettings)
     } catch { return () => {} }
   })

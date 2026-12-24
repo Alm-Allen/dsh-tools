@@ -8,6 +8,8 @@ import {
   type ReasoningSeedModelFilterDto, type ReasoningSeedProviderGroupDto,
 } from '../../shared/seed-contracts.ts'
 import type { SeedLocaleKey } from './locales.ts'
+import type { ArchivedSessionsLocaleKey } from '../archived-sessions/locales.ts'
+import { ArchivedSessionsTab } from '../archived-sessions/ArchivedSessionsTab.tsx'
 import { AdvisorModelSettings } from '../advisor/AdvisorModelSettings.tsx'
 import { setSeedDisabledModels } from './model-filter-store.ts'
 import { EffortRouteMenu, ModelRouteMenu, matchingModelGroups } from '../ModelRoutePicker.tsx'
@@ -23,12 +25,13 @@ import {
 type Translate = (key: SeedLocaleKey, params?: Record<string, string>) => string
 type FilterView = 'summary' | 'page'
 type SettingsSnapshot = ConfigFormSnapshotLike<Record<string, unknown>> | undefined
-type SectionKey = 'features' | 'notifications' | 'page'
+type SectionKey = 'features' | 'notifications' | 'page' | 'archived'
 
 export interface SeedModelFilterProps {
   readonly view: FilterView
   readonly t: Translate
   readonly configForm?: ConfigFormLike<Record<string, unknown>> | undefined
+  readonly archivedT?: (key: ArchivedSessionsLocaleKey, params?: Record<string, string>) => string
 }
 
 interface ApiEnvelope<T> {
@@ -475,12 +478,13 @@ function visibleCount(ids: ReadonlySet<string>, draft: ReadonlySet<string>): num
 /** Plugin-page entry: bundle configuration renders only its page view. */
 export function SeedModelFilterSettings(props: SeedModelFilterProps): React.JSX.Element | null {
   if (props.view !== 'page') return null
-  return <SettingsPage t={props.t} configForm={props.configForm} />
+  return <SettingsPage t={props.t} configForm={props.configForm} archivedT={props.archivedT} />
 }
 
-function SettingsPage({ t, configForm }: {
+function SettingsPage({ t, configForm, archivedT }: {
   readonly t: Translate
   readonly configForm?: ConfigFormLike<Record<string, unknown>> | undefined
+  readonly archivedT?: (key: ArchivedSessionsLocaleKey, params?: Record<string, string>) => string
 }): React.JSX.Element {
   const subscribe = useCallback((notify: () => void) => configForm?.subscribe(notify) ?? (() => {}), [configForm])
   const settings = useSyncExternalStore(subscribe, () => configForm?.getSnapshot(), () => configForm?.getSnapshot())
@@ -516,6 +520,7 @@ function SettingsPage({ t, configForm }: {
     tab('features', t('sectionFeatures')),
     tab('notifications', t('sectionNotifications')),
     tab('page', t('sectionPage')),
+    tab('archived', t('sectionArchived')),
   ]
 
   const panelProps = (key: SectionKey) => ({
@@ -527,7 +532,7 @@ function SettingsPage({ t, configForm }: {
   })
 
   return <div style={pageStyle}>
-    <div style={{ maxWidth: 360 }}>
+    <div style={{ maxWidth: 480 }}>
       <SegmentedTabs items={tabs} value={section} onChange={setSection} label={t('sectionNavLabel')} size="sm" />
     </div>
     {(!settings || settings.status === 'unavailable') && <p style={noticeStyle} role="status">{t('configUnavailable')}</p>}
@@ -575,6 +580,10 @@ function SettingsPage({ t, configForm }: {
         <ConfigControlRow {...rowProps} field={HIDE_PLUGIN_README_FIELD} fallback={DEFAULT_HIDE_PLUGIN_README}
           label={t('readmeHideLabel')} hint={t('readmeHideHint')} last />
       </SettingsGroup>
+    </section>
+
+    <section {...panelProps('archived')}>
+      {archivedT !== undefined && <ArchivedSessionsTab t={archivedT} />}
     </section>
   </div>
 }

@@ -7,6 +7,7 @@ import type { OptimizerModel } from './shared/prompt-optimizer.ts'
 import { installReasoningSeed, resolveReasoningSeedEnabled } from './host/seed/reasoning-seed.ts'
 import { ReasoningSeedSessionStore } from './host/seed/session-store.ts'
 import { registerReasoningSeedModelRoutes, registerReasoningSeedRoutes } from './host/seed/routes.ts'
+import { registerArchivedSessionsRoutes } from './host/archived-sessions.ts'
 import { installGitBashTakeover } from './host/git-bash-takeover.ts'
 
 interface Volatile<T> { get(): T }
@@ -108,6 +109,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => registerReasoningSeedModelRoutes(ctx, seedSessions, ctx.llm), 'dsh-tools: reasoning seed model routes')
   ctx.effect(() => installAdvisor(ctx, config), 'dsh-tools: advisor')
   ctx.effect(() => registerPromptOptimizer(ctx, () => config.promptOptimizer?.get()), 'dsh-tools: prompt optimizer')
+  ctx.effect(() => registerArchivedSessionsRoutes(ctx), 'dsh-tools: archived sessions routes')
   ctx.inject(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], (scope) => {
     scope.effect(() => installGitBashTakeover(scope, config), 'dsh-tools: git bash takeover')
   })
