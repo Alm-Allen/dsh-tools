@@ -143,9 +143,9 @@ export function AdvisorMenuSwitch(props: AdvisorMenuSwitchProps): React.JSX.Elem
     }).finally(() => { if (mounted.current) setSaving(false) })
   }, [api, locked, reportFailure, sameModel, saving, sessionId, state, t])
 
-  if (sessionId === '') return null
+  if (sessionId === '' || sameModel) return null
   const loading = state === null && !unavailable
-  const checked = (state?.enabled ?? false) && !sameModel
+  const checked = state?.enabled ?? false
   return <div style={{ ...rowStyle, opacity: unavailable ? 0.6 : undefined }} aria-busy={loading || saving || undefined}>
     <span style={labelStyle}>
       <span>{props.t('label')}</span>
@@ -157,11 +157,10 @@ export function AdvisorMenuSwitch(props: AdvisorMenuSwitchProps): React.JSX.Elem
       </Tooltip>
       {loading && <span style={statusStyle} role="status">{props.t('loadingSummary')}</span>}
       {unavailable && <span style={statusStyle} role="status">{props.t('unavailableSummary')}</span>}
-      {sameModel && <span style={statusStyle} role="status">{props.t('sameModelDisabled')}</span>}
     </span>
     <Switch
       checked={checked}
-      disabled={props.locked || saving || state === null || unavailable || sameModel}
+      disabled={props.locked || saving || state === null || unavailable}
       label={props.t('label')}
       onChange={toggle}
     />

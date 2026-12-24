@@ -129,7 +129,7 @@ describe('AdvisorMenuSwitch', () => {
     expect(vi.mocked(Switch).mock.calls.at(-1)![0].checked).toBe(true)
   })
 
-  it('disables the advisor switch while the main and advisor models normalize to the same model, then restores it', async () => {
+  it('hides the advisor row while the main and advisor models normalize to the same model, then restores it', async () => {
     const sessionId = 'advisor-same-model-session'
     const state: AdvisorStateDto = {
       sessionId, enabled: true, selection: { provider: 'advisor-provider', model: 'claude-sonnet-4-5' },
@@ -141,20 +141,15 @@ describe('AdvisorMenuSwitch', () => {
     const directory = { getSnapshot: () => ({ current }), subscribe: () => () => undefined }
     const load = vi.fn()
     const view = harness(p => AdvisorMenuSwitch(p), { sessionId, locked: false, t: (key: string) => key, api, directory, load } as never)
-    view.draw()
+    expect(view.draw()).toContain('data-switch')
     await new Promise(resolve => setTimeout(resolve, 0))
     const blocked = view.draw()
-    expect(blocked).toContain('sameModelDisabled')
-    let toggle = vi.mocked(Switch).mock.calls.at(-1)![0]
-    expect(toggle.checked).toBe(false)
-    expect(toggle.disabled).toBe(true)
+    expect(blocked).not.toContain('data-switch')
+    expect(blocked).not.toContain('sameModelDisabled')
     expect(load).toHaveBeenCalledTimes(1)
-    toggle.onChange?.(true)
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(write).not.toHaveBeenCalled()
     current = { provider: 'main-provider', model: 'gpt-5.1' }
-    view.draw()
-    toggle = vi.mocked(Switch).mock.calls.at(-1)![0]
+    expect(view.draw()).toContain('data-switch')
+    let toggle = vi.mocked(Switch).mock.calls.at(-1)![0]
     expect(toggle.checked).toBe(true)
     expect(toggle.disabled).toBe(false)
     toggle.onChange?.(true)
