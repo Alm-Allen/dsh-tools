@@ -12,7 +12,8 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Input: 'input',
   Menu: ({ anchor, children }: { anchor: ReactNode; children?: ReactNode }) =>
     createElement('div', { 'data-mock-menu': '' }, anchor, children),
-  Tooltip: ({ children, label }: { children: ReactNode; label?: string }) => createElement('span', { 'data-mock-tooltip': label ?? '' }, children),
+  Tooltip: ({ children, label, portal }: { children: ReactNode; label?: string; portal?: boolean }) =>
+    createElement('span', { 'data-mock-tooltip': label ?? '', 'data-mock-tooltip-portal': portal ? '' : undefined }, children),
   UserMessageBubble: ({ children, style }: { children?: ReactNode; style?: object }) => createElement('div', { style }, children),
 }))
 vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
@@ -56,6 +57,13 @@ describe('notification bell', () => {
     expect(html).toContain('全部清除')
     expect(html).not.toContain('立即检查')
     expect(html).not.toContain('data-notification-arrival-bubble')
+  })
+
+  it('铃铛提示通过 portal 脱离侧栏的层叠上下文', () => {
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    expect(html).toContain(`data-mock-tooltip="${translate('bell')}" data-mock-tooltip-portal=""`)
   })
 
   it('treats only unread notifications not announced before as a new-arrival bubble candidate', () => {

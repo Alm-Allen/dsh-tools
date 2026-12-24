@@ -526,7 +526,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   return <div style={wide ? footerRootStyle : railRootStyle} data-plugin-notification-bell="">
     <span role="status" aria-live="polite" aria-atomic="true" style={liveStatusStyle}>{announcement}</span>
     <Menu open={open && hasNotifications} onClose={onClose} side="top" align="end" portal
-      anchor={<Tooltip label={label} side="top" delayMs={300} disabled={showEmpty || open}>
+      anchor={<Tooltip label={label} side="top" delayMs={300} portal disabled={showEmpty || open}>
         <button type="button" aria-label={label} aria-haspopup={hasNotifications ? 'menu' : undefined} aria-expanded={hasNotifications ? open : undefined}
           ref={bellRef}
           data-notifications={hasNotifications ? 'true' : 'false'}
