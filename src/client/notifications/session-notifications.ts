@@ -163,6 +163,11 @@ export function installSessionNotifications({ sessions, pending, remote, center,
     for (const record of center.getBubbleSnapshot()) {
       if (record.source === 'turn' && record.action?.type === 'open-session' && byId[record.action.sessionId]?.retainedBy.mainView) center.dismiss(record.id)
     }
+    // 已读记录是历史；未读任务卡片与气泡一样，进入来源会话后不再驻留
+    for (const record of center.getSnapshot()) {
+      if (record.read || record.source !== 'turn' || record.action?.type !== 'open-session') continue
+      if ((byId[record.action.sessionId]?.retainedBy.mainView ?? 0) > 0) center.dismiss(record.id)
+    }
     for (const sessionId of ids) onRunning(sessionId, byId[sessionId].running)
     for (const [id, run] of running) {
       if (byId[id]) continue

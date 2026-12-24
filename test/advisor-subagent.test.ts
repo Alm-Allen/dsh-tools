@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { AdvisorService } from '../src/host/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../src/host/advisor/selection-store.ts'
-import { AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, advisorSubagentPresetDefinition, filterAdvisorSdk, filterAdvisorSubagentTools, type AdvisorSubagentRuntime } from '../src/host/advisor/subagent.ts'
+import { AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, advisorSubagentPresetDefinition, filterAdvisorSdk, filterAdvisorSdkTool, filterAdvisorSubagentTools, type AdvisorSubagentRuntime } from '../src/host/advisor/subagent.ts'
 import { advisorSettlementChildIdOf, advisorSubagentToolRestriction, installAdvisorAssemblyToolFilter, withoutAdvisorSettlementMessages } from '../src/host/advisor/index.ts'
 import { AdvisorInjectionStore } from '../src/host/advisor/context-injection-store.ts'
 import { projectAdvisorTranscript } from '../src/host/advisor/transcript.ts'
@@ -162,6 +162,24 @@ describe('advisor subagent preset', () => {
     expect(assembly.tools.map((tool) => tool.name)).toEqual(['run_code'])
     dispose()
   })
+  it('hides the advisor from the main assembly only while the step model matches', async () => {
+    const service = { assemble: async (_context?: { agent?: unknown; modelSelection?: { readonly model?: string } }) => ({
+      tools: [{ name: 'read' }, { name: 'consult_advisor' }], sections: [], contexts: [], variables: {},
+    }) }
+    const seen: string[] = []
+    const dispose = installAdvisorAssemblyToolFilter({ systemPrompt: service } as never, () => false, (_agent, modelSelection) => {
+      const model = typeof modelSelection?.model === 'string' ? modelSelection.model : ''
+      seen.push(model)
+      return model === 'claude-sonnet-4-5'
+    })
+    const main = { session: { header: {} } }
+    const blocked = await service.assemble({ agent: main, modelSelection: { model: 'claude-sonnet-4-5' } })
+    expect(blocked.tools.map((tool) => tool.name)).toEqual(['read'])
+    const allowed = await service.assemble({ agent: main, modelSelection: { model: 'gpt-5.1' } })
+    expect(allowed.tools.map((tool) => tool.name)).toEqual(['read', 'consult_advisor'])
+    expect(seen).toEqual(['claude-sonnet-4-5', 'gpt-5.1'])
+    dispose()
+  })
 })
 
 describe('advisor SDK visibility', () => {
@@ -190,6 +208,15 @@ describe('advisor SDK visibility', () => {
     const sdk = 'Intro. When no separate `bash` schema is supplied, invoke a declared `bash` binding inside `run_code`:\n\n`run_code({ code: "inspect(await tools.bash({ command: \'pwd\' }))", description: "Show current directory" })`'
     expect(filterAdvisorSdk(sdk, ['pwsh'])).toBe('Intro.')
     expect(filterAdvisorSdk(sdk, ['bash'])).toBe(sdk)
+  })
+
+  it('hides only the advisor declaration from the main PTC SDK', () => {
+    const read = 'Available `run_code` tool `read`:\n\nRead\n```ts\ntools.read: (args: {}) => Promise<string>\n```'
+    const advisor = 'Available `run_code` tool `consult_advisor`:\n\nAsk\n```ts\ntools.consult_advisor: (args: {}) => Promise<string>\n```'
+    const sdk = ['Intro', advisor, read, 'End'].join('\n\n')
+    expect(filterAdvisorSdkTool(sdk, 'consult_advisor')).toBe(['Intro', read, 'End'].join('\n\n'))
+    const legacy = ['interface ToolArgsMap {', '  read: {};', '  consult_advisor: {};', '}', 'interface ToolOutputMap {', '  read: string;', '  consult_advisor: string;', '}'].join('\n')
+    expect(filterAdvisorSdkTool(legacy, 'consult_advisor')).toBe(['interface ToolArgsMap {', '  read: {};', '}', 'interface ToolOutputMap {', '  read: string;', '}'].join('\n'))
   })
 })
 

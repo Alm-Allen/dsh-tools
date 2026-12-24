@@ -167,6 +167,39 @@ describe('跨会话和窗口通知', () => {
     stop()
   })
 
+  it('未读任务气泡归档成卡片后，进入来源会话仍会移除卡片', () => {
+    const { center, running, list, storage, stop } = setup()
+    running('b', true); running('b', false)
+    vi.advanceTimersByTime(600)
+    expect(center.getBubbleSnapshot().map(item => item.id)).toEqual(['turn:b:1'])
+    center.archiveBubbles()
+    expect(center.getSnapshot().map(item => item.id)).toEqual(['turn:b:1'])
+    expect(storage.setItem).toHaveBeenLastCalledWith(expect.any(String), JSON.stringify(center.getSnapshot()))
+    list.value.byId.b.retainedBy.mainView = 1
+    list.notify()
+    expect(center.getSnapshot()).toEqual([])
+    expect(center.getBubbleSnapshot()).toEqual([])
+    expect(storage.setItem).toHaveBeenLastCalledWith(expect.any(String), '[]')
+    stop()
+  })
+
+  it('进入会话只移除该会话的未读任务卡片，已读历史和其他来源保留', () => {
+    const { center, list, stop } = setup()
+    const turn = { source: 'turn', title: '任务完成', message: '会话', createdAt: 1, action: { type: 'open-session' as const, sessionId: 'b' } }
+    center.publish(
+      { ...turn, id: 'turn:b:1' },
+      { ...turn, id: 'turn:b:2', createdAt: 2 },
+      { ...turn, id: 'turn:c:1', createdAt: 3, action: { ...turn.action, sessionId: 'c' } },
+      { id: 'pending:b:q', source: 'pending', transient: true, title: '等待回答', message: '会话', createdAt: 4, action: turn.action },
+      { id: 'plugin-update:x@2', source: 'plugin-update', title: '插件更新', message: 'x', createdAt: 5, action: { type: 'open-plugin', packageName: 'x' } },
+    )
+    center.markRead('turn:b:2')
+    list.value.byId.b.retainedBy.mainView = 1
+    list.notify()
+    expect(center.getSnapshot().map(item => item.id)).toEqual(['plugin-update:x@2', 'pending:b:q', 'turn:c:1', 'turn:b:2'])
+    stop()
+  })
+
   it('系统通知关闭不影响铃铛，短暂停顿和等待交互不会误报完成', () => {
     const { running, pending, center, events, popups, stop } = setup('off')
     running('b', true); running('b', false); running('b', true)

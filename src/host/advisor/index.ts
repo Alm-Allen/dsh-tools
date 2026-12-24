@@ -11,6 +11,7 @@ import {
   CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH, ADVISOR_TOOL_TIMEOUT_MS,
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto,
 } from '../../shared/advisor-contracts.ts'
+import { isSameAdvisorModel } from '../../shared/advisor-model-match.ts'
 import { ADVISOR_TOOL_DESCRIPTION, advisorFocusOf, formatAdvisorEvidence } from './prompt.ts'
 import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from './language.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
@@ -19,7 +20,7 @@ import { omitCoveredCheckpoints, projectAdvisorTranscript } from './transcript.t
 import { AdvisorContextError, prepareAdvisorDelivery, type MainSummaryReplay } from './compression.ts'
 import { requestAdvisor, type AdvisorLlm, type AdvisorModelInfo } from './request.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
-import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSdk, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
+import { ADVISOR_SUBAGENT_PRESET, AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, filterAdvisorSdk, filterAdvisorSdkTool, filterAdvisorSubagentTools, type AdvisorSubagentInput } from './subagent.ts'
 import { AdvisorInjectionStore } from './context-injection-store.ts'
 import { advisorSelectionFromConfig, registerAdvisorSettingsRoute } from './settings-route.ts'
 
@@ -60,6 +61,7 @@ interface AdvisorAgent {
   id?: unknown
   options?: { readonly subagentDepth?: number }
   ctx?: { tools?: AdvisorTools; fiber?: { readonly state?: unknown } }
+  model?: { current?: () => { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | undefined }
   session?: {
     id?: unknown
     header?: SessionHeader
@@ -144,7 +146,11 @@ export function useAdvisorGitBash(agent: Agent): () => void {
 }
 
 /** Filter the completed assembly: tools are attached after the system-prompt waterfall. */
-export function installAdvisorAssemblyToolFilter(ctx: Context, isAdvisor: (agent: unknown) => boolean): () => void {
+export function installAdvisorAssemblyToolFilter(
+  ctx: Context,
+  isAdvisor: (agent: unknown) => boolean,
+  isMainBlocked?: (agent: unknown, modelSelection?: { readonly model?: unknown }) => boolean,
+): () => void {
   let service: { assemble?: unknown } | undefined
   try {
     const traced = (ctx as unknown as { systemPrompt?: unknown }).systemPrompt as Record<PropertyKey, unknown> | undefined
@@ -154,11 +160,11 @@ export function installAdvisorAssemblyToolFilter(ctx: Context, isAdvisor: (agent
   const original = service.assemble
   if (typeof original !== 'function') return () => {}
   const owned = Object.hasOwn(service, 'assemble')
-  const patched = async (context?: { agent?: unknown }): Promise<unknown> => {
+  const patched = async (context?: { agent?: unknown; modelSelection?: { readonly model?: unknown } }): Promise<unknown> => {
     const assembly = await original.call(service, context) as { tools?: readonly { readonly name?: unknown }[] } | null | undefined
     if (!Array.isArray(assembly?.tools)) return assembly
     const advisor = isAdvisor(context?.agent)
-    if (!advisor && isMainAgent(context?.agent)) return assembly
+    if (!advisor && isMainAgent(context?.agent) && isMainBlocked?.(context?.agent, context?.modelSelection) !== true) return assembly
     const tools = advisor
       ? filterAdvisorSubagentTools(assembly.tools)
       : assembly.tools.filter((tool) => tool.name !== CONSULT_ADVISOR_TOOL_NAME)
@@ -179,18 +185,35 @@ export function installAdvisorAssemblyToolFilter(ctx: Context, isAdvisor: (agent
 interface AdvisorObservation {
   readonly sessionId: string
   readonly enabled: boolean
+  readonly selection?: AdvisorStateDto['selection']
 }
 
-export function createAdvisorVisibility(store: AdvisorSelectionStore) {
+export function createAdvisorVisibility(
+  store: AdvisorSelectionStore,
+  configuredSelection?: () => AdvisorStateDto['selection'] | undefined,
+) {
   const enabled = new Map<string, boolean>()
+  const selections = new Map<string, AdvisorStateDto['selection']>()
   const revisions = new Map<string, number>()
-  const remember = (state: Pick<AdvisorStateDto, 'sessionId' | 'enabled'>): void => {
+  const remember = (state: Pick<AdvisorStateDto, 'sessionId' | 'enabled'> & { readonly selection?: AdvisorStateDto['selection'] }): void => {
     revisions.set(state.sessionId, (revisions.get(state.sessionId) ?? 0) + 1)
     enabled.set(state.sessionId, state.enabled)
+    // 显式配置随时由 configuredSelection 读取；这里只缓存没有显式配置时的目录回退结果
+    if ('selection' in state && configuredSelection?.() === undefined) selections.set(state.sessionId, state.selection ?? null)
+  }
+  const currentSelectionOf = (sessionId: string): AdvisorStateDto['selection'] => {
+    const configured = configuredSelection?.()
+    return configured !== undefined ? configured : selections.get(sessionId) ?? null
+  }
+  const isBlockedBySameModel = (agent: unknown, mainModel?: string | null): boolean => {
+    const identity = advisorIdentityOf(agent)
+    if (!isMainAgent(agent) || enabled.get(identity.id) !== true) return false
+    return isSameAdvisorModel(mainModel ?? selectedMainModelOf(agent as AdvisorAgent), currentSelectionOf(identity.id)?.model)
   }
   return {
     remember,
-    isVisible: (agent: unknown): boolean => isMainAgent(agent) && enabled.get(advisorIdentityOf(agent).id) === true,
+    isBlockedBySameModel,
+    isVisible: (agent: unknown): boolean => isMainAgent(agent) && enabled.get(advisorIdentityOf(agent).id) === true && !isBlockedBySameModel(agent),
     commit: (observation: AdvisorObservation): void => {
       remember(observation)
     },
@@ -207,7 +230,7 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
         const state = await store.state(identity.id)
         // A newer switch owns the cache; this read must not report or write its value.
         if ((revisions.get(identity.id) ?? 0) !== revision) return undefined
-        return { sessionId: identity.id, enabled: state.enabled }
+        return { sessionId: identity.id, enabled: state.enabled, selection: state.selection }
       } catch {
         // A broken preference read must not advertise a tool that may be disabled.
         if ((revisions.get(identity.id) ?? 0) !== revision) return undefined
@@ -216,6 +239,7 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
     },
     clear(): void {
       enabled.clear()
+      selections.clear()
       revisions.clear()
     },
   }
@@ -254,6 +278,14 @@ function mainRouteOf(agent: AdvisorAgent | undefined): AdvisorRoute | null {
   return provider === '' || model === '' ? null : { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
 }
 
+function selectedMainModelOf(agent: AdvisorAgent | undefined): string | undefined {
+  try {
+    const selected = agent?.model?.current?.()?.model
+    if (typeof selected === 'string' && selected.trim() !== '') return selected
+  } catch { /* Agent 模型读取失败时继续使用最近请求配置 */ }
+  return mainRouteOf(agent)?.model
+}
+
 interface PreparedConsultation {
   route: AdvisorRoute
   messages: readonly Message[]
@@ -289,12 +321,16 @@ export class AdvisorService {
     args: { question: string; focus?: string; evidence?: string },
     session: NonNullable<AdvisorAgent['session']>,
     sessionId: string,
+    mainModel: string | null,
     signal: AbortSignal,
   ): Promise<Preparation> {
     const state = await this.selections.state(sessionId)
     if (!state.enabled) return { result: { status: 'disabled', advice: '', detail: '当前对话未启用顾问。' } }
     if (state.selection === null) return { result: { status: 'unconfigured', advice: '', detail: '请先在插件「工具箱」的配置页选择顾问模型。' } }
     const selection = state.selection
+    if (isSameAdvisorModel(mainModel, selection.model)) {
+      return { result: { status: 'disabled', advice: '', advisor: selection, detail: '顾问与主会话当前使用同一模型，已自动禁用顾问。' } }
+    }
     const info = await this.llm.resolveModelInfo(selection.provider, selection.model, signal).catch(() => undefined)
     const messages = session.deriveMessages!()
     const language = this.languageOf()
@@ -341,10 +377,11 @@ export class AdvisorService {
       return { status: 'unavailable', advice: '', detail: '顾问需要处于活动状态的智能体会话。' }
     }
     const session = agent.session
-    const preparation = await this.prepare(args, session, sessionId, signal)
+    const main = mainRouteOf(agent)
+    const mainModel = main?.model ?? selectedMainModelOf(agent) ?? null
+    const preparation = await this.prepare(args, session, sessionId, mainModel, signal)
     if ('result' in preparation) return preparation.result
     const { route, messages, info, question, timeoutMs, maxRetries, language, focusKind } = preparation.prepared
-    const main = mainRouteOf(agent)
     const active = this.selections.beginConsultation(sessionId, {
       id: randomUUID(), startedAt: Date.now(), question: args.question,
       ...(focusKind === 'other' ? {} : { focus: focusKind }),
@@ -406,7 +443,7 @@ export class AdvisorService {
         detail: error instanceof Error ? error.message : String(error) })
       throw error
     }
-    if (main !== null && result.advisor !== undefined && main.provider === result.advisor.provider && main.model === result.advisor.model) {
+    if (result.advisor !== undefined && isSameAdvisorModel(mainModel, result.advisor.model)) {
       const warning = '顾问与主模型是同一个模型，因此只会增加成本，无法提供独立视角。'
       return record({ ...result, detail: result.detail === undefined ? warning : `${result.detail}\n${warning}` })
     }
@@ -436,7 +473,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     const messages = withoutAdvisorSettlementMessages(decision.messages, childId)
     return messages.length === decision.messages.length ? decision : { ...decision, messages }
   })
-  const visibility = createAdvisorVisibility(store)
+  const visibility = createAdvisorVisibility(store, () => advisorSelectionFromConfig(config))
   const unmasked = new Map<string, AdvisorAgent>()
   // Tool registries already apply scoped restrictions before they expose a definition,
   // so this predicate must never query ctx.tools: a Code Mode root calls it while the
@@ -480,6 +517,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     if (execution.name !== CONSULT_ADVISOR_TOOL_NAME) return undefined
     const agent = execution.agent
     if (!isMainAgent(agent)) return 'Only the main agent can consult the advisor.'
+    if (visibility.isBlockedBySameModel(agent)) return 'Advisor is disabled because the main conversation uses the same model.'
     return unmasked.get(advisorIdentityOf(agent).id) === agent
       ? 'Advisor is disabled for this conversation.'
       : undefined
@@ -522,14 +560,24 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   const isAdvisorSubagent = (agent: unknown): boolean => {
     try { return (agent as AdvisorAgent | undefined)?.session?.header?.agentPreset === ADVISOR_SUBAGENT_PRESET } catch { return false }
   }
-  const disposeAdvisorAssemblyFilter = installAdvisorAssemblyToolFilter(ctx, isAdvisorSubagent)
+  const disposeAdvisorAssemblyFilter = installAdvisorAssemblyToolFilter(
+    ctx, isAdvisorSubagent,
+    (agent, modelSelection) => visibility.isBlockedBySameModel(
+      agent, typeof modelSelection?.model === 'string' ? modelSelection.model : undefined,
+    ),
+  )
   const disposeAdvisorSdkFilter = ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
-    if (!context.agent || !isAdvisorSubagent(context.agent)) return assembly
+    const advisor = context.agent !== undefined && isAdvisorSubagent(context.agent)
+    const mainBlocked = !advisor && context.agent !== undefined && isMainAgent(context.agent)
+      && visibility.isBlockedBySameModel(context.agent, typeof context.modelSelection?.model === 'string' ? context.modelSelection.model : undefined)
+    if (!advisor && !mainBlocked) return assembly
     const sdk = assembly.sections.find(section => section.name === 'tools:sdk')
     if (!sdk) return assembly
-    const allow = advisorToolScopes.get(context.agent)?.allow ?? []
-    sdk.text = filterAdvisorSdk(sdk.text, allow)
+    if (advisor) {
+      const allow = (context.agent === undefined ? undefined : advisorToolScopes.get(context.agent))?.allow ?? []
+      sdk.text = filterAdvisorSdk(sdk.text, allow)
+    } else sdk.text = filterAdvisorSdkTool(sdk.text, CONSULT_ADVISOR_TOOL_NAME)
     return assembly
   })
   const releaseAdvisorRestriction = (agent: unknown): void => {

@@ -5,7 +5,7 @@ import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolGuard } from '@deepseek-ai/dsh-tools'
-import { AdvisorService, installAdvisor, type createAdvisorStateHandler } from '../src/host/advisor/index.ts'
+import { AdvisorService, createAdvisorVisibility, installAdvisor, type createAdvisorStateHandler } from '../src/host/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../src/host/advisor/selection-store.ts'
 import { isToolNameVisible, isToolVisible } from '../src/host/advisor/tool-visibility.ts'
 import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
@@ -91,6 +91,12 @@ describe('advisor access', () => {
     }
     expect(isToolVisible(tool!, main)).toBe(true)
     expect((await systemPrompt.assemble({ agent: main })).tools).toHaveLength(2)
+    Object.assign(main.session, { requestHeader: () => ({ config: { provider: 'main-provider', model: 'Reviewer' } }) })
+    expect(isToolVisible(tool!, main)).toBe(false)
+    expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME, agent: main } as never)).toBeTruthy()
+    Object.assign(main.session, { requestHeader: () => ({ config: { provider: 'main-provider', model: 'other-model' } }) })
+    expect(isToolVisible(tool!, main)).toBe(true)
+    expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME, agent: main } as never)).toBeUndefined()
   })
 
   it.each([
@@ -213,6 +219,81 @@ describe('advisor state store', () => {
     expect(request).toMatchObject({ provider: 'demo', model: 'reviewer', reasoningEffort: 'high', purpose: 'advisor', tools: [] })
     expect(request?.system).toContain('You are a read-only advisor subagent')
     expect(request?.system).toContain('Output contract')
+  })
+
+  it('blocks an enabled consultation before resolving the model when main and advisor models match across providers', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-same-model.json`)
+    files.push(file)
+    const configured = new AdvisorSelectionStore(
+      () => ({ ...defaults(), selection: { provider: 'advisor-provider', model: 'claude-sonnet-4-5' } }),
+      file,
+    )
+    await configured.update('session-a', { enabled: true })
+    const resolveModelInfo = vi.fn(async () => ({}))
+    const stream = vi.fn()
+    const service = new AdvisorService(configured, { resolveModelInfo, stream } as never)
+    const deriveMessages = vi.fn(() => [])
+    const result = await service.consult({ question: 'Review' }, {
+      session: {
+        id: 'session-a',
+        requestHeader: () => ({ config: { provider: 'main-provider', model: 'Claude_4.5_Sonnet_20250929' } }),
+        deriveMessages,
+      },
+    }, new AbortController().signal)
+    expect(result).toMatchObject({ status: 'disabled', advice: '', detail: expect.stringContaining('同一模型') })
+    const firstStep = await service.consult({ question: 'Review' }, {
+      session: { id: 'session-a', deriveMessages },
+      model: { current: () => ({ provider: 'main-provider', model: 'claude-sonnet-4.5' }) },
+    }, new AbortController().signal)
+    expect(firstStep.status).toBe('disabled')
+    expect(resolveModelInfo).not.toHaveBeenCalled()
+    expect(stream).not.toHaveBeenCalled()
+    expect(deriveMessages).not.toHaveBeenCalled()
+    const state = await configured.state('session-a')
+    expect(state).toMatchObject({ enabled: true, activeConsultation: null, consultations: [] })
+  })
+
+  it('hides the advisor for a same-model selection and restores it when the main model changes', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-visibility.json`)
+    files.push(file)
+    const store = new AdvisorSelectionStore(
+      () => ({ ...defaults(), enabled: true, selection: { provider: 'advisor-provider', model: 'claude-sonnet-4-5' } }),
+      file,
+    )
+    const visibility = createAdvisorVisibility(store)
+    visibility.remember(await store.state('session-a'))
+    let mainModel = 'gpt-4.1'
+    const agent = {
+      id: 'session-a',
+      session: { id: 'session-a', header: {}, requestHeader: () => ({ config: { provider: 'main-provider', model: mainModel } }) },
+      model: { current: () => ({ provider: 'main-provider', model: mainModel }) },
+    }
+    expect(visibility.isVisible(agent)).toBe(true)
+    mainModel = 'claude-4.5-sonnet-20250929'
+    expect(visibility.isBlockedBySameModel(agent)).toBe(true)
+    expect(visibility.isVisible(agent)).toBe(false)
+    mainModel = 'gpt-5.1'
+    expect(visibility.isVisible(agent)).toBe(true)
+  })
+
+  it('uses the latest configured advisor model for model-conflict visibility', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-configured.json`)
+    files.push(file)
+    let configured = { provider: 'advisor-provider', model: 'claude-sonnet-4-5' }
+    const store = new AdvisorSelectionStore(() => ({ ...defaults(), enabled: true, selection: configured }), file)
+    const visibility = createAdvisorVisibility(store, () => configured)
+    visibility.remember({ sessionId: 'session-a', enabled: true, selection: { provider: 'stale', model: 'gpt-4.1' } })
+    const agent = {
+      id: 'session-a',
+      session: { id: 'session-a', header: {}, requestHeader: () => ({ config: { provider: 'main-provider', model: 'gpt-4.1' } }) },
+      model: { current: () => ({ provider: 'main-provider', model: 'gpt-4.1' }) },
+    }
+    expect(visibility.isVisible(agent)).toBe(true)
+    configured = { provider: 'other-provider', model: 'GPT-4.1' }
+    expect(visibility.isBlockedBySameModel(agent)).toBe(true)
+    expect(visibility.isVisible(agent)).toBe(false)
+    configured = { provider: 'other-provider', model: 'gpt-5.1' }
+    expect(visibility.isVisible(agent)).toBe(true)
   })
 
   it('uses the same summary on direct advisor retries without replaying the source transcript', async () => {

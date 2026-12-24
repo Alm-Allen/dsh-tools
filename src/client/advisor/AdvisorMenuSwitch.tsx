@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconInfoOutlineRegular, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ADVISOR_STATE_PATH, type AdvisorStateDto } from '../../shared/advisor-contracts.ts'
+import { isSameAdvisorModel } from '../../shared/advisor-model-match.ts'
 import type { AdvisorLocaleKey } from './locales.ts'
 
 type AdvisorPatch = { enabled?: boolean | null }
@@ -9,8 +10,19 @@ export interface AdvisorApi {
   write(sessionId: string, patch: AdvisorPatch): Promise<AdvisorStateDto>
 }
 
+export interface AdvisorModelDirectoryState {
+  readonly current: { readonly provider: string; readonly model: string } | null
+}
+
+export interface AdvisorDirectoryStore {
+  subscribe(listener: () => void): () => void
+  getSnapshot(): AdvisorModelDirectoryState
+}
+
 export interface AdvisorMenuSwitchProps {
   readonly sessionId?: string
+  readonly directory?: AdvisorDirectoryStore
+  readonly load?: () => void
   readonly locked?: boolean
   readonly dismiss?: () => void
   readonly reportFailure?: (message: string) => void
@@ -108,9 +120,15 @@ export function AdvisorMenuSwitch(props: AdvisorMenuSwitchProps): React.JSX.Elem
     }, () => { if (!cancelled) setUnavailable(true) })
     return () => { cancelled = true }
   }, [api, sessionId])
+  const directory = props.directory
+  const subscribeDirectory = useCallback((listener: () => void) => directory?.subscribe(listener) ?? (() => undefined), [directory])
+  const getDirectorySnapshot = useCallback(() => directory?.getSnapshot(), [directory])
+  const directoryState = useSyncExternalStore(subscribeDirectory, getDirectorySnapshot, getDirectorySnapshot)
+  useEffect(() => { props.load?.() }, [props.load])
   const { locked, reportFailure, t } = props
+  const sameModel = state !== null && isSameAdvisorModel(directoryState?.current?.model, state.selection?.model)
   const toggle = useCallback(() => {
-    if (sessionId === '' || state === null || saving || locked) return
+    if (sessionId === '' || state === null || saving || locked || sameModel) return
     const enabled = !state.enabled
     setSaving(true)
     void api.write(sessionId, { enabled }).then((value) => {
@@ -123,11 +141,11 @@ export function AdvisorMenuSwitch(props: AdvisorMenuSwitchProps): React.JSX.Elem
       const message = error instanceof Error ? error.message : String(error)
       reportFailure?.(t('failed', { message }))
     }).finally(() => { if (mounted.current) setSaving(false) })
-  }, [api, locked, reportFailure, saving, sessionId, state, t])
+  }, [api, locked, reportFailure, sameModel, saving, sessionId, state, t])
 
   if (sessionId === '') return null
   const loading = state === null && !unavailable
-  const checked = state?.enabled ?? false
+  const checked = (state?.enabled ?? false) && !sameModel
   return <div style={{ ...rowStyle, opacity: unavailable ? 0.6 : undefined }} aria-busy={loading || saving || undefined}>
     <span style={labelStyle}>
       <span>{props.t('label')}</span>
@@ -139,10 +157,11 @@ export function AdvisorMenuSwitch(props: AdvisorMenuSwitchProps): React.JSX.Elem
       </Tooltip>
       {loading && <span style={statusStyle} role="status">{props.t('loadingSummary')}</span>}
       {unavailable && <span style={statusStyle} role="status">{props.t('unavailableSummary')}</span>}
+      {sameModel && <span style={statusStyle} role="status">{props.t('sameModelDisabled')}</span>}
     </span>
     <Switch
       checked={checked}
-      disabled={props.locked || saving || state === null || unavailable}
+      disabled={props.locked || saving || state === null || unavailable || sameModel}
       label={props.t('label')}
       onChange={toggle}
     />

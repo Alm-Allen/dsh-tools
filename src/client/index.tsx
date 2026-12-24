@@ -110,10 +110,15 @@ export function apply(ctx: ClientContext): void {
       return ctx.slots.register({
         name: 'conversation.input.model.options', id: 'dsh-tools-advisor', order: 110,
         locale: NS_ADVISOR,
-        inject: (sessionId) => ({
-          sessionId: String(sessionId),
-          openSettings: () => { ctx.get('pluginNavigation')?.openBundle(PACKAGE_ID) },
-        }),
+        inject: (sessionId) => {
+          const directory = ctx.modelDirectories.directoryFor(sessionId)
+          return {
+            sessionId: String(sessionId),
+            directory: directory.store,
+            load: () => { void directory.load().catch(() => undefined) },
+            openSettings: () => { ctx.get('pluginNavigation')?.openBundle(PACKAGE_ID) },
+          }
+        },
       }, AdvisorMenuSwitch)
     } catch { return () => {} }
   })
