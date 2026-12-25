@@ -493,4 +493,17 @@ describe('notification bell', () => {
     expect(html).not.toContain('data-plugin-notification-center')
     expect(html).not.toContain('共 1 条通知')
   })
+
+  it('记忆确认只作为铃铛气泡展示，不进入通知中心消息卡片', () => {
+    const center = createNotificationCenter()
+    center.publishBubble(memoryProposalRecord({ id: 'p1', sessionId: 'b', sentence: '用户正在测试项目记忆功能，', kind: 'note', tags: [], createdAt: 10, question: MEMORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS }))
+    expect(center.getBubbleSnapshot()).toHaveLength(1)
+    expect(center.getSnapshot()).toEqual([])
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    expect(html).toContain('data-notifications="false"')
+    expect(html).not.toContain('data-plugin-notification-dot')
+    expect(html).not.toContain('data-plugin-notification-center')
+  })
 })

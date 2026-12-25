@@ -26,9 +26,12 @@ import { replyToPendingQuestion, type PendingQuestionSource, type QuestionReplyD
 import { createPluginUpdateMonitor } from './plugin-updates/monitor.ts'
 import { createPluginUpdater, installPluginUpdateNotifications, type PluginManagerRemote } from './plugin-updates/notifications.ts'
 import { installSessionNotifications, type SessionNotificationSources } from './notifications/session-notifications.ts'
+import { decideMemoryProposal, dismissMemoryProposal, installMemoryProposalNotifications } from './memory/proposal-notifications.ts'
+import { dictionaries as memoryDicts, NS_MEMORY, type MemoryLocaleKey } from './memory/locales.ts'
 import { PACKAGE_ID } from '../compat.ts'
 import {
   TOOLBOX_ENTRY_ID,
+  installPluginDetailLayout,
   installPluginReadmeVisibility,
   type ConfigFormLike,
 } from './plugin-settings.ts'
@@ -39,6 +42,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'dsh-tools-seed': SeedLocaleKey
     'dsh-tools-notifications': NotificationLocaleKey
     'dsh-tools-archived-sessions': ArchivedSessionsLocaleKey
+    'dsh-tools-memory': MemoryLocaleKey
   }
 
   interface SlotMap {
@@ -62,7 +66,9 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_SEED, seedDicts), 'dsh-tools: seed dictionaries')
   ctx.effect(() => ctx.locale.register(NS_NOTIFICATIONS, notificationDicts), 'dsh-tools: notification dictionaries')
   ctx.effect(() => ctx.locale.register(NS_ARCHIVED_SESSIONS, archivedSessionsDicts), 'dsh-tools: archived sessions dictionaries')
+  ctx.effect(() => ctx.locale.register(NS_MEMORY, memoryDicts), 'dsh-tools: memory dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
+  ctx.effect(() => installPluginDetailLayout(), 'dsh-tools: plugin detail layout')
   ctx.effect(() => hideOfficialDesktopUpdateButton(), 'dsh-tools: hide official desktop update button')
   void refreshSeedDisabledModels()
   const getRemote = () => (ctx.get('remote') as { pluginManager?: PluginManagerRemote } | undefined)?.pluginManager
@@ -75,6 +81,9 @@ export function apply(ctx: ClientContext): void {
   const desktopUpdateBridge = getDesktopUpdateBridge()
   const openDesktopUpdate = (): void => { void desktopUpdateBridge?.open().catch(() => undefined) }
   const answerQuestion = (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]): Promise<void> => {
+    if (record.source === 'memory-proposal') {
+      return decideMemoryProposal(record, reply).then(() => { notificationCenter.dismiss(record.id) })
+    }
     const uiSession = ctx.get('uiSession')
     if (uiSession === undefined) return Promise.reject(new Error('会话界面尚未就绪'))
     return replyToPendingQuestion(uiSession.pendingInteractions as unknown as PendingQuestionSource, record, reply)
@@ -91,6 +100,7 @@ export function apply(ctx: ClientContext): void {
     remote: ctx.get('remote') as SessionNotificationSources['remote'],
     center: notificationCenter, form: configForm, openSession, t: notificationText,
   }))
+  ctx.effect(() => installMemoryProposalNotifications({ center: notificationCenter, t: notificationText }), 'dsh-tools: memory proposal notifications')
   ctx.effect(() => {
     const stopPublishing = installPluginUpdateNotifications(pluginUpdates, notificationCenter, notificationText)
     const stopDesktopUpdates = installDesktopUpdateNotifications(notificationCenter, notificationText, desktopUpdateBridge)
@@ -146,7 +156,7 @@ export function apply(ctx: ClientContext): void {
     try {
       return ctx.slots.register({
         name: 'plugins.bundle.config', key: PACKAGE_ID, locale: NS_SEED,
-        inject: () => ({ configForm, archivedT: ctx.locale.bind(NS_ARCHIVED_SESSIONS) }),
+        inject: () => ({ configForm, archivedT: ctx.locale.bind(NS_ARCHIVED_SESSIONS), memoryT: ctx.locale.bind(NS_MEMORY) }),
       }, SeedModelFilterSettings)
     } catch { return () => {} }
   })
@@ -157,7 +167,7 @@ export function apply(ctx: ClientContext): void {
         name: 'sidebar.footer.action', id: 'dsh-tools-notification-bell', locale: NS_NOTIFICATIONS,
         inject: () => ({
           center: notificationCenter,
-          openSession, updatePlugin, openDesktopUpdate, answerQuestion,
+          openSession, updatePlugin, openDesktopUpdate, answerQuestion, dismissMemoryProposal,
           openBundle: (packageName: string) => { ctx.get('pluginNavigation')?.openBundle(packageName) },
         }),
       }, NotificationBell)

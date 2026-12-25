@@ -22,6 +22,7 @@ export interface NotificationBellProps {
   readonly updatePlugin: (record: NotificationRecord, onBubbleUpdated?: (message: string) => void) => Promise<void>
   readonly openDesktopUpdate?: () => void
   readonly answerQuestion?: (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]) => Promise<void>
+  readonly dismissMemoryProposal?: (record: NotificationRecord) => Promise<void>
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
@@ -464,7 +465,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   </div>, document.body)
 }
 
-export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, t }: NotificationBellProps): React.JSX.Element | null {
+export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, dismissMemoryProposal, t }: NotificationBellProps): React.JSX.Element | null {
   const notifications = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getSnapshot)
   const bubbleNotifications = useSyncExternalStore(center.subscribe, center.getBubbleSnapshot, center.getBubbleSnapshot)
   const allNotifications = useMemo(() => [...notifications, ...bubbleNotifications].sort((left, right) => right.createdAt - left.createdAt), [notifications, bubbleNotifications])
@@ -525,9 +526,11 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   const onBubbleClose = useCallback((record: NotificationRecord): void => {
     setArrivalQueue(queue => queue.filter(id => id !== record.id))
     setBubbleActive(false)
-    if (isQuestionNotificationBubble(record)) center.dismiss(record.id)
-    else if (record.bubble?.persistent && !isPinnedNotificationRecord(record)) center.replace({ ...record, bubbleDismissed: true })
-  }, [center])
+    if (isQuestionNotificationBubble(record)) {
+      center.dismiss(record.id)
+      if (record.source === 'memory-proposal' && dismissMemoryProposal !== undefined) void dismissMemoryProposal(record).catch(() => undefined)
+    } else if (record.bubble?.persistent && !isPinnedNotificationRecord(record)) center.replace({ ...record, bubbleDismissed: true })
+  }, [center, dismissMemoryProposal])
   const onBellClick = () => {
     if (hasNotifications) {
       center.archiveBubbles()

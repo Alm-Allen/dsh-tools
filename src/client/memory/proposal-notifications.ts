@@ -64,6 +64,16 @@ export async function decideMemoryProposal(record: NotificationRecord, reply: st
   if (!response.ok) throw new Error('记忆确认请求没有成功。')
 }
 
+export async function dismissMemoryProposal(record: NotificationRecord, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const question = record.bubble?.question
+  if (question === undefined) return
+  const response = await fetchImpl(MEMORY_PROPOSAL_PATH, {
+    method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: question.key, action: 'dismiss' }), keepalive: true,
+  })
+  if (!response.ok) throw new Error('关闭记忆确认气泡的请求没有成功。')
+}
+
 export interface MemoryProposalPollSources {
   readonly center: NotificationCenter
   readonly fetchImpl?: typeof fetch

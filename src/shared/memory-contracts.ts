@@ -11,8 +11,8 @@ export const MEMORY_PROPOSAL_OPTIONS = [
   { value: 'accept', label: MEMORY_PROPOSAL_ACCEPT_LABEL, description: MEMORY_PROPOSAL_ACCEPT_DESCRIPTION },
   { value: 'skip', label: MEMORY_PROPOSAL_SKIP_LABEL, description: MEMORY_PROPOSAL_SKIP_DESCRIPTION },
 ] as const
-export type MemoryProposalAction = 'accept' | 'skip'
-export type MemoryProposalOutcome = 'accepted' | 'rejected' | 'edited'
+export type MemoryProposalAction = 'accept' | 'skip' | 'dismiss'
+export type MemoryProposalOutcome = 'accepted' | 'rejected' | 'edited' | 'dismissed'
 
 export interface MemoryProposalDto {
   readonly id: string

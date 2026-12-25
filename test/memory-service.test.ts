@@ -130,6 +130,27 @@ describe('memory proposal gateway', () => {
     expect((inject.mock.calls[0]![0] as { source?: { kind?: string } }).source?.kind).toBe(MEMORY_RESULT_SOURCE_KIND)
     service.close()
   })
+
+  it('dismisses a proposal without saving it or sending a result to the AI', async () => {
+    const home = await tempDir('proposal-home-4')
+    process.env.DSH_HOME = home
+    const project = await tempDir('proposal-project-4')
+    const agents = new Map<string, { inject: ReturnType<typeof vi.fn> }>()
+    const ctx = contextFor(project, agents)
+    const service = new MemoryService(ctx)
+    const proposals = new MemoryProposalService(ctx, service, path.join(home, 'proposals.json'), () => 101)
+    const agent = { session: { id: 'dismiss-session', header: { cwd: project } } }
+    const proposed = await proposals.submit(agent, { sentence: '用户暂时不考虑保存这条记忆。' })
+    const inject = vi.fn()
+    agents.set('dismiss-session', { inject })
+    expect(await proposals.decide(proposed.id, 'dismiss')).toBe('dismissed')
+    expect((await proposals.listProposals()).proposals).toEqual([])
+    expect(await service.list(agent)).toEqual([])
+    await proposals.flushFeedback()
+    expect(inject).not.toHaveBeenCalled()
+    expect(await proposals.decide(proposed.id, 'dismiss')).toBe('dismissed')
+    service.close()
+  })
 })
 
 describe('memory tools', () => {
