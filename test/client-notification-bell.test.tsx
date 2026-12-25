@@ -21,6 +21,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
 
 import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, bubbleTailPlacement, notificationBellPinsToCorner, sidebarWidthForAnchor, sidebarRightForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, nextBubbleQueue, isQuestionNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
+import { NOTIFICATION_BELL_FOOTER_SEAT_SIZE, notificationBellWidePlacement } from '../src/client/notifications/NotificationBell.tsx'
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
@@ -175,6 +176,25 @@ describe('notification bell', () => {
     }
   })
 
+  it('宽侧栏的铃铛只在 footer action 行占 36×36 座位，不再用整行宽度挤掉其他插件入口', () => {
+    expect(NOTIFICATION_BELL_FOOTER_SEAT_SIZE).toBe(36)
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    const opening = html.match(/<div[^>]*data-plugin-notification-bell=""[^>]*>/)?.[0] ?? ''
+    expect(opening).toContain('width:36px')
+    expect(opening).toContain('height:36px')
+    expect(opening).toContain('flex:none')
+    expect(opening).toContain('margin-left:auto')
+    expect(opening).toContain('margin-bottom:-36px')
+    expect(opening).not.toContain('width:100%')
+  })
+
+  it('宽侧栏的铃铛按账号按钮矩形定位，账号行右侧另有入口时随按钮缩小的右边界内缩', () => {
+    expect(notificationBellWidePlacement({ top: 100, right: 500 }, { top: 200, right: 500, height: 44 })).toEqual({ top: 107, right: 4 })
+    expect(notificationBellWidePlacement({ top: 100, right: 500 }, { top: 200, right: 474, height: 44 })).toEqual({ top: 107, right: 30 })
+  })
+
   it('常驻更新气泡重新加载后仍待用户关闭，悬停或聚焦时暂停倒计时', () => {
     const persistent = { id: 'plugin-update:x@2', source: 'plugin-update', title: '插件更新', message: 'x', createdAt: 10, bubble: { persistent: true } }
     const ordinary = { ...persistent, bubble: undefined }
@@ -311,6 +331,9 @@ describe('notification bell', () => {
     const container = { style: { width: '100%' }, getBoundingClientRect: () => ({ width: 999 }), parentElement: sidebar }
     expect(sidebarWidthForAnchor({ parentElement: container } as unknown as HTMLElement)).toBe(420)
     expect(sidebarRightForAnchor({ parentElement: container } as unknown as HTMLElement)).toBe(420)
+    const seat = { style: { width: '36px' }, hasAttribute: (name: string) => name === 'data-plugin-notification-bell', getBoundingClientRect: () => ({ width: 36, right: 36 }), parentElement: container }
+    expect(sidebarWidthForAnchor({ parentElement: seat } as unknown as HTMLElement)).toBe(420)
+    expect(sidebarRightForAnchor({ parentElement: seat } as unknown as HTMLElement)).toBe(420)
   })
 
   it('侧栏收起后铃铛在气泡左半边时，尾巴镜像并把尖端对准铃铛中心', () => {
@@ -318,6 +341,33 @@ describe('notification bell', () => {
     const collapsed = bubbleTailPlacement(28, 8, 480, 20)
     expect(collapsed).toEqual({ left: 17, mirrored: true })
     expect(collapsed.left + 3).toBe(28 - 8)
+  })
+
+  it('普通摘要、富内容和提问等各类到达气泡共用同一个侧栏宽度上限', () => {
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const maxWidth = bubbleMaxWidthForSidebar(420, 1200)
+      const props = { anchor: {} as HTMLButtonElement, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
+        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn() }
+      const records = [
+        { id: 'summary', source: 'turn', title: '完成', message: '结果', createdAt: 1 },
+        { id: 'plugin', source: 'plugin-update', title: '插件更新', message: '有更新', createdAt: 1,
+          action: { type: 'open-plugin' as const, packageName: 'x', update: { from: '1', to: '2' } }, bubble: { persistent: true } },
+        { id: 'desktop', source: 'desktop-update', title: 'DSH 新版本', message: '可更新', createdAt: 1,
+          action: { type: 'desktop-update' as const, phase: 'available' as const } },
+        { id: 'question', source: 'pending', title: '等待回答', message: '会话', createdAt: 1,
+          action: { type: 'open-session' as const, sessionId: 's' },
+          bubble: { question: { sessionId: 's', key: 'k', questions: [{ id: 'q', question: '继续吗？' }] } } },
+      ]
+      for (const record of records) {
+        const html = renderToStaticMarkup(createElement(ArrivalBubble, { ...props, record, maxWidth }))
+        expect(html).toContain(`max-width:${maxWidth}px`)
+      }
+      const memory = memoryProposalRecord({ id: 'p1', sessionId: 'b', sentence: '测试记忆', kind: 'note', tags: [], createdAt: 10, question: MEMORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS })
+      expect(renderToStaticMarkup(createElement(ArrivalBubble, { ...props, record: memory, maxWidth }))).toContain(`max-width:${maxWidth}px`)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('会话摘要直接跳转，不宣告菜单；插件气泡提供更新按钮，下载时气泡和卡片都显示进度条', () => {

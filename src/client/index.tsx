@@ -165,7 +165,8 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('sidebar.footer.action', () => {
     try {
       return ctx.slots.register({
-        name: 'sidebar.footer.action', id: 'dsh-tools-notification-bell', locale: NS_NOTIFICATIONS,
+        // footer 入口按 order 升序排，铃铛留到最后让其他插件图标往左
+        name: 'sidebar.footer.action', id: 'dsh-tools-notification-bell', order: 100, locale: NS_NOTIFICATIONS,
         inject: () => ({
           center: notificationCenter,
           openSession, updatePlugin, openDesktopUpdate, answerQuestion, dismissMemoryProposal,

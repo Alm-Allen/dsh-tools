@@ -1,10 +1,13 @@
 interface DesktopUpdateButtonLike {
   hasAttribute(name: string): boolean
+  readonly className?: string
 }
 
 export function isOfficialDesktopUpdateButton(button: DesktopUpdateButtonLike, inLauncher: boolean): boolean {
-  // 连接指示器有 data-phase，设置入口在 settings.launcher；剩下的同排按钮就是桌面更新入口
-  return !inLauncher && !button.hasAttribute('data-phase')
+  // 同排还可能有第三方插件入口（例如 ds-harness-remote 的 Compact 账号入口），不能只靠排除法
+  if (inLauncher || button.hasAttribute('data-phase')) return false
+  const className = button.className ?? ''
+  return button.hasAttribute('aria-disabled') && /(?:^|[ _-])indicator(?:[ _-]|$)/.test(className)
 }
 
 // 官方入口的状态文案随语言和阶段变化，只按同一行里的结构位置识别，避免漏掉检查中、下载进度等状态

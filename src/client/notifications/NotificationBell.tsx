@@ -28,7 +28,9 @@ export interface NotificationBellProps {
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
-const footerRootStyle: React.CSSProperties = { display: 'flex', height: 0, justifyContent: 'flex-end', pointerEvents: 'none', position: 'relative', width: '100%', zIndex: 1 }
+export const NOTIFICATION_BELL_FOOTER_SEAT_SIZE = 36
+// 宽侧栏只占 footer action 行的 36×36 座位，让其他插件按 footer-lane 容量契约把入口排在左侧；负下边距抵回座位高度，按钮仍按账号按钮测量位置绝对叠放
+const footerRootStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', flex: 'none', height: NOTIFICATION_BELL_FOOTER_SEAT_SIZE, justifyContent: 'center', marginBottom: -NOTIFICATION_BELL_FOOTER_SEAT_SIZE, marginLeft: 'auto', pointerEvents: 'none', position: 'relative', width: NOTIFICATION_BELL_FOOTER_SEAT_SIZE, zIndex: 1 }
 const railRootStyle: React.CSSProperties = { display: 'flex', justifyContent: 'center' }
 const cornerRootStyle: React.CSSProperties = { bottom: 12, left: 12, position: 'fixed', zIndex: 30 }
 const bellButtonStyle: React.CSSProperties = {
@@ -127,11 +129,22 @@ export function notificationBellPinsToCorner(wide: boolean, platform: string | u
   return !wide && (windowsTitlebar || platform === 'darwin')
 }
 
+export function notificationBellWidePlacement(
+  rootRect: { top: number; right: number },
+  accountRect: { top: number; right: number; height: number },
+): { top: number; right: number } {
+  return {
+    top: Math.round(accountRect.top + (accountRect.height - 30) / 2 - rootRect.top),
+    right: Math.round(Math.max(4, rootRect.right - accountRect.right + 4)),
+  }
+}
+
 function sidebarRectForAnchor(anchor: HTMLElement): DOMRect | undefined {
   let element: HTMLElement | null = anchor.parentElement
   while (element !== null) {
-    // 侧栏根节点由 AppFrame 写入内联 px 宽度；100% 的占位容器不是侧栏本身
-    if (element.style.width.endsWith('px')) return element.getBoundingClientRect()
+    // 侧栏根节点由 AppFrame 写入内联 px 宽度；100% 的占位容器和铃铛自己的固定尺寸座位不是侧栏本身
+    const isNotificationBellSeat = typeof element.hasAttribute === 'function' && element.hasAttribute('data-plugin-notification-bell')
+    if (!isNotificationBellSeat && element.style.width.endsWith('px')) return element.getBoundingClientRect()
     element = element.parentElement
   }
   return undefined
@@ -585,10 +598,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     const measure = (): void => {
       const rootRect = root.getBoundingClientRect()
       const accountRect = account.getBoundingClientRect()
-      const next = {
-        top: Math.round(accountRect.top + (accountRect.height - 30) / 2 - rootRect.top),
-        right: Math.round(Math.max(4, rootRect.right - accountRect.right + 4)),
-      }
+      const next = notificationBellWidePlacement(rootRect, accountRect)
       setPlacement(current => current.top === next.top && current.right === next.right ? current : next)
       measureBubbleWidth()
     }
