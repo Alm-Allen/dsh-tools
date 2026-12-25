@@ -393,10 +393,12 @@ describe('Git Bash jobs', () => {
     await hooks().done
   })
 
-  it('marks only foreground jobs attached when the alpha registry exposes detach', async () => {
+  it('leaves foreground jobs un-attached when the alpha registry exposes detach', async () => {
     const alpha = jobContext({}, true)
     await alpha.run()
-    expect(alpha.jobs.start.mock.calls[0][0]).toMatchObject({ attached: true })
+    expect(alpha.jobs.start.mock.calls[0][0]).not.toHaveProperty('attached')
+    expect(alpha.jobs.detach).not.toHaveBeenCalled()
+    expect(alpha.jobs.remove).toHaveBeenCalledWith('bash-1', 'main-session')
 
     const alphaBackground = jobContext({}, true)
     await alphaBackground.run({ run_in_background: true })
@@ -408,7 +410,7 @@ describe('Git Bash jobs', () => {
     expect(rc.jobs.start.mock.calls[0][0]).not.toHaveProperty('attached')
   })
 
-  it('detaches an alpha foreground job before the consuming read when its wait expires', async () => {
+  it('keeps an alpha foreground job in the ordinary roster when its wait expires', async () => {
     const { run, jobs, hooks } = jobContext({ resolveOnAbort: true }, true)
     jobs.wait.mockResolvedValueOnce({ status: 'running' } as never)
     jobs.read.mockReturnValueOnce({
@@ -416,24 +418,27 @@ describe('Git Bash jobs', () => {
       job: { output: { spillPaths: [] } },
     })
     expect(await run({ timeoutMs: 42 })).toMatchObject({ kind: 'promoted', jobId: 'bash-1', output: 'partial' })
-    expect(jobs.detach).toHaveBeenCalledExactlyOnceWith('bash-1', 'main-session')
-    expect(jobs.detach!.mock.invocationCallOrder[0]).toBeLessThan(jobs.read.mock.invocationCallOrder[0])
+    expect(jobs.start.mock.calls[0][0]).not.toHaveProperty('attached')
+    expect(jobs.detach).not.toHaveBeenCalled()
     expect(jobs.remove).not.toHaveBeenCalled()
     hooks().cancel()
     await hooks().done
   })
 
-  it('detaches an alpha foreground job that is still stopping instead of removing it', async () => {
+  it('waits for a stopping alpha foreground job to settle and then removes it', async () => {
     const { run, jobs, hooks, resolveBashPath } = jobContext({}, true)
     resolveBashPath.mockImplementationOnce((_agent, signal) => new Promise((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true })
     }))
-    jobs.wait.mockResolvedValueOnce({ status: 'running' } as never).mockResolvedValue({ status: 'stopping' } as never)
+    jobs.wait
+      .mockResolvedValueOnce({ status: 'running' } as never)
+      .mockResolvedValueOnce({ status: 'stopping' } as never)
+      .mockResolvedValueOnce({ status: 'completed' } as never)
     const result = await run({ timeoutMs: 1 })
     expect(result).toMatchObject({ kind: 'foreground', timedOut: true, aborted: false })
     expect(jobs.kill).toHaveBeenCalledWith('bash-1', 'main-session', 'timed out during preparation')
-    expect(jobs.detach).toHaveBeenCalledExactlyOnceWith('bash-1', 'main-session')
-    expect(jobs.remove).not.toHaveBeenCalled()
+    expect(jobs.detach).not.toHaveBeenCalled()
+    expect(jobs.remove).toHaveBeenCalledExactlyOnceWith('bash-1', 'main-session')
     await hooks().done
   })
 
