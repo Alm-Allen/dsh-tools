@@ -125,8 +125,8 @@ Windows 上装有 Git for Windows 且检测成功时，工具箱会注册模型�
 
 ## 发布
 
-同步 `package.json` 和 `package-lock.json` 的根版本，更新变更记录后提交。推送对应的 `vX.Y.Z` 标签会触发 [Release 工作流](./.github/workflows/release.yml)。版本校验、类型检查、测试、构建和打包预检都通过后，工作流会创建 GitHub Release。已有标签可在 Actions 中手动运行 Release 工作流并填写标签名重试。
+完整步骤见 [发布流程](./docs/release.md)。同步 `package.json` 和 `package-lock.json` 的根版本，更新变更记录后提交。推送对应的 `vX.Y.Z` 标签会触发 [Release 工作流](./.github/workflows/release.yml)。版本校验、类型检查、测试、构建和打包预检都通过后，工作流会创建 GitHub Release。已有标签可在 Actions 中手动运行 Release 工作流并填写标签名重试。
 
-npm 需单独发布。确认本地构建对应发布标签、`npm pack --dry-run` 文件清单正确，且已登录有发布权限的账号后，运行 `npm publish --access public --registry=https://registry.npmjs.org/`。
+npm 需单独发布。默认用户已配置好 `NPM_TOKEN`，未配置时直接请用户配置。确认本地构建对应发布标签、`npm pack --dry-run` 文件清单正确后，运行 `npm publish --access public --registry=https://registry.npmjs.org/`；发布命令成功即视为完成，不要轮询 registry。
 
 版本变化见 [CHANGELOG.md](./CHANGELOG.md)。

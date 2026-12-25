@@ -132,7 +132,7 @@ npm pack --dry-run
 - 改客户端后必须重新 build；当前没有浏览器自动化测试，UI 需要真实打开 DSH 页面确认。
 - 提交前检查 `git status` 和 `git diff --check`，不要把 `lib/`、`node_modules/`、临时 `.tgz` 或无关文件带进提交。
 - 推送 `vX.Y.Z` tag 会触发 `.github/workflows/release.yml`；tag 必须与 `package.json` 的 version 完全一致。工作流只创建 GitHub Release，不发布 npm。已有 tag 可用 workflow_dispatch 填写 tag 重跑。
-- 发版直接使用仓库工作流：同步 `package.json` 和 `package-lock.json` 的根版本，更新 `CHANGELOG.md`，通过上述检查后提交。推送前确认目标 tag 尚未占用，推送后核实 Actions 结果和 GitHub Release。仅在用户单独要求时发布 npm。
+- 发版按 [发布流程](./docs/release.md) 使用仓库工作流：同步 `package.json` 和 `package-lock.json` 的根版本，更新 `CHANGELOG.md`，通过上述检查后提交。推送前确认目标 tag 尚未占用，推送后核实 Actions 结果和 GitHub Release。仅在用户单独要求时发布 npm；默认用户已配置好 `NPM_TOKEN`，未配置直接请用户配置，发布命令成功即视为完成、不轮询 registry。
 
 ## 代码风格
 
