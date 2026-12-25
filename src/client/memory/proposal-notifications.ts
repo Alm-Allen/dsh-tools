@@ -1,4 +1,4 @@
-import { MEMORY_PROPOSAL_PATH, type MemoryProposalAction, type MemoryProposalDto, type WorkHistoryProposalDto } from '../../shared/memory-contracts.ts'
+import { MEMORY_PROPOSAL_PATH, type MemoryProposalAction, type MemoryProposalDto } from '../../shared/memory-contracts.ts'
 import type { NotificationCenter, NotificationRecord } from '../notifications/center.ts'
 import type { NotificationLocaleKey } from '../notifications/locales.ts'
 import type { QuestionReplyDraft } from '../notifications/question-replies.ts'
@@ -9,11 +9,6 @@ const fallbackText: Record<string, string> = {
   memoryProposalAccept: '确认', memoryProposalSkip: '拒绝',
   memoryProposalAcceptDescription: '确认并保存这条记忆。', memoryProposalSkipDescription: '不保存这条记忆。',
   memoryProposalEditPlaceholder: '修改记忆内容…',
-  workHistoryProposalTitle: '工作历史', workHistoryProposalHeader: '工作历史', workHistoryProposalOrigin: '当前会话',
-  workHistoryProposalQuestion: '要记录这条工作历史吗？', workHistoryProposalDetail: '可以直接修改这段工作历史，确认后保存。',
-  workHistoryProposalAccept: '确认', workHistoryProposalSkip: '拒绝',
-  workHistoryProposalAcceptDescription: '确认并保存这条工作历史。', workHistoryProposalSkipDescription: '不保存这条工作历史。',
-  workHistoryProposalEditPlaceholder: '修改工作历史内容…',
 }
 
 export interface MemoryProposalReply { readonly action: MemoryProposalAction; readonly sentence?: string }
@@ -40,28 +35,7 @@ export function memoryProposalRecord(proposal: MemoryProposalDto, t: (key: Notif
 }
 
 export function isMemoryProposalRecord(record: Pick<NotificationRecord, 'source'>): boolean {
-  return record.source === 'memory-proposal' || record.source === 'work-history-proposal'
-}
-
-export function workHistoryProposalRecord(proposal: WorkHistoryProposalDto, t: (key: NotificationLocaleKey) => string = key => fallbackText[key] ?? key): NotificationRecord {
-  return {
-    id: `work-history-proposal:${proposal.id}`,
-    source: 'work-history-proposal',
-    title: t('workHistoryProposalTitle'),
-    message: t('workHistoryProposalOrigin'),
-    createdAt: proposal.createdAt,
-    bubble: {
-      question: {
-        sessionId: proposal.sessionId,
-        key: proposal.id,
-        questions: [{
-          id: 'work-history-proposal', header: t('workHistoryProposalHeader'), question: t('workHistoryProposalQuestion'),
-          detail: t('workHistoryProposalDetail'), draft: proposal.content,
-          options: proposal.options.map(option => ({ label: t(option.value === 'accept' ? 'workHistoryProposalAccept' : 'workHistoryProposalSkip'), description: t(option.value === 'accept' ? 'workHistoryProposalAcceptDescription' : 'workHistoryProposalSkipDescription') })),
-        }],
-      },
-    },
-  }
+  return record.source === 'memory-proposal'
 }
 
 function isSkipLabel(label: string): boolean { return /拒绝|不记|不保存|跳过|skip|reject|not now|^no$/i.test(label) }
@@ -121,7 +95,7 @@ export function installMemoryProposalNotifications({ center, fetchImpl = fetch, 
     try {
       const response = await fetchImpl(MEMORY_PROPOSAL_PATH, { credentials: 'same-origin' })
       if (!response.ok) return
-      const body = await response.json() as { ok?: boolean; value?: { proposals?: MemoryProposalDto[]; workHistoryProposals?: WorkHistoryProposalDto[] } }
+      const body = await response.json() as { ok?: boolean; value?: { proposals?: MemoryProposalDto[] } }
       if (body.ok !== true || !Array.isArray(body.value?.proposals)) return
       const proposals = body.value.proposals
       for (const proposal of proposals) {
@@ -130,17 +104,7 @@ export function installMemoryProposalNotifications({ center, fetchImpl = fetch, 
         known.add(record.id)
         center.publishBubble(record)
       }
-      const workHistoryProposals = Array.isArray(body.value.workHistoryProposals) ? body.value.workHistoryProposals : []
-      for (const proposal of workHistoryProposals) {
-        const record = workHistoryProposalRecord(proposal, t)
-        if (known.has(record.id)) continue
-        known.add(record.id)
-        center.publishBubble(record)
-      }
-      const live = new Set([
-        ...proposals.map(proposal => `memory-proposal:${proposal.id}`),
-        ...workHistoryProposals.map(proposal => `work-history-proposal:${proposal.id}`),
-      ])
+      const live = new Set(proposals.map(proposal => `memory-proposal:${proposal.id}`))
       for (const record of center.getBubbleSnapshot()) {
         if (isMemoryProposalRecord(record) && !live.has(record.id)) center.dismiss(record.id)
       }

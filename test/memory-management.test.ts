@@ -7,7 +7,7 @@ import { SqliteMemoryStore } from '../src/host/memory/store.ts'
 import { listManagedMemories, parseMemoryManagementQuery } from '../src/host/memory/management.ts'
 import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
 import { buildMemoryManagementUrl } from '../src/client/memory/management-api.ts'
-import { groupMemoryRecordsByKind, splitMemoryTags } from '../src/client/memory/view-model.ts'
+import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, splitMemoryTags } from '../src/client/memory/view-model.ts'
 import { MEMORY_MANAGEMENT_PATH, WORK_HISTORY_TAG, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
 
 const tempDirs: string[] = []
@@ -98,5 +98,19 @@ describe('memory manager view model', () => {
   })
   it('splits tags on commas and newlines without duplicates', () => {
     expect(splitMemoryTags(' db, sqlite，性能\n db ')).toEqual(['db', 'sqlite', '性能'])
+  })
+  it('only enables search mode switching when there is a search text or submitted query', () => {
+    expect(hasMemorySearchQuery('', '')).toBe(false)
+    expect(hasMemorySearchQuery('   ', '')).toBe(false)
+    expect(hasMemorySearchQuery(' SQLite ', '')).toBe(true)
+    expect(hasMemorySearchQuery('', 'SQLite')).toBe(true)
+  })
+  it('omits a summary that only repeats the start of the content and hides summaries while expanded', () => {
+    const workHistory = { ...record('wh', 'note'), summary: '- 第一点\n- 第二点', content: '- 第一点\n- 第二点\n- 第三点' }
+    expect(getMemoryRecordSummary(workHistory, false)).toBe('')
+    expect(getMemoryRecordSummary(workHistory, true)).toBe('')
+    const separate = { ...record('fact', 'fact'), summary: 'SQLite 存储', content: '项目记忆使用 SQLite 存储。' }
+    expect(getMemoryRecordSummary(separate, false)).toBe('SQLite 存储')
+    expect(getMemoryRecordSummary(separate, true)).toBe('')
   })
 })

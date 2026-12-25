@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryService } from '../src/host/memory/service.ts'
-import { MemoryProposalService, MEMORY_RESULT_SOURCE_KIND } from '../src/host/memory/proposals.ts'
+import { MemoryProposalService } from '../src/host/memory/proposals.ts'
 import { MemoryVectorExtensionError } from '../src/host/memory/store.ts'
 import { normalizeProjectRoot, memoryDatabasePath } from '../src/host/memory/project-root.ts'
 import { WORK_HISTORY_TAG } from '../src/shared/memory-contracts.ts'
@@ -64,14 +64,14 @@ describe('memory service isolation', () => {
 })
 
 describe('memory proposal gateway', () => {
-  it('queues memory_write as a pending proposal and writes only after the user decides', async () => {
+  it('queues memory_write as a pending proposal, writes only after the user decides, and sends no reply', async () => {
     const home = await tempDir('proposal-home')
     process.env.DSH_HOME = home
     const project = await tempDir('proposal-project')
     const agents = new Map<string, { inject: ReturnType<typeof vi.fn> }>()
     const ctx = contextFor(project, agents)
     const service = new MemoryService(ctx)
-    const proposals = new MemoryProposalService(ctx, service, path.join(home, 'proposals.json'), () => 42)
+    const proposals = new MemoryProposalService(service, path.join(home, 'proposals.json'), () => 42)
     const agent = { session: { id: 'main-session', header: { cwd: project } } }
     const proposed = await proposals.submit(agent, { sentence: '用户更喜欢简洁的回复。', kind: 'preference' })
     expect(proposed).toMatchObject({ sentence: '用户更喜欢简洁的回复。', kind: 'preference', question: '要记录这条记忆吗？' })
@@ -81,22 +81,20 @@ describe('memory proposal gateway', () => {
     agents.set('main-session', { inject })
     expect(await proposals.decide(proposed.id, 'accept')).toBe('accepted')
     expect((await service.list(agent)).map(record => record.content)).toEqual(['用户更喜欢简洁的回复。'])
-    expect(inject).toHaveBeenCalledTimes(1)
-    const message = inject.mock.calls[0]![0] as { content?: Array<{ text?: string }>; source?: { kind?: string } }
-    expect(message.source?.kind).toBe(MEMORY_RESULT_SOURCE_KIND)
-    expect(message.content?.[0]?.text).toContain('用户同意并已保存')
+    expect(inject).not.toHaveBeenCalled()
     expect((await proposals.listProposals()).proposals).toEqual([])
+    expect(JSON.parse(await fs.readFile(path.join(home, 'proposals.json'), 'utf8'))).not.toHaveProperty('feedback')
     service.close()
   })
 
-  it('rejects without writing, saves edits, and keeps feedback pending for the next message', async () => {
+  it('rejects without writing, saves edits, and sends no confirmation reply', async () => {
     const home = await tempDir('proposal-home-2')
     process.env.DSH_HOME = home
     const project = await tempDir('proposal-project-2')
     const agents = new Map<string, { inject: ReturnType<typeof vi.fn> }>()
     const ctx = contextFor(project, agents)
     const service = new MemoryService(ctx)
-    const proposals = new MemoryProposalService(ctx, service, path.join(home, 'proposals.json'), () => 99)
+    const proposals = new MemoryProposalService(service, path.join(home, 'proposals.json'), () => 99)
     const agent = { session: { id: 'idle-session', header: { cwd: project } } }
     const rejected = await proposals.submit(agent, { sentence: '用户偏好深色主题。' })
     expect(await proposals.decide(rejected.id, 'skip')).toBe('rejected')
@@ -106,29 +104,7 @@ describe('memory proposal gateway', () => {
     agents.set('idle-session', { inject })
     expect(await proposals.decide(edited.id, 'accept', '用户更喜欢深色主题。')).toBe('edited')
     expect((await service.list(agent)).map(record => record.content)).toEqual(['用户更喜欢深色主题。'])
-    const texts = inject.mock.calls.map(call => (call[0] as { content?: Array<{ text?: string }> }).content?.[0]?.text ?? '')
-    expect(texts.some(value => value.includes('用户拒绝保存'))).toBe(true)
-    expect(texts.some(value => value.includes('用户编辑并已保存'))).toBe(true)
-    expect(texts.join(' ')).toContain('用户更喜欢深色主题。')
-    service.close()
-  })
-
-  it('keeps feedback pending while the session is idle and flushes it without waking on the next flush', async () => {
-    const home = await tempDir('proposal-home-3')
-    process.env.DSH_HOME = home
-    const project = await tempDir('proposal-project-3')
-    const agents = new Map<string, { inject: ReturnType<typeof vi.fn> }>()
-    const ctx = contextFor(project, agents)
-    const service = new MemoryService(ctx)
-    const proposals = new MemoryProposalService(ctx, service, path.join(home, 'proposals.json'), () => 100)
-    const agent = { session: { id: 'pending-session', header: { cwd: project } } }
-    const proposed = await proposals.submit(agent, { sentence: '用户配置好了测试环境变量。' })
-    expect(await proposals.decide(proposed.id, 'accept')).toBe('accepted')
-    const inject = vi.fn()
-    agents.set('pending-session', { inject })
-    await proposals.flushFeedback()
-    expect(inject).toHaveBeenCalledTimes(1)
-    expect((inject.mock.calls[0]![0] as { source?: { kind?: string } }).source?.kind).toBe(MEMORY_RESULT_SOURCE_KIND)
+    expect(inject).not.toHaveBeenCalled()
     service.close()
   })
 
@@ -139,7 +115,7 @@ describe('memory proposal gateway', () => {
     const agents = new Map<string, { inject: ReturnType<typeof vi.fn> }>()
     const ctx = contextFor(project, agents)
     const service = new MemoryService(ctx)
-    const proposals = new MemoryProposalService(ctx, service, path.join(home, 'proposals.json'), () => 101)
+    const proposals = new MemoryProposalService(service, path.join(home, 'proposals.json'), () => 101)
     const agent = { session: { id: 'dismiss-session', header: { cwd: project } } }
     const proposed = await proposals.submit(agent, { sentence: '用户暂时不考虑保存这条记忆。' })
     const inject = vi.fn()
@@ -147,28 +123,8 @@ describe('memory proposal gateway', () => {
     expect(await proposals.decide(proposed.id, 'dismiss')).toBe('dismissed')
     expect((await proposals.listProposals()).proposals).toEqual([])
     expect(await service.list(agent)).toEqual([])
-    await proposals.flushFeedback()
     expect(inject).not.toHaveBeenCalled()
     expect(await proposals.decide(proposed.id, 'dismiss')).toBe('dismissed')
-    service.close()
-  })
-
-  it('queues work-history proposals separately and writes a tagged memory record only after accept', async () => {
-    const home = await tempDir('work-history-proposal-home')
-    process.env.DSH_HOME = home
-    const project = await tempDir('work-history-proposal-project')
-    const ctx = contextFor(project)
-    const service = new MemoryService(ctx)
-    const proposals = new MemoryProposalService(ctx, service, path.join(home, 'proposals.json'), () => 102)
-    const agent = { session: { id: 'work-session', header: { cwd: project }, snapshotEvents: () => [{ type: 'turn/start', data: { turn: 4 } }] } }
-    const proposed = await proposals.submitWorkHistory(agent, { content: '本轮完成接口改造。测试全部通过。' })
-    expect(proposed).toMatchObject({ content: '本轮完成接口改造。测试全部通过。', question: '要记录这条工作历史吗？' })
-    expect((await proposals.listProposals()).workHistoryProposals).toHaveLength(1)
-    expect(await service.list(agent)).toEqual([])
-    expect(await proposals.decide(proposed.id, 'accept')).toBe('accepted')
-    expect(await service.list(agent)).toMatchObject([{ kind: 'note', title: '本轮完成接口改造。测试全部通过。', summary: '本轮完成接口改造。测试全部通过。', content: '本轮完成接口改造。测试全部通过。', sourceSessionId: 'work-session', tags: [WORK_HISTORY_TAG] }])
-    expect(await service.list(agent, { tag: WORK_HISTORY_TAG })).toHaveLength(1)
-    expect((await proposals.listProposals()).workHistoryProposals).toEqual([])
     service.close()
   })
 })
@@ -213,10 +169,13 @@ describe('memory tools', () => {
     expect(vector.hits).toHaveLength(0)
     const listed = await registered.get('memory_list')!.execute({}, { agent }) as { memories: unknown[] }
     expect(listed.memories).toEqual([])
-    const workHistoryWritten = await registered.get('work_history_write')!.execute({ content: '完成本轮改动。测试通过。' }, { agent }) as { status: string; message: string; proposalId: string }
-    expect(workHistoryWritten.status).toBe('awaiting_user_confirmation')
-    expect(workHistoryWritten.message).toContain('工作历史')
-    expect(workHistoryWritten.proposalId).toBeTruthy()
+    const workHistoryWritten = await registered.get('work_history_write')!.execute({ content: '完成本轮改动。测试通过。' }, { agent }) as { status: string; message: string; memory: { content: string } }
+    expect(workHistoryWritten.status).toBe('saved')
+    expect(workHistoryWritten.message).toBe('已保存这条工作历史。')
+    expect(workHistoryWritten.memory.content).toBe('完成本轮改动。测试通过。')
+    const afterWorkHistory = await registered.get('memory_list')!.execute({}, { agent }) as { memories: Array<{ tags: string[] }> }
+    expect(afterWorkHistory.memories.some(record => record.tags.includes(WORK_HISTORY_TAG))).toBe(true)
+    expect(registered.get('work_history_write')!.description).not.toContain('proposal')
     stop()
   })
 })

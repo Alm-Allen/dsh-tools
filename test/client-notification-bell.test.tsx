@@ -25,8 +25,8 @@ import { NOTIFICATION_BELL_FOOTER_SEAT_SIZE, notificationBellWidePlacement } fro
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
-import { memoryProposalRecord, workHistoryProposalRecord } from '../src/client/memory/proposal-notifications.ts'
-import { MEMORY_PROPOSAL_DETAIL, MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_QUESTION, WORK_HISTORY_PROPOSAL_DETAIL, WORK_HISTORY_PROPOSAL_QUESTION } from '../src/shared/memory-contracts.ts'
+import { memoryProposalRecord } from '../src/client/memory/proposal-notifications.ts'
+import { MEMORY_PROPOSAL_DETAIL, MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_QUESTION } from '../src/shared/memory-contracts.ts'
 
 const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
   Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), zh[key]) as never
@@ -505,29 +505,16 @@ describe('notification bell', () => {
       expect(html).toContain('data-memory-proposal-action="skip"')
       expect(html).toContain('>确认</button>')
       expect(html).toContain('>拒绝</button>')
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-
-  it('工作历史提案气泡使用专门加高的长文编辑器展示多句内容', () => {
-    const content = '完成登录链路排查。根因是会话 cookie 过期，已改为刷新 token。Safari 尚未验证。'
-    const record = workHistoryProposalRecord({ id: 'w1', sessionId: 'b', content, createdAt: 10, question: WORK_HISTORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS })
-    vi.stubGlobal('document', { body: {} })
-    try {
-      const html = renderToStaticMarkup(createElement(ArrivalBubble, {
-        anchor: {} as HTMLButtonElement, record, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
-        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
-      }))
-      expect(html).toContain('data-work-history-proposal-editor=')
-      expect(html).not.toContain('data-mock-inline-editor')
-      expect(html).toContain(`>${content}</textarea>`)
-      expect(html).toContain('max-height:360px')
-      expect(html).toContain('min-height:96px')
-      expect(html).toContain('line-height:22px')
-      expect(html).toContain(`data-mock-tooltip="${WORK_HISTORY_PROPOSAL_DETAIL}"`)
-      expect(html).toContain('data-memory-proposal-action="accept"')
-      expect(html).toContain('data-memory-proposal-action="skip"')
+      const acceptStart = html.indexOf('data-memory-proposal-action="accept"')
+      const acceptButton = html.slice(html.lastIndexOf('<button', acceptStart), html.indexOf('</button>', acceptStart))
+      const skipStart = html.indexOf('data-memory-proposal-action="skip"')
+      const skipButton = html.slice(html.lastIndexOf('<button', skipStart), html.indexOf('</button>', skipStart))
+      expect(acceptButton).toContain('variant="primary"')
+      expect(skipButton).toContain('variant="primary"')
+      expect(skipButton).not.toContain('variant="outline"')
+      expect(skipButton).toContain('--dsw-alias-button-primary-fill')
+      expect(skipButton).toContain('--dsw-alias-button-primary-hover')
+      expect(skipButton).toContain('--dsw-alias-state-error-primary')
     } finally {
       vi.unstubAllGlobals()
     }

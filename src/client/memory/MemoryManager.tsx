@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react'
 import {
-  Button, IconChevronDownOutlineRegular, IconSearchOutlineRegular, Input, Menu, Modal, SegmentedControl, Tag,
+  Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconEditOutlineRegular, IconSearchOutlineRegular, IconTrashOutlineRegular, Input, Menu, Modal, SegmentedControl, Tag, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   WORK_HISTORY_TAG,
@@ -8,7 +8,7 @@ import {
 } from '../../shared/memory-contracts.ts'
 import { loadMemoryManagement, loadMemoryProjects, mutateMemory } from './management-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
-import { groupMemoryRecordsByKind, splitMemoryTags } from './view-model.ts'
+import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, splitMemoryTags } from './view-model.ts'
 
 type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => string
 
@@ -44,10 +44,14 @@ const groupLabelStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)
 const groupCountStyle: CSSProperties = { color: 'var(--dsw-alias-label-caption)', fontSize: 11, fontVariantNumeric: 'tabular-nums', lineHeight: '16px' }
 const recordStyle: CSSProperties = { borderBottom: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexDirection: 'column', gap: 5, padding: '9px 12px' }
 const recordHeadStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }
-const recordTitleStyle: CSSProperties = { background: 'transparent', border: 0, color: 'var(--dsw-alias-label-primary)', cursor: 'pointer', flex: '1 1 200px', font: 'inherit', fontSize: 13, fontWeight: 500, lineHeight: '18px', padding: 0, textAlign: 'left' }
+const recordTitleStyle: CSSProperties = { alignItems: 'center', background: 'transparent', border: 0, color: 'var(--dsw-alias-label-primary)', cursor: 'pointer', display: 'flex', flex: '1 1 200px', font: 'inherit', fontSize: 13, fontWeight: 500, gap: 4, lineHeight: '18px', minWidth: 0, padding: 0, textAlign: 'left' }
+const recordTitleTextStyle: CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+const recordChevronStyle: CSSProperties = { display: 'inline-flex', flex: 'none' }
 const recordSummaryStyle: CSSProperties = { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', margin: 0, whiteSpace: 'pre-wrap' }
 const recordContentStyle: CSSProperties = { background: 'var(--dsw-alias-bg-module-platform)', borderRadius: 'var(--dsw-radius-md)', color: 'var(--dsw-alias-label-primary)', fontSize: 12, lineHeight: '18px', margin: '2px 0 0', padding: '8px 10px', whiteSpace: 'pre-wrap' }
-const recordActionsStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 2 }
+const recordFooterStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: '4px 8px', minWidth: 0 }
+const recordActionsStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }
+const recordIconButtonStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', padding: 0, width: 28 }
 const recordTimeStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, lineHeight: '16px' }
 const tagListStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 4 }
 const fieldStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4 }
@@ -67,7 +71,7 @@ function projectDisplayName(t: Translate, project: MemoryProjectSummaryDto): str
 }
 
 function searchModeHint(t: Translate, query: string, mode: MemorySearchMode): string {
-  if (query === '') return t('listHint')
+  if (query === '') return t('searchModeNeedsQuery')
   return mode === 'fulltext' ? t('fulltextHint') : t('vectorHint')
 }
 
@@ -141,6 +145,11 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
     ...(['fact', 'decision', 'preference', 'reference', 'note'] as const).map(value => ({ id: value, label: t(KIND_LABEL_KEYS[value]) })),
   ]
   const projectItems = (projects ?? []).map(project => ({ id: project.projectKey, label: projectDisplayName(t, project) + ' · ' + String(project.count) }))
+  const searchModeAvailable = hasMemorySearchQuery(searchText, query)
+  const searchModeOptions = [
+    { value: 'fulltext' as const, label: t('modeFulltext') },
+    { value: 'vector' as const, label: t('modeVector') },
+  ].map(option => ({ ...option, ...(searchModeAvailable ? {} : { title: t('searchModeNeedsQuery') }) }))
 
   const submitSearch = (): void => {
     setQuery(searchText.trim())
@@ -233,9 +242,15 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
               anchor={<Button variant="outline" size="sm" aria-label={t('fieldKind')} aria-haspopup="menu" aria-expanded={openMenu === 'kind'} onClick={() => { setOpenMenu(openMenu === 'kind' ? null : 'kind') }}>
                 <span>{kindLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
-            <SegmentedControl id={searchModeId} label={t('searchMode')} value={searchMode} disabled={loading || busy}
-              options={[{ value: 'fulltext', label: t('modeFulltext') }, { value: 'vector', label: t('modeVector') }]}
-              onChange={value => { setSearchMode(value as MemorySearchMode); setExpandedId(null) }} />
+            <SegmentedControl id={searchModeId} label={t('searchMode')} value={searchMode} disabled={loading || busy || !searchModeAvailable}
+              options={searchModeOptions}
+              onChange={value => {
+                setSearchMode(value as MemorySearchMode)
+                setExpandedId(null)
+                setNotice(null)
+                const nextQuery = searchText.trim()
+                if (nextQuery !== '' && nextQuery !== query) setQuery(nextQuery)
+              }} />
             <span style={spacerStyle} />
             <Button variant="ghost" size="sm" disabled={loading || busy} onClick={refresh}>{t('refresh')}</Button>
             <Button variant="ghost" size="sm" disabled={loading || busy} onClick={() => { void runMutation({ action: 'reindex' }) }}>{t('reindex')}</Button>
@@ -261,22 +276,31 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
               </div>
               {group.records.map(record => {
                 const expanded = expandedId === record.id
+                const summary = getMemoryRecordSummary(record, expanded)
+                const contentId = `memory-record-content-${record.id}`
                 return <article key={record.id} style={recordStyle} data-memory-id={record.id}>
                   <div style={recordHeadStyle}>
-                    <button type="button" style={recordTitleStyle} aria-expanded={expanded} onClick={() => { setExpandedId(expanded ? null : record.id) }}>
-                      {record.title || t('untitled')}
+                    <button type="button" style={recordTitleStyle} aria-expanded={expanded} aria-controls={expanded ? contentId : undefined} title={expanded ? t('collapse') : t('expand')} onClick={() => { setExpandedId(expanded ? null : record.id) }}>
+                      <span style={{ ...recordChevronStyle, transform: expanded ? 'rotate(90deg)' : undefined }}><IconChevronRightOutlineRegular size={12} aria-hidden="true" /></span>
+                      <span style={recordTitleTextStyle}>{record.title || t('untitled')}</span>
                     </button>
                     <Tag tone="neutral">{t(KIND_LABEL_KEYS[record.kind])}</Tag>
-                    <span style={recordTimeStyle}>{t('updatedAt', { time: formatTime(record.updatedAt) })}</span>
                   </div>
-                  {record.summary !== '' && <p style={recordSummaryStyle}>{record.summary}</p>}
-                  {record.tags.length > 0 && <div style={tagListStyle}>{record.tags.map(tag => <Tag key={tag} tone="neutral">{tag === WORK_HISTORY_TAG ? t('workHistoryTag') : tag}</Tag>)}</div>}
-                  {expanded && <div style={recordContentStyle}>{record.content}</div>}
+                  {summary !== '' && <p style={recordSummaryStyle}>{summary}</p>}
+                  {expanded && <div id={contentId} style={recordContentStyle}>{record.content}</div>}
                   {expanded && <span style={recordTimeStyle}>{t('sourceSession')}: {record.sourceSessionId ?? '—'}</span>}
-                  <div style={recordActionsStyle}>
-                    <Button variant="ghost" size="sm" onClick={() => { setExpandedId(expanded ? null : record.id) }}>{expanded ? t('collapse') : t('expand')}</Button>
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => openEdit(record)}>{t('edit')}</Button>
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmDelete(record)}>{t('delete')}</Button>
+                  <div style={recordFooterStyle}>
+                    {record.tags.length > 0 && <div style={tagListStyle}>{record.tags.map(tag => <Tag key={tag} tone="neutral">{tag === WORK_HISTORY_TAG ? t('workHistoryTag') : tag}</Tag>)}</div>}
+                    <span style={spacerStyle} />
+                    <span style={recordTimeStyle}>{t('updatedAt', { time: formatTime(record.updatedAt) })}</span>
+                    <div style={recordActionsStyle}>
+                      <Tooltip label={t('edit')} side="top" delayMs={300}>
+                        <Button variant="ghost" size="sm" style={recordIconButtonStyle} icon={<IconEditOutlineRegular size={15} aria-hidden="true" />} disabled={busy} aria-label={t('edit')} onClick={() => openEdit(record)} />
+                      </Tooltip>
+                      <Tooltip label={t('delete')} side="top" delayMs={300}>
+                        <Button variant="ghost" size="sm" style={recordIconButtonStyle} icon={<IconTrashOutlineRegular size={15} aria-hidden="true" />} disabled={busy} aria-label={t('delete')} onClick={() => setConfirmDelete(record)} />
+                      </Tooltip>
+                    </div>
                   </div>
                 </article>
               })}

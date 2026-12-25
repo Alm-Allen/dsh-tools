@@ -3,6 +3,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import * as sqliteVec from 'sqlite-vec'
+import { WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
 
 export const MEMORY_SCHEMA_VERSION = 4
 export const MEMORY_EMBEDDING_MODEL = 'dsh-tools-hash-embedding-v1'
@@ -260,7 +261,7 @@ export class SqliteMemoryStore {
     return value.trim()
   }
 
-  write(input: MemoryWriteInput): MemoryRecord {
+  private writeRecord(input: MemoryWriteInput): MemoryRecord {
     if (!(MEMORY_KINDS as readonly string[]).includes(input.kind)) throw new MemoryStoreError('项目记忆类型无效。')
     const title = this.validateText(input.title, 'title')
     const content = this.validateText(input.content, 'content')
@@ -270,11 +271,26 @@ export class SqliteMemoryStore {
     if (this.row(id) !== undefined) throw new MemoryStoreError(`项目记忆 ${id} 已存在。`)
     const timestamp = this.now()
     const record: MemoryRecord = { id, projectKey: this.projectKey, kind: input.kind, title, summary, content, tags, ...(input.sourceSessionId === undefined ? {} : { sourceSessionId: input.sourceSessionId }), createdAt: timestamp, updatedAt: timestamp }
+    this.db.prepare('INSERT INTO memories(id, project_key, kind, title, summary, content, tags, source_session_id, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(record.id, record.projectKey, record.kind, record.title, record.summary, record.content, JSON.stringify(record.tags), record.sourceSessionId ?? null, record.createdAt, record.updatedAt)
+    this.writeFts(record)
+    this.writeEmbedding(record)
+    return record
+  }
+
+  write(input: MemoryWriteInput): MemoryRecord {
+    return this.transaction(() => this.writeRecord(input))
+  }
+
+  replaceWorkHistories(inputs: readonly MemoryWriteInput[]): MemoryRecord[] {
+    const previousList = this.list({ tag: WORK_HISTORY_TAG, limit: 500 })
     return this.transaction(() => {
-      this.db.prepare('INSERT INTO memories(id, project_key, kind, title, summary, content, tags, source_session_id, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(record.id, record.projectKey, record.kind, record.title, record.summary, record.content, JSON.stringify(record.tags), record.sourceSessionId ?? null, record.createdAt, record.updatedAt)
-      this.writeFts(record)
-      this.writeEmbedding(record)
-      return record
+      const timestamp = this.now()
+      for (const record of previousList) {
+        this.db.prepare('UPDATE memories SET deleted_at = ?, updated_at = ? WHERE id = ?').run(timestamp, timestamp, record.id)
+        this.db.prepare('DELETE FROM memory_fts WHERE memory_id = ?').run(record.id)
+        this.db.prepare('DELETE FROM memory_vec WHERE memory_id = ?').run(record.id)
+      }
+      return inputs.map(input => this.writeRecord(input))
     })
   }
 

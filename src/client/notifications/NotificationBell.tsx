@@ -10,7 +10,6 @@ import { desktopUpdateBubbleAction } from './desktop-updates.ts'
 import type { NotificationLocaleKey } from './locales.ts'
 import { questionReplyDraft, toggleQuestionOption, type QuestionReplyDraft } from './question-replies.ts'
 import { isMemoryProposalRecord } from '../memory/proposal-notifications.ts'
-import { WorkHistoryEditor } from '../memory/WorkHistoryEditor.tsx'
 import { notificationActionButtonStyle, notificationBodyTextStyle, notificationMetaTextStyle, notificationMessageTextStyle, notificationPrimaryButtonProps, notificationSecondaryButtonProps, notificationTitleTextStyle } from './notification-styles.ts'
 import { pluginRestartReasonKey } from './notification-restart.ts'
 
@@ -90,6 +89,11 @@ const bubbleMemoryQuestionStyle: React.CSSProperties = { ...bubbleQuestionStyle,
 const bubbleMemoryHelpStyle: React.CSSProperties = { alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)', cursor: 'help', display: 'inline-flex', flex: 'none', height: 20, justifyContent: 'center', padding: 0, width: 20 }
 const bubbleMemoryEditorStyle: React.CSSProperties = { display: 'flex', marginTop: 8, width: '100%' }
 const bubbleMemoryActionsStyle: React.CSSProperties = { display: 'flex', flexDirection: 'row-reverse', gap: 6, marginTop: 8, width: '100%' }
+const bubbleMemoryRejectButtonStyle = {
+  ...notificationActionButtonStyle,
+  '--dsw-alias-button-primary-fill': 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 74%, var(--dsw-alias-label-primary))',
+  '--dsw-alias-button-primary-hover': 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 86%, var(--dsw-alias-label-primary))',
+} as React.CSSProperties
 const bubbleCloseStyle: React.CSSProperties = {
   alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)',
   cursor: 'pointer', display: 'flex', height: 22, justifyContent: 'center', padding: 0, position: 'absolute', right: 8, top: 6,
@@ -283,9 +287,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   const bubble = useRef<HTMLDivElement>(null)
   const question = record.bubble?.question
   const firstQuestion = question?.questions[0]
-  const isMemoryProposal = record.source === 'memory-proposal'
-  const isWorkHistoryProposal = record.source === 'work-history-proposal'
-  const isProposal = isMemoryProposal || isWorkHistoryProposal
+  const isProposal = record.source === 'memory-proposal'
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const [closeHovered, setCloseHovered] = useState(false)
@@ -410,15 +412,13 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
             </button>
           </Tooltip>}
         </div>
-        <div style={bubbleMemoryEditorStyle} data-memory-proposal-editor="" {...(isWorkHistoryProposal ? { 'data-work-history-proposal-editor': '' } : {})}>
-          {isWorkHistoryProposal
-            ? <WorkHistoryEditor value={reply} label={t('workHistoryProposalEditPlaceholder')} onChange={value => { setReply(value); setReplyFailed(false) }} />
-            : <InlineEditor value={reply} label={t('memoryProposalEditPlaceholder')} onChange={value => { setReply(value); setReplyFailed(false) }}
-              onSave={() => { void submitMemoryDecision(0) }} onCancel={() => { setReply(firstQuestion.draft ?? '') }} />}
+        <div style={bubbleMemoryEditorStyle} data-memory-proposal-editor="">
+          <InlineEditor value={reply} label={t('memoryProposalEditPlaceholder')} onChange={value => { setReply(value); setReplyFailed(false) }}
+            onSave={() => { void submitMemoryDecision(0) }} onCancel={() => { setReply(firstQuestion.draft ?? '') }} />
         </div>
         <div role="group" aria-label={t('questionBubbleOptions')} style={bubbleMemoryActionsStyle}>
           {questionOptions.map((option, optionIndex) => (
-            <Button key={option.label} {...(optionIndex === 0 ? notificationPrimaryButtonProps : notificationSecondaryButtonProps)}
+            <Button key={option.label} {...notificationPrimaryButtonProps} style={optionIndex === 1 ? bubbleMemoryRejectButtonStyle : notificationActionButtonStyle}
               type="button" disabled={replying || (optionIndex === 0 && reply.trim() === '')}
               data-memory-proposal-action={optionIndex === 0 ? 'accept' : 'skip'}
               onClick={event => { event.stopPropagation(); setReplyFailed(false); void submitMemoryDecision(optionIndex) }}>

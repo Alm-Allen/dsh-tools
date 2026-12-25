@@ -68,16 +68,6 @@ export const zh = {
   memoryProposalAcceptDescription: '确认并保存这条记忆。',
   memoryProposalSkipDescription: '不保存这条记忆。',
   memoryProposalEditPlaceholder: '修改记忆内容…',
-  workHistoryProposalTitle: '工作历史',
-  workHistoryProposalHeader: '工作历史',
-  workHistoryProposalOrigin: '当前会话',
-  workHistoryProposalQuestion: '要记录这条工作历史吗？',
-  workHistoryProposalDetail: '可以直接修改这段工作历史，确认后保存。',
-  workHistoryProposalAccept: '确认',
-  workHistoryProposalSkip: '拒绝',
-  workHistoryProposalAcceptDescription: '确认并保存这条工作历史。',
-  workHistoryProposalSkipDescription: '不保存这条工作历史。',
-  workHistoryProposalEditPlaceholder: '修改工作历史内容…',
 }
 
 export type NotificationLocaleKey = keyof typeof zh
@@ -150,16 +140,6 @@ export const en: Record<NotificationLocaleKey, string> = {
   memoryProposalAcceptDescription: 'Confirm and save this memory.',
   memoryProposalSkipDescription: 'Do not save this memory.',
   memoryProposalEditPlaceholder: 'Edit memory content…',
-  workHistoryProposalTitle: 'Work history',
-  workHistoryProposalHeader: 'Work history',
-  workHistoryProposalOrigin: 'This session',
-  workHistoryProposalQuestion: 'Record this work history?',
-  workHistoryProposalDetail: 'You can edit this work history before confirming.',
-  workHistoryProposalAccept: 'Confirm',
-  workHistoryProposalSkip: 'Reject',
-  workHistoryProposalAcceptDescription: 'Confirm and save this work history.',
-  workHistoryProposalSkipDescription: 'Do not save this work history.',
-  workHistoryProposalEditPlaceholder: 'Edit work history…',
 }
 
 export const dictionaries = { zh, en }

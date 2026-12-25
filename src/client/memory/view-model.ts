@@ -25,3 +25,16 @@ export function groupMemoryRecordsByKind(records: readonly MemoryRecordDto[]): M
 export function splitMemoryTags(value: string): string[] {
   return [...new Set(value.split(/[,，\n]/).map(tag => tag.trim()).filter(Boolean))]
 }
+
+export function hasMemorySearchQuery(searchText: string, query: string): boolean {
+  return searchText.trim() !== '' || query !== ''
+}
+
+export function getMemoryRecordSummary(record: Pick<MemoryRecordDto, 'summary' | 'content'>, expanded: boolean): string {
+  if (expanded) return ''
+  const summary = record.summary.trim()
+  if (summary === '') return ''
+  const normalizedSummary = summary.replace(/\s+/g, ' ')
+  const normalizedContent = record.content.replace(/\s+/g, ' ').trim()
+  return normalizedContent.startsWith(normalizedSummary) ? '' : record.summary
+}

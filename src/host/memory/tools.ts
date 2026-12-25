@@ -5,7 +5,8 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { MemoryHit, MemoryKind, MemoryRecord } from './store.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryProposalService } from './proposals.ts'
-import { MEMORY_KIND_VALUES, MEMORY_PROPOSAL_PENDING_MESSAGE, MEMORY_SENTENCE_GUIDELINE, WORK_HISTORY_PROPOSAL_PENDING_MESSAGE, WORK_HISTORY_TOOL_NAME, WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../../shared/memory-contracts.ts'
+import { MEMORY_KIND_VALUES, MEMORY_PROPOSAL_PENDING_MESSAGE, MEMORY_SENTENCE_GUIDELINE, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME, WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../../shared/memory-contracts.ts'
+import { normalizeWorkHistoryContent, workHistoryMemoryTitle } from './work-history.ts'
 
 export const MEMORY_TOOL_NAMES = {
   write: 'memory_write', read: 'memory_read', update: 'memory_update', delete: 'memory_delete',
@@ -61,7 +62,7 @@ function tagListArg(args: Record<string, unknown>): string[] | undefined {
   return value as string[]
 }
 
-export function registerMemoryTools(ctx: Context, service: MemoryService, proposals: MemoryProposalService): () => void {
+export function registerMemoryTools(ctx: Context, service: MemoryService, proposals: MemoryProposalService, onWorkHistoryWritten?: (projectKey: string, sessionId: string) => void): () => void {
   const definitions = [
     defineTool({
       name: MEMORY_TOOL_NAMES.write,
@@ -80,14 +81,16 @@ export function registerMemoryTools(ctx: Context, service: MemoryService, propos
     }),
     defineTool({
       name: WORK_HISTORY_TOOL_NAME,
-      description: `Submit a work-history record for the turn that is ending. ${WORK_HISTORY_TURN_GUIDELINE} This only creates a proposal in the notification bell and does not save the work history: the user may accept, edit, or reject it. ${WORK_HISTORY_WRITING_GUIDELINE} Do not wait for the result, do not ask about or check whether it was accepted or saved, and do not follow up on the outcome. Continue and finish the turn after submitting. Do not assume the work history was saved.`,
+      description: `Save a work-history record for the turn that is ending. ${WORK_HISTORY_TURN_GUIDELINE} The record is written immediately without asking the user for confirmation. ${WORK_HISTORY_WRITING_GUIDELINE} Call it once per turn and finish after it returns.`,
       parameters: {
-        content: { type: 'string', required: true, description: `The work-history text, written in the user's language. ${WORK_HISTORY_WRITING_GUIDELINE} Submitting does not guarantee acceptance: the user may accept, edit, or reject it. Do not follow up on the outcome.` },
+        content: { type: 'string', required: true, description: `The work-history text, written in the user's language. It is saved directly without user confirmation. ${WORK_HISTORY_WRITING_GUIDELINE}` },
       },
       output: MEMORY_OUTPUT,
       execute: async (args, exec) => {
-        const proposal = await proposals.submitWorkHistory(exec.agent, { content: stringArg(args as Record<string, unknown>, 'content') })
-        return { status: 'awaiting_user_confirmation', proposalId: proposal.id, message: WORK_HISTORY_PROPOSAL_PENDING_MESSAGE } as unknown as JsonValue
+        const content = normalizeWorkHistoryContent(stringArg(args as Record<string, unknown>, 'content'))
+        const record = await service.write(exec.agent, { kind: 'note', title: workHistoryMemoryTitle(content), summary: content.slice(0, 160), content, tags: [WORK_HISTORY_TAG] })
+        onWorkHistoryWritten?.(record.projectKey, record.sourceSessionId ?? '')
+        return { status: 'saved', memory: oneLineRecord(record), message: WORK_HISTORY_SAVED_MESSAGE } as unknown as JsonValue
       },
     }),
     defineTool({
