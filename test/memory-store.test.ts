@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MemoryProjectRootError, memoryDatabasePath, normalizeProjectRoot } from '../src/host/memory/project-root.ts'
-import { MEMORY_EMBEDDING_MODEL, MEMORY_SCHEMA_VERSION, SqliteMemoryStore } from '../src/host/memory/store.ts'
+import { MEMORY_EMBEDDING_MODEL, MEMORY_KINDS, MEMORY_SCHEMA_VERSION, SqliteMemoryStore } from '../src/host/memory/store.ts'
 
 const tempDirs: string[] = []
 afterEach(async () => { await Promise.all(tempDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true }))) })
@@ -70,14 +70,22 @@ describe('project memory store', () => {
     store.close()
   })
 
-  it('accepts work_history as a first-class memory kind', async () => {
+  it('stores work history in its own SQLite table without touching memories', async () => {
     const root = await tempDir('work-history')
     const { projectKey } = await normalizeProjectRoot(root)
-    const store = new SqliteMemoryStore({ filePath: path.join(root, 'm.sqlite'), projectKey })
-    const record = store.write({ kind: 'work_history', title: '登录问题排查', content: '已排查登录失败：根因是会话 cookie 过期，已改为刷新 token。Safari 尚未验证。' })
-    expect(store.get(record.id)).toMatchObject({ kind: 'work_history', title: '登录问题排查' })
-    expect(store.list({ kind: 'work_history' }).map(item => item.id)).toContain(record.id)
+    const file = path.join(root, 'm.sqlite')
+    const store = new SqliteMemoryStore({ filePath: file, projectKey, now: () => 300 })
+    const record = store.writeWorkHistory({ content: '已排查登录失败。根因是会话 cookie 过期，已改为刷新 token。Safari 尚未验证。', sourceSessionId: 's1', turn: 2 })
+    expect(record).toMatchObject({ content: '已排查登录失败。根因是会话 cookie 过期，已改为刷新 token。Safari 尚未验证。', sourceSessionId: 's1', turn: 2 })
+    expect(store.getWorkHistory(record.id)).toMatchObject({ id: record.id, turn: 2 })
+    expect(store.listWorkHistories().map(item => item.id)).toEqual([record.id])
+    expect(store.countWorkHistories()).toBe(1)
+    expect(store.list()).toEqual([])
+    expect(MEMORY_KINDS).not.toContain('work_history')
     store.close()
+    const reopened = new DatabaseSync(file)
+    expect(reopened.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'work_histories'").get()).toBeTruthy()
+    reopened.close()
   })
 
   it('keeps same-named records from two projects isolated', async () => {
@@ -268,6 +276,7 @@ describe('sqlite-vec vector storage', () => {
     const reopened = new DatabaseSync(file)
     const legacyTable = reopened.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_embeddings'").get()
     expect(legacyTable).toBeUndefined()
+    expect(reopened.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'work_histories'").get()).toBeTruthy()
     reopened.close()
   })
 })

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import { dshHomeDir } from '../home.ts'
 import { normalizeProjectRoot, memoryDatabasePath, memoryProjectMetadataDir, memoryProjectMetadataPath, memoryStorageDir, MemoryProjectRootError, type NormalizedProjectRoot } from './project-root.ts'
-import { MemoryVectorExtensionError, SqliteMemoryStore, type MemoryListOptions, type MemoryUpdateInput, type MemoryVectorSearchOptions, type MemoryWriteInput, type MemoryHit, type MemoryRecord } from './store.ts'
+import { MemoryVectorExtensionError, SqliteMemoryStore, type MemoryListOptions, type MemoryUpdateInput, type MemoryVectorSearchOptions, type MemoryWriteInput, type MemoryHit, type MemoryRecord, type WorkHistoryRecord, type WorkHistoryWriteInput } from './store.ts'
 
 interface MemoryAgentLike {
   id?: unknown
@@ -25,6 +25,16 @@ export interface MemoryProjectSummary {
 export interface MemoryServiceOptions {
   readonly home?: () => string
   readonly now?: () => number
+}
+
+function latestTurnNumber(agentInput: unknown): number | undefined {
+  const session = (agentInput as { session?: { snapshotEvents?: () => readonly unknown[] } } | undefined)?.session
+  const events = session?.snapshotEvents?.() ?? []
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index] as { type?: unknown; data?: { turn?: unknown } } | undefined
+    if (event?.type === 'turn/start' && typeof event.data?.turn === 'number') return event.data.turn
+  }
+  return undefined
 }
 
 /** Resolves a Session's authoritative working directory into one project-scoped SQLite store. */
@@ -113,6 +123,19 @@ export class MemoryService {
     const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
     return (await this.storeFor(agentInput)).write({ ...input, ...(input.sourceSessionId === undefined && sessionId !== '' ? { sourceSessionId: sessionId } : {}) })
   }
+
+  async writeWorkHistory(agentInput: unknown, input: WorkHistoryWriteInput): Promise<WorkHistoryRecord> {
+    const agent = agentInput as MemoryAgentLike | undefined
+    const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
+    const turn = input.turn ?? latestTurnNumber(agentInput)
+    return (await this.storeFor(agentInput)).writeWorkHistory({
+      ...input,
+      ...(input.sourceSessionId === undefined && sessionId !== '' ? { sourceSessionId: sessionId } : {}),
+      ...(turn === undefined ? {} : { turn }),
+    })
+  }
+
+  async listWorkHistories(agentInput: unknown, limit = 100): Promise<WorkHistoryRecord[]> { return (await this.storeFor(agentInput)).listWorkHistories(limit) }
 
   async get(agentInput: unknown, id: string): Promise<MemoryRecord | undefined> { return (await this.storeFor(agentInput)).get(id) }
   async list(agentInput: unknown, options: MemoryListOptions = {}): Promise<MemoryRecord[]> { return (await this.storeFor(agentInput)).list(options) }

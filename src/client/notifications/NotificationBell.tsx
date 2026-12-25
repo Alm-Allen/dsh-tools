@@ -9,6 +9,8 @@ import { NotificationItem } from './NotificationItem.tsx'
 import { desktopUpdateBubbleAction } from './desktop-updates.ts'
 import type { NotificationLocaleKey } from './locales.ts'
 import { questionReplyDraft, toggleQuestionOption, type QuestionReplyDraft } from './question-replies.ts'
+import { isMemoryProposalRecord } from '../memory/proposal-notifications.ts'
+import { WorkHistoryEditor } from '../memory/WorkHistoryEditor.tsx'
 import { notificationActionButtonStyle, notificationBodyTextStyle, notificationMetaTextStyle, notificationMessageTextStyle, notificationPrimaryButtonProps, notificationSecondaryButtonProps, notificationTitleTextStyle } from './notification-styles.ts'
 import { pluginRestartReasonKey } from './notification-restart.ts'
 
@@ -269,6 +271,8 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   const question = record.bubble?.question
   const firstQuestion = question?.questions[0]
   const isMemoryProposal = record.source === 'memory-proposal'
+  const isWorkHistoryProposal = record.source === 'work-history-proposal'
+  const isProposal = isMemoryProposal || isWorkHistoryProposal
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const [closeHovered, setCloseHovered] = useState(false)
@@ -343,7 +347,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     style={{
       background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-xl)', color: 'inherit', cursor: hasRichContent ? 'default' : 'pointer',
       font: 'inherit', padding: 0, pointerEvents: 'auto', position: 'fixed', textAlign: 'start',
-      width: isMemoryProposal ? '100%' : 'max-content', maxWidth: maxWidth ?? 'min(560px, calc(100vw - 16px))', zIndex: 1100,
+      width: isProposal ? '100%' : 'max-content', maxWidth: maxWidth ?? 'min(560px, calc(100vw - 16px))', zIndex: 1100,
     }}>
     <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
       {showClose && <button type="button" aria-label={t('notificationBubbleClose')} data-notification-bubble-close=""
@@ -381,7 +385,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
         </div>}
         </div>
       </>}
-      {question !== undefined && firstQuestion !== undefined && isMemoryProposal && <>
+      {question !== undefined && firstQuestion !== undefined && isProposal && <>
         <div style={{ ...bubbleUpdateRowStyle, paddingRight: 20, boxSizing: 'border-box' }}>
           <span style={{ ...bubbleMetaStyle, flex: 1, overflowWrap: 'anywhere' }}>{firstQuestion.header ?? record.title} · {t('questionBubbleOrigin', { name: record.message })}</span>
         </div>
@@ -393,9 +397,11 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
             </button>
           </Tooltip>}
         </div>
-        <div style={bubbleMemoryEditorStyle} data-memory-proposal-editor="">
-          <InlineEditor value={reply} label={t('memoryProposalEditPlaceholder')} onChange={value => { setReply(value); setReplyFailed(false) }}
-            onSave={() => { void submitMemoryDecision(0) }} onCancel={() => { setReply(firstQuestion.draft ?? '') }} />
+        <div style={bubbleMemoryEditorStyle} data-memory-proposal-editor="" {...(isWorkHistoryProposal ? { 'data-work-history-proposal-editor': '' } : {})}>
+          {isWorkHistoryProposal
+            ? <WorkHistoryEditor value={reply} label={t('workHistoryProposalEditPlaceholder')} onChange={value => { setReply(value); setReplyFailed(false) }} />
+            : <InlineEditor value={reply} label={t('memoryProposalEditPlaceholder')} onChange={value => { setReply(value); setReplyFailed(false) }}
+              onSave={() => { void submitMemoryDecision(0) }} onCancel={() => { setReply(firstQuestion.draft ?? '') }} />}
         </div>
         <div role="group" aria-label={t('questionBubbleOptions')} style={bubbleMemoryActionsStyle}>
           {questionOptions.map((option, optionIndex) => (
@@ -409,7 +415,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
         </div>
         {replyFailed && <span role="alert" style={bubbleErrorStyle}>{t('questionBubbleFailed')}</span>}
       </>}
-      {question !== undefined && firstQuestion !== undefined && !isMemoryProposal && <>
+      {question !== undefined && firstQuestion !== undefined && !isProposal && <>
         <div style={{ ...bubbleUpdateRowStyle, paddingRight: 20, boxSizing: 'border-box' }}>
           <span style={{ ...bubbleMetaStyle, flex: 1, overflowWrap: 'anywhere' }}>{t('questionBubbleOrigin', { name: record.message })}</span>
           {sessionLink && <Button {...notificationSecondaryButtonProps} disabled={replying} onClick={onOpen}>{hint}</Button>}
@@ -528,7 +534,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     setBubbleActive(false)
     if (isQuestionNotificationBubble(record)) {
       center.dismiss(record.id)
-      if (record.source === 'memory-proposal' && dismissMemoryProposal !== undefined) void dismissMemoryProposal(record).catch(() => undefined)
+      if (isMemoryProposalRecord(record) && dismissMemoryProposal !== undefined) void dismissMemoryProposal(record).catch(() => undefined)
     } else if (record.bubble?.persistent && !isPinnedNotificationRecord(record)) center.replace({ ...record, bubbleDismissed: true })
   }, [center, dismissMemoryProposal])
   const onBellClick = () => {

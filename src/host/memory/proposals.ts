@@ -9,7 +9,9 @@ import { JsonPreferencesStore } from '../advisor/json-preferences.ts'
 import { memoryProposalPath } from './project-root.ts'
 import {
   MEMORY_KIND_VALUES, MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_PATH, MEMORY_PROPOSAL_QUESTION,
+  WORK_HISTORY_PROPOSAL_QUESTION,
   type MemoryKindDto, type MemoryProposalAction, type MemoryProposalDto, type MemoryProposalListDto, type MemoryProposalOutcome,
+  type WorkHistoryProposalDto,
 } from '../../shared/memory-contracts.ts'
 import type { MemoryService } from './service.ts'
 
@@ -31,6 +33,15 @@ interface MemoryProposalRecord {
   createdAt: number
 }
 
+interface WorkHistoryProposalRecord {
+  id: string
+  sessionId: string
+  projectKey: string
+  content: string
+  turn?: number
+  createdAt: number
+}
+
 interface MemoryFeedbackRecord {
   id: string
   sessionId: string
@@ -38,14 +49,17 @@ interface MemoryFeedbackRecord {
   createdAt: number
 }
 
-interface MemoryProposalDocument { proposals: MemoryProposalRecord[]; feedback: MemoryFeedbackRecord[] }
+interface MemoryProposalDocument { proposals: MemoryProposalRecord[]; workHistoryProposals: WorkHistoryProposalRecord[]; feedback: MemoryFeedbackRecord[] }
 
 const PROPOSAL_SCHEMA = zod.object({
   id: zod.string(), sessionId: zod.string(), projectKey: zod.string(), sentence: zod.string(),
   kind: zod.enum(MEMORY_KIND_VALUES as [MemoryKindDto, ...MemoryKindDto[]]), tags: zod.array(zod.string()), createdAt: zod.number(),
 })
+const WORK_HISTORY_PROPOSAL_SCHEMA = zod.object({
+  id: zod.string(), sessionId: zod.string(), projectKey: zod.string(), content: zod.string(), turn: zod.number().optional(), createdAt: zod.number(),
+})
 const FEEDBACK_SCHEMA = zod.object({ id: zod.string(), sessionId: zod.string(), text: zod.string(), createdAt: zod.number() })
-const DOCUMENT_SCHEMA = zod.object({ proposals: zod.array(PROPOSAL_SCHEMA).default([]), feedback: zod.array(FEEDBACK_SCHEMA).default([]) })
+const DOCUMENT_SCHEMA = zod.object({ proposals: zod.array(PROPOSAL_SCHEMA).default([]), workHistoryProposals: zod.array(WORK_HISTORY_PROPOSAL_SCHEMA).default([]), feedback: zod.array(FEEDBACK_SCHEMA).default([]) })
 const validateDocument = ((input: unknown) => DOCUMENT_SCHEMA.parse(input) as MemoryProposalDocument) as (input: unknown) => MemoryProposalDocument
 
 interface ProposalAgent { inject?(message: unknown): void }
@@ -63,10 +77,32 @@ export function normalizeMemorySentence(value: string): string {
   return sentence
 }
 
+export function normalizeWorkHistoryContent(value: string): string {
+  const content = value.replace(/\r\n?/g, '\n').trim()
+  if (content === '') throw new MemoryProposalError('工作历史内容不能为空。')
+  return content
+}
+
+function latestTurnNumber(agentInput: unknown): number | undefined {
+  const session = (agentInput as { session?: { snapshotEvents?: () => readonly unknown[] } } | undefined)?.session
+  const events = session?.snapshotEvents?.() ?? []
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index] as { type?: unknown; data?: { turn?: unknown } } | undefined
+    if (event?.type === 'turn/start' && typeof event.data?.turn === 'number') return event.data.turn
+  }
+  return undefined
+}
+
 function feedbackText(outcome: Exclude<MemoryProposalOutcome, 'dismissed'>, sentence: string, original: string): string {
   if (outcome === 'rejected') return `项目记忆确认：用户拒绝保存这条记忆：「${original}」。`
   if (outcome === 'edited') return `项目记忆确认：用户编辑并已保存这条记忆：「${sentence}」（原建议：「${original}」）。`
   return `项目记忆确认：用户同意并已保存这条记忆：「${sentence}」。`
+}
+
+function workHistoryFeedbackText(outcome: Exclude<MemoryProposalOutcome, 'dismissed'>, content: string, original: string): string {
+  if (outcome === 'rejected') return `工作历史确认：用户拒绝保存这条工作历史：「${original}」。`
+  if (outcome === 'edited') return `工作历史确认：用户编辑并已保存这条工作历史：「${content}」（原建议：「${original}」）。`
+  return `工作历史确认：用户同意并已保存这条工作历史：「${content}」。`
 }
 
 /**
@@ -87,10 +123,15 @@ export class MemoryProposalService {
     return { id: record.id, sessionId: record.sessionId, sentence: record.sentence, kind: record.kind, tags: [...record.tags], createdAt: record.createdAt, question: MEMORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS }
   }
 
+  private workHistoryDto(record: WorkHistoryProposalRecord): WorkHistoryProposalDto {
+    return { id: record.id, sessionId: record.sessionId, content: record.content, createdAt: record.createdAt, question: WORK_HISTORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS }
+  }
+
   async listProposals(): Promise<MemoryProposalListDto> {
     await this.store.hydrate()
     const proposals = [...this.store.get().proposals].sort((left, right) => left.createdAt - right.createdAt)
-    return { proposals: proposals.map(record => this.dto(record)) }
+    const workHistoryProposals = [...this.store.get().workHistoryProposals].sort((left, right) => left.createdAt - right.createdAt)
+    return { proposals: proposals.map(record => this.dto(record)), workHistoryProposals: workHistoryProposals.map(record => this.workHistoryDto(record)) }
   }
 
   async submit(agentInput: unknown, input: { sentence: string; kind?: MemoryKindDto; tags?: readonly string[] }): Promise<MemoryProposalDto> {
@@ -106,6 +147,21 @@ export class MemoryProposalService {
     const current = this.store.get()
     await this.store.update({ ...current, proposals: [...current.proposals, record] })
     return this.dto(record)
+  }
+
+  async submitWorkHistory(agentInput: unknown, input: { content: string }): Promise<WorkHistoryProposalDto> {
+    const context = await this.service.contextFor(agentInput)
+    const sessionId = String((agentInput as { session?: ProposalSession } | undefined)?.session?.id ?? '')
+    if (sessionId === '') throw new MemoryProposalError('无法确定当前会话，不能提交工作历史提案。')
+    const turn = latestTurnNumber(agentInput)
+    const record: WorkHistoryProposalRecord = {
+      id: randomUUID(), sessionId, projectKey: context.projectKey,
+      content: normalizeWorkHistoryContent(input.content), ...(turn === undefined ? {} : { turn }), createdAt: this.now(),
+    }
+    await this.store.hydrate()
+    const current = this.store.get()
+    await this.store.update({ ...current, workHistoryProposals: [...current.workHistoryProposals, record] })
+    return this.workHistoryDto(record)
   }
 
   private tryDeliver(feedback: MemoryFeedbackRecord): boolean {
@@ -141,27 +197,48 @@ export class MemoryProposalService {
       await this.store.hydrate()
       const current = this.store.get()
       if (action !== 'accept' && action !== 'skip' && action !== 'dismiss') throw new MemoryProposalError('无效的记忆确认动作。')
-      const proposal = current.proposals.find(item => item.id === id)
-      if (proposal === undefined) {
+      const memoryProposal = current.proposals.find(item => item.id === id)
+      const workHistoryProposal = current.workHistoryProposals.find(item => item.id === id)
+      if (memoryProposal === undefined && workHistoryProposal === undefined) {
         if (action === 'dismiss') return 'dismissed'
         throw new MemoryProposalNotFoundError()
       }
       if (action === 'dismiss') {
-        await this.store.update({ ...current, proposals: current.proposals.filter(item => item.id !== id) })
+        await this.store.update({ ...current,
+          proposals: current.proposals.filter(item => item.id !== id),
+          workHistoryProposals: current.workHistoryProposals.filter(item => item.id !== id) })
         return 'dismissed'
       }
       let outcome: Exclude<MemoryProposalOutcome, 'dismissed'> = 'rejected'
-      let finalSentence = proposal.sentence
-      if (action === 'accept') {
-        if (editedSentence !== undefined) finalSentence = normalizeMemorySentence(editedSentence)
-        outcome = finalSentence === proposal.sentence ? 'accepted' : 'edited'
-        const store = this.service.getStore(proposal.projectKey)
-        if (store.get(proposal.id) === undefined) {
-          store.write({ id: proposal.id, kind: proposal.kind, title: finalSentence, summary: '', content: finalSentence, tags: proposal.tags, sourceSessionId: proposal.sessionId })
+      let feedback: MemoryFeedbackRecord
+      if (memoryProposal !== undefined) {
+        let finalSentence = memoryProposal.sentence
+        if (action === 'accept') {
+          if (editedSentence !== undefined) finalSentence = normalizeMemorySentence(editedSentence)
+          outcome = finalSentence === memoryProposal.sentence ? 'accepted' : 'edited'
+          const store = this.service.getStore(memoryProposal.projectKey)
+          if (store.get(memoryProposal.id) === undefined) {
+            store.write({ id: memoryProposal.id, kind: memoryProposal.kind, title: finalSentence, summary: '', content: finalSentence, tags: memoryProposal.tags, sourceSessionId: memoryProposal.sessionId })
+          }
         }
+        feedback = { id: randomUUID(), sessionId: memoryProposal.sessionId, text: feedbackText(outcome, finalSentence, memoryProposal.sentence), createdAt: this.now() }
+      } else {
+        const workHistory = workHistoryProposal!
+        let finalContent = workHistory.content
+        if (action === 'accept') {
+          if (editedSentence !== undefined) finalContent = normalizeWorkHistoryContent(editedSentence)
+          outcome = finalContent === workHistory.content ? 'accepted' : 'edited'
+          const store = this.service.getStore(workHistory.projectKey)
+          if (store.getWorkHistory(workHistory.id) === undefined) {
+            store.writeWorkHistory({ id: workHistory.id, content: finalContent, sourceSessionId: workHistory.sessionId, ...(workHistory.turn === undefined ? {} : { turn: workHistory.turn }) })
+          }
+        }
+        feedback = { id: randomUUID(), sessionId: workHistory.sessionId, text: workHistoryFeedbackText(outcome, finalContent, workHistory.content), createdAt: this.now() }
       }
-      const feedback: MemoryFeedbackRecord = { id: randomUUID(), sessionId: proposal.sessionId, text: feedbackText(outcome, finalSentence, proposal.sentence), createdAt: this.now() }
-      await this.store.update({ ...current, proposals: current.proposals.filter(item => item.id !== id), feedback: [...current.feedback, feedback] })
+      await this.store.update({ ...current,
+        proposals: current.proposals.filter(item => item.id !== id),
+        workHistoryProposals: current.workHistoryProposals.filter(item => item.id !== id),
+        feedback: [...current.feedback, feedback] })
       await this.flushFeedback()
       return outcome
     } finally { this.deciding.delete(id) }

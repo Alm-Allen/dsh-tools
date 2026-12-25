@@ -1,13 +1,14 @@
 # 项目级 SQLite 记忆
 
-项目记忆让 AI 在项目工作中保存经用户确认的简洁知识。记忆按项目根隔离：每个项目根对应一个本地 SQLite 数据库，不依赖网络或外部服务。数据库里有一张权威记录表和两张派生索引表：FTS5 全文索引与 sqlite-vec 向量索引。
+项目记忆让 AI 在项目工作中保存经用户确认的简洁知识。记忆按项目根隔离：每个项目根对应一个本地 SQLite 数据库，不依赖网络或外部服务。数据库里有一张权威记录表和两张派生索引表：FTS5 全文索引与 sqlite-vec 向量索引。工作历史单独存放在同一数据库的 `work_histories` 表，不进入 `memories` 或检索索引。
 
 ## 快速了解
 
 - 写入入口是 `memory_write`：它只提交一条待确认提案，不直接写数据库。用户在铃铛气泡里「确认」、编辑后确认或「拒绝」，确认结果再经运行时上下文回给 AI，且不阻塞当前会话。
 - 读取和检索使用 `memory_list`、`memory_search`、`memory_vector_search`；修改和删除使用 `memory_update`、`memory_delete`。
+- 工作历史使用独立的 `work_history_write` 工具：每轮结束前必须调用，提案经专门加高的铃铛长文气泡确认后写入 `work_histories` 表。
 - 「设置 → 插件 → 工具箱 → 配置 → 项目记忆」提供管理页：按项目、类型筛选，全文或向量检索，编辑、删除、清空和重建向量索引。
-- 记忆不会自动收集对话。只有 `memory_write` 提案经用户确认，或用户在管理页编辑时，才写入 SQLite。
+- 普通记忆不会自动收集对话。只有 `memory_write` 提案经用户确认，或用户在管理页编辑时，才写入 SQLite。工作历史由 AI 在每轮结束前调用 `work_history_write` 提交，同样经用户确认后才写入 `work_histories`。
 
 ## 项目隔离与文件
 
@@ -31,7 +32,7 @@
 
 ## 数据库结构
 
-当前 `MEMORY_SCHEMA_VERSION = 2`。每个项目库包含：
+当前 `MEMORY_SCHEMA_VERSION = 3`。每个项目库包含：
 
 | 对象 | 类型 | 作用 |
 | --- | --- | --- |
@@ -39,10 +40,11 @@
 | `memory_fts` | FTS5 虚表 | 全文检索的派生索引 |
 | `memory_vec` | sqlite-vec `vec0` 虚表 | 向量检索的派生索引 |
 | `memory_vector_config` | 普通表，单行 | 当前向量索引的 model、dimension、version、generated_at |
+| `work_histories` | 普通表 | 独立的工作历史记录表，不属于 `memories` 或检索索引 |
 
-`memories` 的字段：`id`（稳定 UUID 主键）、`project_key`、`kind`（`fact` / `decision` / `preference` / `reference` / `note` / `work_history`）、`title`、`summary`、`content`、`tags`（JSON 字符串数组）、`source_session_id`、`created_at`、`updated_at`、`deleted_at`。`deleted_at` 非空表示软删除；列表、计数和检索都只读未删除记录。表上有 `(project_key, deleted_at, updated_at DESC)` 索引。
+`memories` 的字段：`id`（稳定 UUID 主键）、`project_key`、`kind`（`fact` / `decision` / `preference` / `reference` / `note`）、`title`、`summary`、`content`、`tags`（JSON 字符串数组）、`source_session_id`、`created_at`、`updated_at`、`deleted_at`。`deleted_at` 非空表示软删除；列表、计数和检索都只读未删除记录。表上有 `(project_key, deleted_at, updated_at DESC)` 索引。
 
-`work_history` 用于记录工作历史：用 1–3 句说清做过什么、结果如何、还有什么未完成或下次要注意。
+`work_histories` 的字段：`id`（复用提案 ID）、`project_key`、`content`、`source_session_id`、`turn`、`created_at`、`updated_at`。它只由用户确认的工作历史提案写入，不参与 FTS5 或向量索引，也不计入 `memories` 的列表和计数。表上有 `(project_key, created_at DESC, id ASC)` 索引。
 
 `memory_fts` 的列是 `memory_id UNINDEXED, title, summary, content, tags`。`memory_vec` 的声明是 `vec0(memory_id TEXT PRIMARY KEY, embedding float[256] distance_metric=cosine, project_key TEXT, model TEXT, version INTEGER, kind TEXT)`。`memory_vector_config` 的 `id=1` 行记录当前向量索引的 model、dimension、version、generated_at；`searchVector()` 会先核对它与当前 store 的 embedding 配置，不一致时返回空结果，避免混查旧向量，需要 `reindexEmbeddings()` 后恢复。
 
@@ -65,6 +67,10 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 ### v1 → v2 迁移
 
 打开 `user_version = 1` 的库时，`migrate()` 在同一个 `BEGIN IMMEDIATE` 事务内：创建 `memory_vec` 和 `memory_vector_config`，`DROP TABLE memory_embeddings`，读取 `memories` 的未删除记录重新生成向量，并把 `user_version` 设为 2。`memories` 原文和 `memory_fts` 保留；迁移失败回滚，不会留下半套结构。
+
+### v2 → v3 迁移
+
+打开 `user_version = 2` 的库时，`migrate()` 在同一个 `BEGIN IMMEDIATE` 事务内新增 `work_histories` 表和索引，并把 `user_version` 设为 3。原有 `memories`、`memory_fts`、`memory_vec` 数据不动。
 
 ## 检索
 
@@ -93,6 +99,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 | 工具 | 用途 | 主要参数（可选除注明外） |
 | --- | --- | --- |
 | `memory_write` | 提交一条待确认的记忆提案，不写数据库 | `sentence` 必填；`kind`、`tags` |
+| `work_history_write` | 提交一条待确认的工作历史提案，不写数据库 | `content` 必填 |
 | `memory_read` | 按 id 读一条 | `id` 必填；返回 `{ found, memory }` |
 | `memory_list` | 按更新时间列表 | `kind`、`tag`、`limit` |
 | `memory_update` | 修正一条已确认记忆 | `id` 必填；`kind`、`title`、`summary`、`content`、`tags` |
@@ -100,13 +107,23 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 | `memory_search` | FTS5 全文检索 | `query` 必填；`kind`、`tag`、`limit` |
 | `memory_vector_search` | sqlite-vec cosine 向量检索 | `query` 必填；`kind`、`tag`、`limit` |
 
-`memory_write` 的工具描述说明：它只创建一条待确认提案，不保存记忆，用户可能确认、编辑或拒绝，不能假定记忆已保存；提交后继续工作，不要等待、追问或检查是否被采纳或成功存储。其 `sentence` 写作规范：用一句话写清一条脱离当前对话也能独立看懂的信息，通常用陈述句；需要提醒后续操作时可以用祈使句。例如：“这个项目使用 pnpm 管理依赖。”“用户偏向于简洁的回复。”“修改 API 前先运行 pnpm test。”不要写“请记住……”之类的话。work_history 可以写 1–3 句，说明做过什么、结果如何、还有什么未完成或下次要注意；只保留对后续工作有用的结论，不要写流水账、原始日志或逐命令记录。它成功时返回 `{ status: "awaiting_user_confirmation", proposalId, message: "已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。" }`，不会等待用户。
+`memory_write` 的工具描述说明：它只创建一条待确认提案，不保存记忆，用户可能确认、编辑或拒绝，不能假定记忆已保存；提交后继续工作，不要等待、追问或检查是否被采纳或成功存储。其 `sentence` 写作规范：用一句话写清一条脱离当前对话也能独立看懂的信息，通常用陈述句；需要提醒后续操作时可以用祈使句。例如：“这个项目使用 pnpm 管理依赖。”“用户偏向于简洁的回复。”“修改 API 前先运行 pnpm test。”不要写“请记住……”之类的话。它成功时返回 `{ status: "awaiting_user_confirmation", proposalId, message: "已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。" }`，不会等待用户。
+
+## 工作历史
+
+工作历史与普通项目记忆分开：同一项目 SQLite 数据库中的 `work_histories` 表，不写入 `memories`，不参与 FTS5、向量检索或项目记忆管理页。
+
+- `work_history_write` 是唯一的工作历史写入工具，参数 `content` 必填。每轮结束前必须调用一次；它只在 `proposals.json` 的 `workHistoryProposals` 中创建待确认提案，不直接写数据库，不等待、不追问、不核查结果。
+- 写作要求：每一句用陈述句，可以稍长；写清本轮做了什么、结果如何、还有什么未完成或下次要注意；可以多写几句，但语气冷淡、平实，不要口语化、流水账、原始日志或逐命令记录。
+- 每轮结束前尚未调用 `work_history_write` 时，`agent/turn-stopping` 会通过 `agent.steer` 发一条提醒并让模型再走一步；同一轮只提醒一次。只在主会话生效，子代理不发提醒。
+- 工作历史提案使用专门的长文确认气泡：文本区默认四行（min-height 96px），随内容自动增高到 360px 后再滚动。确认、编辑后确认或拒绝的语义与普通记忆一致；确认结果也通过 `dsh-tools-memory-result` 运行时消息回传。
+- 用户确认后，提案的 `id` 作为 `work_histories.id`，`content` 写入表，另存 `source_session_id`、`turn`、`created_at`、`updated_at`；拒绝不写。
 
 ## 记忆确认网关
 
-`memory_write` 生成的提案保存在 `$DSH_HOME/storages/dsh-tools-memory/proposals.json`（`proposals` 与 `feedback` 两个数组），字段含 `id`、`sessionId`、`projectKey`、`sentence`、`kind`、`tags`、`createdAt`。`sentence` 会折叠空白并 trim；未指定 kind 时默认 `note`。
+`memory_write` 和 `work_history_write` 生成的提案保存在 `$DSH_HOME/storages/dsh-tools-memory/proposals.json`（`proposals`、`workHistoryProposals` 与 `feedback` 三个数组）。记忆提案字段含 `id`、`sessionId`、`projectKey`、`sentence`、`kind`、`tags`、`createdAt`，`sentence` 会折叠空白并 trim，未指定 kind 时默认 `note`；工作历史提案字段含 `id`、`sessionId`、`projectKey`、`content`、`turn`、`createdAt`，`content` 只 trim 并保留换行。
 
-1. 客户端每 2 秒轮询 `GET /api/dsh-tools/memory/proposal`（返回 `{ ok: true, value: { proposals } }`），把每个提案发布成同一个铃铛气泡队列里的提问：题目「要记录这条记忆吗？」旁有提示图标，悬停可在 Tooltip 中查看编辑说明；下方直接显示预填原句的多行编辑器，修改后点「确认」保存，点「拒绝」不写。点右上角 × 与「拒绝」同效：不写记忆并移除提案，但不会向 AI 回传结果；记忆确认只以铃铛气泡展示，不进入通知中心消息卡片。
+1. 客户端每 2 秒轮询 `GET /api/dsh-tools/memory/proposal`（返回 `{ ok: true, value: { proposals, workHistoryProposals } }`），把每个提案发布成同一个铃铛气泡队列里的提问：题目「要记录这条记忆吗？」旁有提示图标，悬停可在 Tooltip 中查看编辑说明；下方直接显示预填原句的多行编辑器，修改后点「确认」保存，点「拒绝」不写。点右上角 × 与「拒绝」同效：不写记忆并移除提案，但不会向 AI 回传结果；记忆确认只以铃铛气泡展示，不进入通知中心消息卡片。
 2. `POST /api/dsh-tools/memory/proposal`（同源）接受 `{ id, action: "accept" | "skip" | "dismiss", sentence?: string }`：`accept` 按原句或编辑后的句子写当前项目的 SQLite；`skip` 不写；`dismiss` 与 `skip` 一样不写并移除提案，但不会生成给 AI 的反馈，重复调用幂等。最终 `sentence` 与提案相同时 outcome 为 `accepted`，改过则为 `edited`，skip 为 `rejected`，dismiss 为 `dismissed`。写入的 `title`/`content` 都是这句话，`summary` 为空，记录 id 复用提案 id；同 id 已存在时跳过写库（幂等）。成功返回 `{ ok: true, value: { id, action, outcome } }`。
 3. 用户结果不阻塞也不唤醒主会话：`agent.inject()` 投递 `source.kind = "dsh-tools-memory-result"`、`form = "notice"`、`summary = "项目记忆确认结果"` 的运行时上下文消息。运行中的会话在下一个 step 看到；空闲会话留在 inbox，用户下次发消息时一起注入。找不到活跃 Agent 时反馈留在 `proposals.json` 的 `feedback` 队列，由 `agent/created` 或下一次 `session/event` 的 `user/message` 冲刷。
 4. 用户的三种结果上下文文案分别以「项目记忆确认：用户同意并已保存这条记忆」「用户编辑并已保存这条记忆」「用户拒绝保存这条记忆」开头；`dismiss` 不产生上下文文案。SQLite 写入失败或提案失效时接口报错，提案保留可重试。

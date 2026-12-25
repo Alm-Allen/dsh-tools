@@ -5,7 +5,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { MemoryHit, MemoryKind, MemoryRecord } from './store.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryProposalService } from './proposals.ts'
-import { MEMORY_KIND_VALUES, MEMORY_PROPOSAL_PENDING_MESSAGE, MEMORY_SENTENCE_GUIDELINE } from '../../shared/memory-contracts.ts'
+import { MEMORY_KIND_VALUES, MEMORY_PROPOSAL_PENDING_MESSAGE, MEMORY_SENTENCE_GUIDELINE, WORK_HISTORY_PROPOSAL_PENDING_MESSAGE, WORK_HISTORY_TOOL_NAME, WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../../shared/memory-contracts.ts'
 
 export const MEMORY_TOOL_NAMES = {
   write: 'memory_write', read: 'memory_read', update: 'memory_update', delete: 'memory_delete',
@@ -65,10 +65,10 @@ export function registerMemoryTools(ctx: Context, service: MemoryService, propos
   const definitions = [
     defineTool({
       name: MEMORY_TOOL_NAMES.write,
-      description: `Submit a project-memory proposal for the user to confirm. This only creates a proposal in the notification bell and does not save the memory: the user may accept, edit, or reject it. Call this proactively when you encounter information likely to matter in a future session: a user preference or constraint, a project decision or convention, a verified root cause, a reliable command, or a work-history milestone. ${MEMORY_SENTENCE_GUIDELINE} Do not record temporary task state, guesses, secrets, credentials, tokens, transcripts, raw tool output, or facts already obvious from the repository. Search existing memories before adding a duplicate. Do not wait for the result, do not ask about or check whether it was accepted or saved, and do not follow up on the outcome. Continue working after submitting. Do not assume the memory was saved.`,
+      description: `Submit a project-memory proposal for the user to confirm. This only creates a proposal in the notification bell and does not save the memory: the user may accept, edit, or reject it. Call this proactively when you encounter information likely to matter in a future session: a user preference or constraint, a project decision or convention, a verified root cause, or a reliable command. ${MEMORY_SENTENCE_GUIDELINE} Do not record temporary task state, guesses, secrets, credentials, tokens, transcripts, raw tool output, or facts already obvious from the repository. Search existing memories before adding a duplicate. Do not wait for the result, do not ask about or check whether it was accepted or saved, and do not follow up on the outcome. Continue working after submitting. Do not assume the memory was saved.`,
       parameters: {
         sentence: { type: 'string', required: true, description: `The memory text, written in the user's language. Submitting does not guarantee acceptance: the user may accept, edit, or reject it. Do not follow up on the outcome. ${MEMORY_SENTENCE_GUIDELINE}` },
-        kind: { type: 'string', enum: [...MEMORY_KIND_VALUES], description: 'Optional memory type. Use work_history for a concise record of work done, its result, and anything left open.' },
+        kind: { type: 'string', enum: [...MEMORY_KIND_VALUES], description: 'Optional memory type.' },
         tags: { type: 'array', items: { type: 'string' }, description: 'Optional tags.' },
       },
       output: MEMORY_OUTPUT,
@@ -76,6 +76,18 @@ export function registerMemoryTools(ctx: Context, service: MemoryService, propos
         const a = args as Record<string, unknown>
         const proposal = await proposals.submit(exec.agent, { sentence: stringArg(a, 'sentence'), ...(kindArg(a) === undefined ? {} : { kind: kindArg(a)! }), ...(tagListArg(a) === undefined ? {} : { tags: tagListArg(a)! }) })
         return { status: 'awaiting_user_confirmation', proposalId: proposal.id, message: MEMORY_PROPOSAL_PENDING_MESSAGE } as unknown as JsonValue
+      },
+    }),
+    defineTool({
+      name: WORK_HISTORY_TOOL_NAME,
+      description: `Submit a work-history record for the turn that is ending. ${WORK_HISTORY_TURN_GUIDELINE} This only creates a proposal in the notification bell and does not save the work history: the user may accept, edit, or reject it. ${WORK_HISTORY_WRITING_GUIDELINE} Do not wait for the result, do not ask about or check whether it was accepted or saved, and do not follow up on the outcome. Continue and finish the turn after submitting. Do not assume the work history was saved.`,
+      parameters: {
+        content: { type: 'string', required: true, description: `The work-history text, written in the user's language. ${WORK_HISTORY_WRITING_GUIDELINE} Submitting does not guarantee acceptance: the user may accept, edit, or reject it. Do not follow up on the outcome.` },
+      },
+      output: MEMORY_OUTPUT,
+      execute: async (args, exec) => {
+        const proposal = await proposals.submitWorkHistory(exec.agent, { content: stringArg(args as Record<string, unknown>, 'content') })
+        return { status: 'awaiting_user_confirmation', proposalId: proposal.id, message: WORK_HISTORY_PROPOSAL_PENDING_MESSAGE } as unknown as JsonValue
       },
     }),
     defineTool({

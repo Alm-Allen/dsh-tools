@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
-import { decideMemoryProposal, dismissMemoryProposal, installMemoryProposalNotifications, memoryProposalRecord, memoryProposalReplyFromReply } from '../src/client/memory/proposal-notifications.ts'
-import { MEMORY_PROPOSAL_ACCEPT_LABEL, MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_QUESTION, MEMORY_PROPOSAL_SKIP_LABEL, MEMORY_SENTENCE_GUIDELINE } from '../src/shared/memory-contracts.ts'
+import { decideMemoryProposal, dismissMemoryProposal, installMemoryProposalNotifications, memoryProposalRecord, memoryProposalReplyFromReply, workHistoryProposalRecord } from '../src/client/memory/proposal-notifications.ts'
+import { MEMORY_PROPOSAL_ACCEPT_LABEL, MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_QUESTION, MEMORY_PROPOSAL_SKIP_LABEL, MEMORY_SENTENCE_GUIDELINE, WORK_HISTORY_PROPOSAL_QUESTION } from '../src/shared/memory-contracts.ts'
 
 const proposal = { id: 'p1', sessionId: 's', sentence: '用户更喜欢暗色主题。', kind: 'preference' as const, tags: [], createdAt: 5, question: MEMORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS }
 
@@ -15,7 +15,15 @@ describe('memory proposal notifications', () => {
     expect(memoryProposalReplyFromReply([{ selected: [MEMORY_PROPOSAL_SKIP_LABEL] }])).toEqual({ action: 'skip' })
     expect(memoryProposalReplyFromReply([{ selected: [], custom: '用户更喜欢浅色主题。' }])).toEqual({ action: 'accept', sentence: '用户更喜欢浅色主题。' })
     expect(MEMORY_SENTENCE_GUIDELINE).toContain('通常用陈述句')
-    expect(MEMORY_SENTENCE_GUIDELINE).toContain('work_history')
+    expect(MEMORY_SENTENCE_GUIDELINE).not.toContain('work_history')
+  })
+
+  it('renders a dedicated long-form work-history proposal bubble', () => {
+    const record = workHistoryProposalRecord({ id: 'w1', sessionId: 's', content: '完成接口改造。测试通过。', createdAt: 5, question: WORK_HISTORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS })
+    expect(record.id).toBe('work-history-proposal:w1')
+    expect(record.source).toBe('work-history-proposal')
+    expect(record.bubble?.question?.questions[0]).toMatchObject({ question: WORK_HISTORY_PROPOSAL_QUESTION, draft: '完成接口改造。测试通过。' })
+    expect(record.bubble?.question?.questions[0]?.options?.map(option => option.label)).toEqual([MEMORY_PROPOSAL_ACCEPT_LABEL, MEMORY_PROPOSAL_SKIP_LABEL])
   })
 
   it('polls pending proposals into the bubble center and posts the chosen action with the edited sentence', async () => {

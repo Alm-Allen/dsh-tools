@@ -25,6 +25,7 @@ describe('dsh-tools host entry', () => {
         guard: () => () => undefined,
       },
       webServer: { register: (route: { path: string; handler: unknown }) => { routes.push(route); return () => undefined } },
+      systemPrompt: { section: () => () => undefined },
       llm: {},
     }
     apply(context as never, {})
@@ -42,7 +43,7 @@ describe('dsh-tools host entry', () => {
       ARCHIVED_SESSIONS_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search']))
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write']))
     expect(injected).toContainEqual(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'])
   })
 

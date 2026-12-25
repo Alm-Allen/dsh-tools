@@ -71,7 +71,7 @@ function searchModeHint(t: Translate, query: string, mode: MemorySearchMode): st
 }
 
 const KIND_LABEL_KEYS: Record<MemoryKindDto, MemoryLocaleKey> = {
-  fact: 'kindFact', decision: 'kindDecision', preference: 'kindPreference', reference: 'kindReference', note: 'kindNote', work_history: 'kindWorkHistory',
+  fact: 'kindFact', decision: 'kindDecision', preference: 'kindPreference', reference: 'kindReference', note: 'kindNote',
 }
 
 export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
@@ -137,7 +137,7 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
   const kindLabel = kind === '' ? t('allKinds') : t(KIND_LABEL_KEYS[kind])
   const kindItems = [
     { id: '', label: t('allKinds') },
-    ...(['fact', 'decision', 'preference', 'reference', 'note', 'work_history'] as const).map(value => ({ id: value, label: t(KIND_LABEL_KEYS[value]) })),
+    ...(['fact', 'decision', 'preference', 'reference', 'note'] as const).map(value => ({ id: value, label: t(KIND_LABEL_KEYS[value]) })),
   ]
   const projectItems = (projects ?? []).map(project => ({ id: project.projectKey, label: projectDisplayName(t, project) + ' · ' + String(project.count) }))
 
@@ -291,7 +291,7 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
         </>}>
         {editing !== null && <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldKind')}</label><select value={editing.kind} onChange={event => setEditing({ ...editing, kind: event.target.value as MemoryKindDto })}>
-            {(['fact', 'decision', 'preference', 'reference', 'note', 'work_history'] as const).map(value => <option key={value} value={value}>{t(KIND_LABEL_KEYS[value])}</option>)}
+            {(['fact', 'decision', 'preference', 'reference', 'note'] as const).map(value => <option key={value} value={value}>{t(KIND_LABEL_KEYS[value])}</option>)}
           </select></div>
           <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldTitle')}</label><Input value={editing.title} onChange={event => setEditing({ ...editing, title: event.target.value })} /></div>
           <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldSummary')}</label><Input value={editing.summary} onChange={event => setEditing({ ...editing, summary: event.target.value })} /></div>

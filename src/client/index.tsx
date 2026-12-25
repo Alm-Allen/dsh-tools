@@ -26,7 +26,7 @@ import { replyToPendingQuestion, type PendingQuestionSource, type QuestionReplyD
 import { createPluginUpdateMonitor } from './plugin-updates/monitor.ts'
 import { createPluginUpdater, installPluginUpdateNotifications, type PluginManagerRemote } from './plugin-updates/notifications.ts'
 import { installSessionNotifications, type SessionNotificationSources } from './notifications/session-notifications.ts'
-import { decideMemoryProposal, dismissMemoryProposal, installMemoryProposalNotifications } from './memory/proposal-notifications.ts'
+import { decideMemoryProposal, dismissMemoryProposal, installMemoryProposalNotifications, isMemoryProposalRecord } from './memory/proposal-notifications.ts'
 import { dictionaries as memoryDicts, NS_MEMORY, type MemoryLocaleKey } from './memory/locales.ts'
 import { MEMORY_TOOL_VIEW_NAMES, MemoryToolRow } from './memory/MemoryToolRow.tsx'
 import { PACKAGE_ID } from '../compat.ts'
@@ -82,7 +82,7 @@ export function apply(ctx: ClientContext): void {
   const desktopUpdateBridge = getDesktopUpdateBridge()
   const openDesktopUpdate = (): void => { void desktopUpdateBridge?.open().catch(() => undefined) }
   const answerQuestion = (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]): Promise<void> => {
-    if (record.source === 'memory-proposal') {
+    if (isMemoryProposalRecord(record)) {
       return decideMemoryProposal(record, reply).then(() => { notificationCenter.dismiss(record.id) })
     }
     const uiSession = ctx.get('uiSession')

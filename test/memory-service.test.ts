@@ -151,6 +151,25 @@ describe('memory proposal gateway', () => {
     expect(await proposals.decide(proposed.id, 'dismiss')).toBe('dismissed')
     service.close()
   })
+
+  it('queues work-history proposals separately and writes the work_histories table only after accept', async () => {
+    const home = await tempDir('work-history-proposal-home')
+    process.env.DSH_HOME = home
+    const project = await tempDir('work-history-proposal-project')
+    const ctx = contextFor(project)
+    const service = new MemoryService(ctx)
+    const proposals = new MemoryProposalService(ctx, service, path.join(home, 'proposals.json'), () => 102)
+    const agent = { session: { id: 'work-session', header: { cwd: project }, snapshotEvents: () => [{ type: 'turn/start', data: { turn: 4 } }] } }
+    const proposed = await proposals.submitWorkHistory(agent, { content: '本轮完成接口改造。测试全部通过。' })
+    expect(proposed).toMatchObject({ content: '本轮完成接口改造。测试全部通过。', question: '要记录这条工作历史吗？' })
+    expect((await proposals.listProposals()).workHistoryProposals).toHaveLength(1)
+    expect(await service.listWorkHistories(agent)).toEqual([])
+    expect(await proposals.decide(proposed.id, 'accept')).toBe('accepted')
+    expect(await service.listWorkHistories(agent)).toMatchObject([{ content: '本轮完成接口改造。测试全部通过。', sourceSessionId: 'work-session', turn: 4 }])
+    expect(await service.list(agent)).toEqual([])
+    expect((await proposals.listProposals()).workHistoryProposals).toEqual([])
+    service.close()
+  })
 })
 
 describe('memory tools', () => {
@@ -162,12 +181,13 @@ describe('memory tools', () => {
     const ctx = {
       get: (name: string) => name === 'workingDirectory' ? { get: () => project } : undefined,
       on: () => () => {},
+      systemPrompt: { section: () => () => {} },
       tools: { register: (tool: { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }) => { registered.set(tool.name, tool); return () => {} } },
       webServer: { register: () => () => {} },
     } as never
     const { installMemory } = await import('../src/host/memory/index.ts')
     const stop = installMemory(ctx)
-    expect([...registered.keys()]).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search']))
+    expect([...registered.keys()]).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write']))
     const agent = { session: { id: 's', header: { cwd: project } } }
     expect(registered.get('memory_write')!.description).toContain('the user may accept, edit, or reject it')
     expect(registered.get('memory_write')!.description).toContain('does not save the memory')
@@ -175,7 +195,9 @@ describe('memory tools', () => {
     expect(registered.get('memory_write')!.description).toContain('do not follow up on the outcome')
     expect(registered.get('memory_write')!.description).toContain('Call this proactively')
     expect(registered.get('memory_write')!.description).toContain('通常用陈述句')
-    expect(registered.get('memory_write')!.description).toContain('work_history')
+    expect(registered.get('memory_write')!.description).not.toContain('work_history')
+    expect(registered.get('work_history_write')!.description).toContain('每轮结束前必须调用 work_history_write')
+    expect(registered.get('work_history_write')!.description).toContain('冷淡')
     const written = await registered.get('memory_write')!.execute({ sentence: '项目记忆使用 SQLite FTS5。' }, { agent }) as { status: string; message: string; proposalId: string }
     expect(written.status).toBe('awaiting_user_confirmation')
     expect(written.message).toBe('已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。')
@@ -186,6 +208,10 @@ describe('memory tools', () => {
     expect(vector.hits).toHaveLength(0)
     const listed = await registered.get('memory_list')!.execute({}, { agent }) as { memories: unknown[] }
     expect(listed.memories).toEqual([])
+    const workHistoryWritten = await registered.get('work_history_write')!.execute({ content: '完成本轮改动。测试通过。' }, { agent }) as { status: string; message: string; proposalId: string }
+    expect(workHistoryWritten.status).toBe('awaiting_user_confirmation')
+    expect(workHistoryWritten.message).toContain('工作历史')
+    expect(workHistoryWritten.proposalId).toBeTruthy()
     stop()
   })
 })
