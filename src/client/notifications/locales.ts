@@ -58,6 +58,16 @@ export const zh = {
   updatePending: '需要批准构建脚本，请前往插件管理。',
   restoreFailed: '未能恢复原版本，请前往插件管理检查。',
   updateBusy: '已有更新正在进行，请稍后再试。',
+  memoryProposalTitle: '项目记忆',
+  memoryProposalHeader: '项目记忆',
+  memoryProposalOrigin: '当前会话',
+  memoryProposalQuestion: '要记录这条记忆吗？',
+  memoryProposalDetail: '可以直接修改这句话，确认后保存。',
+  memoryProposalAccept: '确认',
+  memoryProposalSkip: '拒绝',
+  memoryProposalAcceptDescription: '确认并保存这条记忆。',
+  memoryProposalSkipDescription: '不保存这条记忆。',
+  memoryProposalEditPlaceholder: '修改记忆内容…',
 }
 
 export type NotificationLocaleKey = keyof typeof zh
@@ -120,6 +130,16 @@ export const en: Record<NotificationLocaleKey, string> = {
   updatePending: 'Build approval required. Open plugin settings.',
   restoreFailed: 'Could not restore the previous version. Check plugin settings.',
   updateBusy: 'An update is in progress. Try again later.',
+  memoryProposalTitle: 'Project memory',
+  memoryProposalHeader: 'Project memory',
+  memoryProposalOrigin: 'This session',
+  memoryProposalQuestion: 'Record this memory?',
+  memoryProposalDetail: 'You can edit this sentence before confirming.',
+  memoryProposalAccept: 'Confirm',
+  memoryProposalSkip: 'Reject',
+  memoryProposalAcceptDescription: 'Confirm and save this memory.',
+  memoryProposalSkipDescription: 'Do not save this memory.',
+  memoryProposalEditPlaceholder: 'Edit memory content…',
 }
 
 export const dictionaries = { zh, en }

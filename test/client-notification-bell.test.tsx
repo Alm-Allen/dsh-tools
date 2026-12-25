@@ -9,6 +9,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   IconCheckOutlineRegular: () => createElement('span', { 'data-mock-check': '' }),
   IconDownloadOutlineRegular: () => null,
   IconCloseOutlineRegular: () => null,
+  InlineEditor: ({ value, label }: { value?: string; label?: string }) => createElement('textarea', { 'data-mock-inline-editor': '', 'aria-label': label, value: value ?? '', onChange: () => undefined }),
   Input: 'input',
   Menu: ({ anchor, children }: { anchor: ReactNode; children?: ReactNode }) =>
     createElement('div', { 'data-mock-menu': '' }, anchor, children),
@@ -22,6 +23,8 @@ import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIF
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
+import { memoryProposalRecord } from '../src/client/memory/proposal-notifications.ts'
+import { MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_QUESTION } from '../src/shared/memory-contracts.ts'
 
 const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
   Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), zh[key]) as never
@@ -423,6 +426,31 @@ describe('notification bell', () => {
       expect(replyForm).toContain('flex:1 1 0%')
       expect(replyForm).toContain('min-width:0')
       expect(replyForm).toContain('flex:none')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('记忆提案气泡以可编辑记忆内容为主，只提供确认和拒绝两个直接操作', () => {
+    const record = memoryProposalRecord({ id: 'p1', sessionId: 'b', sentence: '用户正在测试项目记忆功能，', kind: 'note', tags: [], createdAt: 10, question: MEMORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS })
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const html = renderToStaticMarkup(createElement(ArrivalBubble, {
+        anchor: {} as HTMLButtonElement, record, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
+        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
+      }))
+      expect(html).toContain('data-memory-proposal-editor=""')
+      expect(html).toContain('data-mock-inline-editor=""')
+      expect(html).toContain('width:100%')
+      expect(html).toContain('>用户正在测试项目记忆功能，</textarea>')
+      expect(html).not.toContain('data-question-reply-input')
+      expect(html).not.toContain('>回复</button>')
+      expect(html).not.toContain('data-question-option-description')
+      expect(html).not.toContain('data-question-option-marker')
+      expect(html).toContain('data-memory-proposal-action="accept"')
+      expect(html).toContain('data-memory-proposal-action="skip"')
+      expect(html).toContain('>确认</button>')
+      expect(html).toContain('>拒绝</button>')
     } finally {
       vi.unstubAllGlobals()
     }
