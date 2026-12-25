@@ -9,6 +9,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   IconCheckOutlineRegular: () => createElement('span', { 'data-mock-check': '' }),
   IconDownloadOutlineRegular: () => null,
   IconCloseOutlineRegular: () => null,
+  IconInfoOutlineRegular: () => createElement('span', { 'data-mock-info': '' }),
   InlineEditor: ({ value, label }: { value?: string; label?: string }) => createElement('textarea', { 'data-mock-inline-editor': '', 'aria-label': label, value: value ?? '', onChange: () => undefined }),
   Input: 'input',
   Menu: ({ anchor, children }: { anchor: ReactNode; children?: ReactNode }) =>
@@ -24,7 +25,7 @@ import { NotificationItem, notificationItemActionable } from '../src/client/noti
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
 import { memoryProposalRecord } from '../src/client/memory/proposal-notifications.ts'
-import { MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_QUESTION } from '../src/shared/memory-contracts.ts'
+import { MEMORY_PROPOSAL_DETAIL, MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_QUESTION } from '../src/shared/memory-contracts.ts'
 
 const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
   Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), zh[key]) as never
@@ -443,6 +444,9 @@ describe('notification bell', () => {
       expect(html).toContain('data-mock-inline-editor=""')
       expect(html).toContain('width:100%')
       expect(html).toContain('>用户正在测试项目记忆功能，</textarea>')
+      expect(html).toContain('data-memory-proposal-help=""')
+      expect(html).toContain(`data-mock-tooltip="${MEMORY_PROPOSAL_DETAIL}"`)
+      expect(html).not.toContain(`>${MEMORY_PROPOSAL_DETAIL}</span>`)
       expect(html).not.toContain('data-question-reply-input')
       expect(html).not.toContain('>回复</button>')
       expect(html).not.toContain('data-question-option-description')

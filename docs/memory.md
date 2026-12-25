@@ -104,7 +104,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 `memory_write` 生成的提案保存在 `$DSH_HOME/storages/dsh-tools-memory/proposals.json`（`proposals` 与 `feedback` 两个数组），字段含 `id`、`sessionId`、`projectKey`、`sentence`、`kind`、`tags`、`createdAt`。`sentence` 会折叠空白并 trim；未指定 kind 时默认 `note`。
 
-1. 客户端每 2 秒轮询 `GET /api/dsh-tools/memory/proposal`（返回 `{ ok: true, value: { proposals } }`），把每个提案发布成同一个铃铛气泡队列里的提问：题目「要记录这条记忆吗？」下方直接显示预填原句的多行编辑器，修改后点「确认」保存，点「拒绝」不写。关闭气泡不是决定，提案仍待确认。
+1. 客户端每 2 秒轮询 `GET /api/dsh-tools/memory/proposal`（返回 `{ ok: true, value: { proposals } }`），把每个提案发布成同一个铃铛气泡队列里的提问：题目「要记录这条记忆吗？」旁有提示图标，悬停可在 Tooltip 中查看编辑说明；下方直接显示预填原句的多行编辑器，修改后点「确认」保存，点「拒绝」不写。关闭气泡不是决定，提案仍待确认。
 2. `POST /api/dsh-tools/memory/proposal`（同源）接受 `{ id, action: "accept" | "skip", sentence?: string }`：`accept` 按原句或编辑后的句子写当前项目的 SQLite；`skip` 不写。最终 `sentence` 与提案相同时 outcome 为 `accepted`，改过则为 `edited`，skip 为 `rejected`。写入的 `title`/`content` 都是这句话，`summary` 为空，记录 id 复用提案 id；同 id 已存在时跳过写库（幂等）。成功返回 `{ ok: true, value: { id, action, outcome } }`。
 3. 用户结果不阻塞也不唤醒主会话：`agent.inject()` 投递 `source.kind = "dsh-tools-memory-result"`、`form = "notice"`、`summary = "项目记忆确认结果"` 的运行时上下文消息。运行中的会话在下一个 step 看到；空闲会话留在 inbox，用户下次发消息时一起注入。找不到活跃 Agent 时反馈留在 `proposals.json` 的 `feedback` 队列，由 `agent/created` 或下一次 `session/event` 的 `user/message` 冲刷。
 4. 用户的三种结果上下文文案分别以「项目记忆确认：用户同意并已保存这条记忆」「用户编辑并已保存这条记忆」「用户拒绝保存这条记忆」开头。SQLite 写入失败或提案失效时接口报错，提案保留可重试。

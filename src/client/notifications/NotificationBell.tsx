@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, IconCheckOutlineRegular, IconCloseOutlineRegular, InlineEditor, Input, Menu, Toast, Tooltip, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckOutlineRegular, IconCloseOutlineRegular, IconInfoOutlineRegular, InlineEditor, Input, Menu, Toast, Tooltip, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives'
 import { observeUnreadCards } from './read-visibility.ts'
 import { isPendingUpdateNotification, isPinnedNotificationRecord, type NotificationCenter, type NotificationRecord } from './center.ts'
 import { DesktopUpdateProgress } from './DesktopUpdateProgress.tsx'
@@ -80,6 +80,9 @@ const bubbleUpdateActionStyle: React.CSSProperties = { display: 'flex', flex: 'n
 const bubbleReplyFormStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, marginTop: 8, width: '100%' }
 const bubbleReplyInputWrapStyle: React.CSSProperties = { display: 'grid', flex: '1 1 0%', minWidth: 0 }
 const bubbleReplyButtonStyle: React.CSSProperties = { flex: 'none' }
+const bubbleMemoryQuestionRowStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 4, marginTop: 6, paddingRight: 18 }
+const bubbleMemoryQuestionStyle: React.CSSProperties = { ...bubbleQuestionStyle, marginTop: 0, paddingRight: 0 }
+const bubbleMemoryHelpStyle: React.CSSProperties = { alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)', cursor: 'help', display: 'inline-flex', flex: 'none', height: 20, justifyContent: 'center', padding: 0, width: 20 }
 const bubbleMemoryEditorStyle: React.CSSProperties = { display: 'flex', marginTop: 8, width: '100%' }
 const bubbleMemoryActionsStyle: React.CSSProperties = { display: 'flex', flexDirection: 'row-reverse', gap: 6, marginTop: 8, width: '100%' }
 const bubbleCloseStyle: React.CSSProperties = {
@@ -381,8 +384,14 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
         <div style={{ ...bubbleUpdateRowStyle, paddingRight: 20, boxSizing: 'border-box' }}>
           <span style={{ ...bubbleMetaStyle, flex: 1, overflowWrap: 'anywhere' }}>{firstQuestion.header ?? record.title} · {t('questionBubbleOrigin', { name: record.message })}</span>
         </div>
-        <span style={bubbleQuestionStyle}>{firstQuestion.question}</span>
-        {firstQuestion.detail !== undefined && <span style={bubbleMessageStyle}>{firstQuestion.detail}</span>}
+        <div style={bubbleMemoryQuestionRowStyle}>
+          <span style={bubbleMemoryQuestionStyle}>{firstQuestion.question}</span>
+          {firstQuestion.detail !== undefined && <Tooltip label={firstQuestion.detail} side="top" delayMs={300} maxWidth={300} portal openOnClick>
+            <button type="button" style={bubbleMemoryHelpStyle} aria-label={firstQuestion.detail} data-memory-proposal-help="">
+              <IconInfoOutlineRegular size={13} aria-hidden="true" />
+            </button>
+          </Tooltip>}
+        </div>
         <div style={bubbleMemoryEditorStyle} data-memory-proposal-editor="">
           <InlineEditor value={reply} label={t('memoryProposalEditPlaceholder')} onChange={value => { setReply(value); setReplyFailed(false) }}
             onSave={() => { void submitMemoryDecision(0) }} onCancel={() => { setReply(firstQuestion.draft ?? '') }} />
