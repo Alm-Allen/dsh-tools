@@ -3,7 +3,7 @@ import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 
 export const MEMORY_REMINDER_SOURCE_KIND = 'dsh-tools-memory-reminder'
 export const MEMORY_REMINDER_INTERVAL = 50
-export const MEMORY_REMINDER_TEXT = '如果你认为有需要更新/删除或写入的记忆的话可以维护一下。'
+export const MEMORY_REMINDER_TEXT = 'Look back at this conversation: is there anything worth leaving for your future self? Is any existing memory now out of date or in conflict with what you learned? Search first, then decide whether to write, update, or delete.'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {

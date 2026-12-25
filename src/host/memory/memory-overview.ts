@@ -15,9 +15,9 @@ declare module '@deepseek-ai/dsh-llm' {
 
 export function formatMemoryOverview(overview: MemoryOverview): string {
   if (overview.total === 0) return '当前项目暂无记忆。'
-  const tagSegments = overview.tagCounts.map(({ tag, count }) => JSON.stringify(tag) + '：' + count + ' 条')
-  if (overview.untaggedCount > 0) tagSegments.push('无标签：' + overview.untaggedCount + ' 条')
-  return '当前项目共有 ' + overview.total + ' 条记忆（含工作历史）。按标签统计：' + tagSegments.join('；') + '。同一条记忆有多个标签时分别计入各标签。'
+  const lines = overview.tagCounts.map(({ tag, count }) => '- ' + JSON.stringify(tag) + '：' + count + ' 条')
+  if (overview.untaggedCount > 0) lines.push('- 无标签：' + overview.untaggedCount + ' 条')
+  return lines.join('\n')
 }
 
 export function installMemoryOverview(ctx: Context, service: MemoryService): () => void {

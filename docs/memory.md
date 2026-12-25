@@ -12,9 +12,9 @@
 
 ## 运行时记忆检查
 
-主会话每经过 50 个模型步，会通过 `agent/pre-step` 单独注入一条 `dsh-tools:memory-reminder` 消息：「如果你认为有需要更新/删除或写入的记忆的话可以维护一下。」这条消息只包含这一句话，不进入 DSH 的 `runtime-context` 快照，不会夹带 DSH 原生上下文，也不附带对话转录；仅主会话生效，子代理和顾问不触发。提醒本身不读写记忆，也不改变已有提案。
+主会话每经过 50 个模型步，会通过 `agent/pre-step` 单独注入一条 `dsh-tools:memory-reminder` 消息：「Look back at this conversation: is there anything worth leaving for your future self? Is any existing memory now out of date or in conflict with what you learned? Search first, then decide whether to write, update, or delete.」这条消息只包含这一句话，不进入 DSH 的 `runtime-context` 快照，不会夹带 DSH 原生上下文，也不附带对话转录；仅主会话生效，子代理和顾问不触发。提醒本身不读写记忆，也不改变已有提案。
 
-每次主会话创建时，会通过 `agent/created` 调用 `agent.inject` 单独注入一条来源为 `dsh-tools-memory-overview` 的项目记忆概览：当前项目共有多少条记忆、各标签各有多少条，以及无标签条数；同一条记忆有多个标签时分别计入各标签，工作历史按 `work-history` 标签计入。没有记忆时注入「当前项目暂无记忆。」；取不到可靠项目根时跳过。这条概览仅主会话生效，子代理和顾问不触发。
+每次主会话创建时，会通过 `agent/created` 调用 `agent.inject` 单独注入一条来源为 `dsh-tools-memory-overview` 的项目记忆概览：按标签分点列出各标签的记忆条数（同一条记忆有多个标签时分别计入各标签），有未打标签的记忆时另列「无标签」条数。没有记忆时注入「当前项目暂无记忆。」；取不到可靠项目根时跳过。这条概览仅主会话生效，子代理和顾问不触发。
 
 ## 项目隔离与文件
 
@@ -112,7 +112,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 | `memory_search` | FTS5 全文检索 | `query` 必填；`kind`、`tag`、`limit` |
 | `memory_vector_search` | sqlite-vec cosine 向量检索 | `query` 必填；`kind`、`tag`、`limit` |
 
-`memory_write` 的工具描述说明：它只创建一条待确认提案，不保存记忆，用户可能确认、编辑或拒绝，不能假定记忆已保存；提交后继续工作，不要等待、追问或检查是否被采纳或成功存储。其 `sentence` 写作规范：用一句话写清一条脱离当前对话也能独立看懂的信息，通常用陈述句；需要提醒后续操作时可以用祈使句。例如：“这个项目使用 pnpm 管理依赖。”“用户偏向于简洁的回复。”“修改 API 前先运行 pnpm test。”不要写“请记住……”之类的话。它成功时返回 `{ status: "awaiting_user_confirmation", proposalId, message: "已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。" }`，不会等待用户。
+`memory_write` 的工具描述引导把值得长期保留的项目知识留给以后没有这段对话记忆的自己：有以后还会用到的了解时主动提交，用“能不能少问一次、少踩一个坑”判断是否值得记；用户表达含糊或许愿时整理成具体、可检验的陈述，不照抄原话也不扩大要求；写入前先搜索，同主题已有记录时用 `memory_update` 补充或纠正，失效时用 `memory_delete`，冲突以最近一次明确的为准；还说明提案只待确认，不直接保存，提交后不要等待、追问或检查结果。其 `sentence` 写作规范要求一句话自包含、写清适用对象和条件，通常用陈述句，必要时用祈使句；把用户口语或许愿整理成具体、可检验的陈述，不照抄原话也不扩大要求。它成功时返回 `{ status: "awaiting_user_confirmation", proposalId, message: "已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。" }`，不会等待用户。
 
 ## 工作历史
 
@@ -120,7 +120,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 - `work_history_write` 是唯一的工作历史写入工具，参数 `content` 必填，工具描述只介绍工具用途。只在确有项目内容改动时记录：实际新增或修改了项目内容（如代码、配置、文档）时，才调用一次；只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次不要记录。它直接以 `work-history` 标签写入 `memories` 表，不创建提案、不弹确认气泡。
 - 写作要求：工作历史只写本轮实际修改的项目内容，固定格式为分点记录：每一点单独一行，以“- ”开头，每一点都是一条陈述句，可以稍长；重点写清本轮修改的内容：涉及哪些文件或功能、具体改了什么、为什么改、修改结果如何；其他工作简要带过，并写清还有什么未完成或下次要注意；不要总在结尾追加每次都会重复的验证结果、测试数量、文档或变更记录更新等例行内容，它们没有记录价值；可以多写几点，但语气冷淡、平实，不要口语化、流水账、原始日志或逐命令记录。
-- 每 30 个模型步，`agent/pre-step` 会单独注入一条「要不要记录一下工作历史？」的提醒；仅主会话生效，子代理和顾问不触发。不再通过 `agent/turn-stopping` 在每轮结束时提醒。
+- 每 30 个模型步，`agent/pre-step` 会单独注入一条「Did you actually add or modify project content this turn? If so and you have not recorded it yet, use work_history_write to save a work-history entry; otherwise ignore this reminder.」的提醒；仅主会话生效，子代理和顾问不触发。不再通过 `agent/turn-stopping` 在每轮结束时提醒。
 - 写入时生成新的记录 `id`，`kind` 写 `note`，`title` 取正文首行（最多 80 字），`summary` 取正文前 160 字，`content` 写完整正文，`tags` 写 `[work-history]`，`source_session_id` 写原会话。
 
 ### 工作历史自动压缩

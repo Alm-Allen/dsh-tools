@@ -44,7 +44,7 @@ function createHarness() {
 describe('memory runtime context reminder', () => {
   it('injects a one-sentence reminder as a standalone message only every 50th step', async () => {
     expect(MEMORY_REMINDER_INTERVAL).toBe(50)
-    expect(MEMORY_REMINDER_TEXT).toBe('如果你认为有需要更新/删除或写入的记忆的话可以维护一下。')
+    expect(MEMORY_REMINDER_TEXT).toBe('Look back at this conversation: is there anything worth leaving for your future self? Is any existing memory now out of date or in conflict with what you learned? Search first, then decide whether to write, update, or delete.')
     const h = createHarness()
     expect(h.contextRegistrations).toBe(0)
     const agent = mainAgent(0)

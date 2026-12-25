@@ -55,6 +55,14 @@ describe('session-start memory overview', () => {
     expect(formatMemoryOverview({ total: 0, tagCounts: [], untaggedCount: 0 })).toBe('当前项目暂无记忆。')
   })
 
+  it('formats a non-empty overview as a bare bullet list of tag counts', () => {
+    expect(formatMemoryOverview({
+      total: 5,
+      tagCounts: [{ tag: '前端', count: 2 }, { tag: 'work-history', count: 1 }],
+      untaggedCount: 2,
+    })).toBe('- "前端"：2 条\n- "work-history"：1 条\n- 无标签：2 条')
+  })
+
   it('injects per-tag counts at session creation, including work history', async () => {
     process.env.DSH_HOME = await tempDir('home')
     const project = await tempDir('project')
@@ -72,11 +80,14 @@ describe('session-start memory overview', () => {
 
     expect(injected).toHaveLength(1)
     const message = injected[0] as { content: Array<{ text: string }>; source: Record<string, unknown> }
-    expect(message.content[0].text).toContain('当前项目共有 4 条记忆（含工作历史）')
-    expect(message.content[0].text).toContain('"前端"：2 条')
-    expect(message.content[0].text).toContain('"共享"：1 条')
-    expect(message.content[0].text).toContain('"work-history"：1 条')
-    expect(message.content[0].text).toContain('无标签：1 条')
+    expect(message.content[0].text.split('\n').every(line => line.startsWith('- '))).toBe(true)
+    expect(message.content[0].text).toContain('- "前端"：2 条')
+    expect(message.content[0].text).toContain('- "共享"：1 条')
+    expect(message.content[0].text).toContain('- "work-history"：1 条')
+    expect(message.content[0].text).toContain('- 无标签：1 条')
+    expect(message.content[0].text).not.toContain('当前项目共有')
+    expect(message.content[0].text).not.toContain('含工作历史')
+    expect(message.content[0].text).not.toContain('同一条记忆')
     expect(message.source).toMatchObject({ kind: MEMORY_OVERVIEW_SOURCE_KIND, form: 'notice', summary: MEMORY_OVERVIEW_SUMMARY })
     stop()
     service.close()

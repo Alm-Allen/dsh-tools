@@ -6,7 +6,7 @@ export const WORK_HISTORY_PROMPT_SECTION = 'dsh-tools:work-history'
 export const WORK_HISTORY_REMINDER_SOURCE_KIND = 'dsh-tools-work-history-reminder'
 export const WORK_HISTORY_REMINDER_INTERVAL = 30
 export const WORK_HISTORY_PROMPT = `工作历史：${WORK_HISTORY_TURN_GUIDELINE} ${WORK_HISTORY_WRITING_GUIDELINE}`
-export const WORK_HISTORY_REMINDER = '要不要记录一下工作历史？'
+export const WORK_HISTORY_REMINDER = 'Did you actually add or modify project content this turn? If so and you have not recorded it yet, use work_history_write to save a work-history entry; otherwise ignore this reminder.'
 
 export function normalizeWorkHistoryContent(value: string): string {
   const content = value.replace(/\r\n?/g, '\n').trim()

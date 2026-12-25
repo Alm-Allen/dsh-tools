@@ -8,6 +8,18 @@ import type { MemoryProposalService } from './proposals.ts'
 import { MEMORY_KIND_VALUES, MEMORY_PROPOSAL_PENDING_MESSAGE, MEMORY_SENTENCE_GUIDELINE, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME } from '../../shared/memory-contracts.ts'
 import { normalizeWorkHistoryContent, workHistoryMemoryTitle } from './work-history.ts'
 
+const MEMORY_WRITE_DESCRIPTION = [
+  'Leave a note for your future self, who will not have this conversation in context.',
+  '',
+  "When you learn something about this project that will still be useful later, call memory_write proactively to submit a memory proposal; do not wait for the user to ask you to remember it. Worth remembering: the user's long-lived preferences, habits, and constraints; things the user has repeatedly corrected you on; confirmed project decisions and conventions; verified root causes and reliable practices. Ask yourself: could reading this spare your future self a question or prevent a mistake? Do not record temporary task details, guesses, secrets or credentials, verbatim transcripts, raw tool output, or facts that are obvious from the code or documentation.",
+  '',
+  'When the user is vague or only stating a wish, first work out what they actually want, then turn it into a concrete, checkable statement; do not copy their wording verbatim or widen their request. A one-off request is not a long-term preference: record it as one only when the user explicitly says it applies from now on or corrects you repeatedly. If unsure, state the conditions in which it applies, or leave it out.',
+  '',
+  'Before writing, search relevant memories with memory_search or memory_list. If a record on the same topic exists, read it with memory_read first: use memory_update to add to or correct it, and memory_delete when it is no longer valid. When statements conflict, take the latest explicit one as authoritative and update the old record; do not leave two contradictory memories.',
+  '',
+  'This tool only submits a proposal for the user to confirm; it does not save the memory directly. The user may accept, edit, or reject it. Continue working after submitting: do not wait for the result, ask about it, or check whether it was accepted or saved, and do not assume the memory was saved.',
+].join('\n')
+
 export const MEMORY_TOOL_NAMES = {
   write: 'memory_write', read: 'memory_read', update: 'memory_update', delete: 'memory_delete',
   list: 'memory_list', search: 'memory_search', vectorSearch: 'memory_vector_search',
@@ -66,7 +78,7 @@ export function registerMemoryTools(ctx: Context, service: MemoryService, propos
   const definitions = [
     defineTool({
       name: MEMORY_TOOL_NAMES.write,
-      description: `Submit a project-memory proposal for the user to confirm. This only creates a proposal in the notification bell and does not save the memory: the user may accept, edit, or reject it. Call this proactively when you encounter information likely to matter in a future session: a user preference or constraint, a project decision or convention, a verified root cause, or a reliable command. ${MEMORY_SENTENCE_GUIDELINE} Do not record temporary task state, guesses, secrets, credentials, tokens, transcripts, raw tool output, or facts already obvious from the repository. Search existing memories before adding a duplicate. Do not wait for the result, do not ask about or check whether it was accepted or saved, and do not follow up on the outcome. Continue working after submitting. Do not assume the memory was saved.`,
+      description: MEMORY_WRITE_DESCRIPTION + '\n\n' + MEMORY_SENTENCE_GUIDELINE,
       parameters: {
         sentence: { type: 'string', required: true, description: `The memory text, written in the user's language. Submitting does not guarantee acceptance: the user may accept, edit, or reject it. Do not follow up on the outcome. ${MEMORY_SENTENCE_GUIDELINE}` },
         kind: { type: 'string', enum: [...MEMORY_KIND_VALUES], description: 'Optional memory type.' },
