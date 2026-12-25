@@ -1,11 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
-import { WORK_HISTORY_TOOL_NAME, WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../../shared/memory-contracts.ts'
+import { WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../../shared/memory-contracts.ts'
 
 export const WORK_HISTORY_PROMPT_SECTION = 'dsh-tools:work-history'
 export const WORK_HISTORY_REMINDER_SOURCE_KIND = 'dsh-tools-work-history-reminder'
+export const WORK_HISTORY_REMINDER_INTERVAL = 30
 export const WORK_HISTORY_PROMPT = `工作历史：${WORK_HISTORY_TURN_GUIDELINE} ${WORK_HISTORY_WRITING_GUIDELINE}`
-export const WORK_HISTORY_REMINDER = `本轮即将结束。${WORK_HISTORY_TURN_GUIDELINE} ${WORK_HISTORY_WRITING_GUIDELINE}`
+export const WORK_HISTORY_REMINDER = '要不要记录一下工作历史？'
 
 export function normalizeWorkHistoryContent(value: string): string {
   const content = value.replace(/\r\n?/g, '\n').trim()
@@ -31,7 +32,6 @@ interface WorkHistoryAgent {
     readonly snapshotEvents?: () => readonly unknown[]
   }
   readonly options?: { readonly subagentDepth?: unknown }
-  steer?(message: unknown): void
 }
 
 function isWorkHistoryAgent(agent: WorkHistoryAgent): boolean {
@@ -41,21 +41,11 @@ function isWorkHistoryAgent(agent: WorkHistoryAgent): boolean {
   return (header?.delegationDepth ?? 0) === 0 && (agent.options?.subagentDepth ?? 0) === 0
 }
 
-export function hasWorkHistoryToolCall(agent: unknown, turn: number): boolean {
-  const session = (agent as WorkHistoryAgent | undefined)?.session
-  const events = session?.snapshotEvents?.() ?? []
-  let turnStart = -1
-  for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index] as { type?: unknown; data?: { turn?: unknown } } | undefined
-    if (event?.type === 'turn/start' && event.data?.turn === turn) { turnStart = index; break }
-  }
-  if (turnStart === -1) return false
-  return events.slice(turnStart + 1).some(event => {
-    const value = event as { type?: unknown; data?: { name?: unknown; turn?: unknown } } | undefined
-    if (value?.data?.name !== WORK_HISTORY_TOOL_NAME) return false
-    if (value.type === 'tool/call') return value.data?.turn === turn
-    return value.type === 'tool/ptc-dispatch' || value.type === 'tool/ptc-dispatch-start'
-  })
+function countStepStarts(session: object): number {
+  const events = (session as { snapshotEvents?: () => readonly unknown[] }).snapshotEvents?.() ?? []
+  let count = 0
+  for (const event of events) if ((event as { type?: unknown } | undefined)?.type === 'step/start') count += 1
+  return count
 }
 
 export function installWorkHistoryGuidance(ctx: Context): () => void {
@@ -64,22 +54,42 @@ export function installWorkHistoryGuidance(ctx: Context): () => void {
     order: 10050,
     text: context => isWorkHistoryAgent({ session: context.session as WorkHistoryAgent['session'] }) ? WORK_HISTORY_PROMPT : '',
   })
-  const reminded = new WeakMap<object, Set<number>>()
-  const stopBoundary = ctx.on('agent/turn-stopping', payload => {
-    const { turn, signal } = payload
-    const agent = payload.agent as unknown as WorkHistoryAgent
-    if (signal.aborted || !isWorkHistoryAgent(agent) || hasWorkHistoryToolCall(agent, turn)) return
-    let turns = reminded.get(agent)
-    if (turns === undefined) { turns = new Set<number>(); reminded.set(agent, turns) }
-    if (turns.has(turn)) return
-    turns.add(turn)
-    agent.steer?.(createUserMessage({
-      content: [{ type: 'text', text: `<system-reminder>\n${WORK_HISTORY_REMINDER}\n</system-reminder>` }],
-      source: { kind: WORK_HISTORY_REMINDER_SOURCE_KIND, form: 'notice', summary: '工作历史写入提醒' },
-    }))
+  // 首次读完整历史，之后按 session/event 增量维护
+  const stepCounts = new WeakMap<object, number>()
+
+  const stepCountFor = (session: object): number => {
+    const cached = stepCounts.get(session)
+    if (cached !== undefined) return cached
+    const count = countStepStarts(session)
+    stepCounts.set(session, count)
+    return count
+  }
+
+  const stopStepCount = ctx.on('session/event', (session, event) => {
+    if (event.type !== 'step/start') return
+    const count = stepCounts.get(session)
+    if (count !== undefined) stepCounts.set(session, count + 1)
+  })
+
+  const stopPreStep = ctx.on('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter' || !isWorkHistoryAgent(payload.agent as unknown as WorkHistoryAgent)) return decision
+    const count = stepCountFor(payload.agent.session)
+    if (count <= 0 || count % WORK_HISTORY_REMINDER_INTERVAL !== 0) return decision
+    return {
+      ...decision,
+      messages: [
+        ...decision.messages,
+        createUserMessage({
+          content: [{ type: 'text', text: WORK_HISTORY_REMINDER }],
+          source: { kind: WORK_HISTORY_REMINDER_SOURCE_KIND, form: 'notice', summary: '工作历史记录提醒' },
+        }),
+      ],
+    }
   })
   return () => {
-    stopBoundary()
+    stopPreStep()
+    stopStepCount()
     stopSection()
   }
 }

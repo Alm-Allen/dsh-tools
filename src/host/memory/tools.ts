@@ -5,7 +5,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { MemoryHit, MemoryKind, MemoryRecord } from './store.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryProposalService } from './proposals.ts'
-import { MEMORY_KIND_VALUES, MEMORY_PROPOSAL_PENDING_MESSAGE, MEMORY_SENTENCE_GUIDELINE, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME, WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../../shared/memory-contracts.ts'
+import { MEMORY_KIND_VALUES, MEMORY_PROPOSAL_PENDING_MESSAGE, MEMORY_SENTENCE_GUIDELINE, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME } from '../../shared/memory-contracts.ts'
 import { normalizeWorkHistoryContent, workHistoryMemoryTitle } from './work-history.ts'
 
 export const MEMORY_TOOL_NAMES = {
@@ -81,9 +81,9 @@ export function registerMemoryTools(ctx: Context, service: MemoryService, propos
     }),
     defineTool({
       name: WORK_HISTORY_TOOL_NAME,
-      description: `Save a work-history record only when this turn actually changed project content. ${WORK_HISTORY_TURN_GUIDELINE} The record is written immediately without asking the user for confirmation. ${WORK_HISTORY_WRITING_GUIDELINE} Call it at most once per turn and finish after it returns.`,
+      description: 'Save a work-history entry for the current project. The entry is written immediately without asking the user for confirmation.',
       parameters: {
-        content: { type: 'string', required: true, description: `The work-history text, written in the user's language. It is saved directly without user confirmation. ${WORK_HISTORY_WRITING_GUIDELINE}` },
+        content: { type: 'string', required: true, description: "The work-history text, written in the user's language." },
       },
       output: MEMORY_OUTPUT,
       execute: async (args, exec) => {

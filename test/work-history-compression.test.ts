@@ -6,7 +6,7 @@ import { MemoryService } from '../src/host/memory/service.ts'
 import { MemoryProposalService } from '../src/host/memory/proposals.ts'
 import { registerMemoryTools } from '../src/host/memory/tools.ts'
 import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
-import { WORK_HISTORY_COMPRESSION_SYSTEM, WorkHistoryCompressor, parseWorkHistoryCompressionOutput } from '../src/host/memory/work-history-compression.ts'
+import { WORK_HISTORY_COMPRESSION_MAX_ITEMS, WORK_HISTORY_COMPRESSION_MIN_ITEMS, WORK_HISTORY_COMPRESSION_SYSTEM, WORK_HISTORY_COMPRESSION_THRESHOLD, WorkHistoryCompressor, parseWorkHistoryCompressionOutput } from '../src/host/memory/work-history-compression.ts'
 import { WORK_HISTORY_TAG } from '../src/shared/memory-contracts.ts'
 
 const tempDirs: string[] = []
@@ -39,27 +39,33 @@ function contextFor(project: string, stream: (options: unknown) => AsyncIterable
 }
 
 describe('work history compression', () => {
-  it('parses only a 1-3 item JSON string array and allows a fenced reply', () => {
+  it('parses only a 2-5 item JSON string array and allows a fenced reply', () => {
+    expect(WORK_HISTORY_COMPRESSION_THRESHOLD).toBe(60)
+    expect(WORK_HISTORY_COMPRESSION_MIN_ITEMS).toBe(2)
+    expect(WORK_HISTORY_COMPRESSION_MAX_ITEMS).toBe(5)
     expect(parseWorkHistoryCompressionOutput('["- 甲", "- 乙"]')).toEqual(['- 甲', '- 乙'])
-    expect(parseWorkHistoryCompressionOutput('```json\n["- 甲"]\n```')).toEqual(['- 甲'])
-    expect(parseWorkHistoryCompressionOutput('{"items":["- 甲"]}')).toEqual(['- 甲'])
+    expect(parseWorkHistoryCompressionOutput('```json\n["- 甲", "- 乙"]\n```')).toEqual(['- 甲', '- 乙'])
+    expect(parseWorkHistoryCompressionOutput('{"items":["- 甲","- 乙"]}')).toEqual(['- 甲', '- 乙'])
     expect(parseWorkHistoryCompressionOutput('[]')).toBeUndefined()
-    expect(parseWorkHistoryCompressionOutput('["- 1","- 2","- 3","- 4"]')).toBeUndefined()
+    expect(parseWorkHistoryCompressionOutput('["- 1"]')).toBeUndefined()
+    expect(parseWorkHistoryCompressionOutput('["- 1","- 2","- 3","- 4","- 5"]')).toHaveLength(5)
+    expect(parseWorkHistoryCompressionOutput('["- 1","- 2","- 3","- 4","- 5","- 6"]')).toBeUndefined()
     expect(parseWorkHistoryCompressionOutput('not json')).toBeUndefined()
   })
 
-  it('compresses at the 15-record threshold with the main model and no conversation context or tools', async () => {
+  it('compresses at the 60-record threshold with the main model and no conversation context or tools', async () => {
     const home = await tempDir('home')
     process.env.DSH_HOME = home
     const project = await tempDir('project')
     const { projectKey } = await normalizeProjectRoot(project)
-    const stream = vi.fn((_options: unknown) => streamFor(JSON.stringify(['- 合并后的工作历史。']))())
+    const compressedContent = ['- 合并后的工作历史（一）。', '- 合并后的工作历史（二）。']
+    const stream = vi.fn((_options: unknown) => streamFor(JSON.stringify(compressedContent))())
     const ctx = contextFor(project, stream)
     const service = new MemoryService(ctx)
     const store = service.getStore(projectKey)
     store.write({ kind: 'fact', title: '保留这一条', content: '普通记忆不能丢', tags: [] })
     const originalIds: string[] = []
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 60; i++) {
       const record = store.write({ kind: 'note', title: `工作历史 ${i}`, content: `- 第 ${i} 条工作历史。`, tags: [WORK_HISTORY_TAG], sourceSessionId: 'main-session' })
       originalIds.push(record.id)
     }
@@ -73,17 +79,17 @@ describe('work history compression', () => {
     const message = (options.messages as Array<{ role: string; content: Array<{ text: string }> }>)[0]!
     expect(message.role).toBe('user')
     expect(message.content[0]!.text).toContain('第 0 条工作历史')
-    expect(message.content[0]!.text).toContain('第 14 条工作历史')
+    expect(message.content[0]!.text).toContain('第 59 条工作历史')
     const after = store.list({ tag: WORK_HISTORY_TAG, limit: 500 })
-    expect(after).toHaveLength(1)
-    expect(after[0]!.content).toBe('- 合并后的工作历史。')
-    expect(after[0]!.tags).toEqual([WORK_HISTORY_TAG])
+    expect(after).toHaveLength(2)
+    expect(after.map(record => record.content).sort()).toEqual([...compressedContent].sort())
+    expect(after.every(record => record.tags.length === 1 && record.tags[0] === WORK_HISTORY_TAG)).toBe(true)
     expect(originalIds.every(id => store.get(id) === undefined)).toBe(true)
     expect(store.list().some(record => record.title === '保留这一条')).toBe(true)
     service.close()
   })
 
-  it('does not call the model below 15 records and leaves records intact when the reply is invalid', async () => {
+  it('does not call the model below 60 records and leaves records intact when the reply is invalid', async () => {
     const home = await tempDir('home-2')
     process.env.DSH_HOME = home
     const project = await tempDir('project-2')
@@ -92,13 +98,13 @@ describe('work history compression', () => {
     const ctx = contextFor(project, stream)
     const service = new MemoryService(ctx)
     const store = service.getStore(projectKey)
-    for (let i = 0; i < 14; i++) store.write({ kind: 'note', title: `工作历史 ${i}`, content: `- 第 ${i} 条工作历史。`, tags: [WORK_HISTORY_TAG] })
+    for (let i = 0; i < 59; i++) store.write({ kind: 'note', title: `工作历史 ${i}`, content: `- 第 ${i} 条工作历史。`, tags: [WORK_HISTORY_TAG] })
     const compressor = new WorkHistoryCompressor(ctx, service)
     expect(await compressor.compress(projectKey, 'main-session')).toBe(false)
     expect(stream).not.toHaveBeenCalled()
-    store.write({ kind: 'note', title: '工作历史 14', content: '- 第 14 条工作历史。', tags: [WORK_HISTORY_TAG] })
+    store.write({ kind: 'note', title: '工作历史 59', content: '- 第 59 条工作历史。', tags: [WORK_HISTORY_TAG] })
     expect(await compressor.compress(projectKey, 'main-session')).toBe(false)
-    expect(store.list({ tag: WORK_HISTORY_TAG, limit: 500 })).toHaveLength(15)
+    expect(store.list({ tag: WORK_HISTORY_TAG, limit: 500 })).toHaveLength(60)
     service.close()
   })
 

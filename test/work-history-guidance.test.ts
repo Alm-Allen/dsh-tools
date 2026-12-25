@@ -1,64 +1,115 @@
 import { describe, expect, it } from 'vitest'
-import { installWorkHistoryGuidance, hasWorkHistoryToolCall, WORK_HISTORY_PROMPT, WORK_HISTORY_REMINDER, WORK_HISTORY_REMINDER_SOURCE_KIND } from '../src/host/memory/work-history.ts'
+import {
+  installWorkHistoryGuidance,
+  WORK_HISTORY_PROMPT,
+  WORK_HISTORY_REMINDER,
+  WORK_HISTORY_REMINDER_INTERVAL,
+  WORK_HISTORY_REMINDER_SOURCE_KIND,
+} from '../src/host/memory/work-history.ts'
 
-describe('work-history turn guidance', () => {
-  it('adds the work-history rule to the system prompt and steers a completed turn that missed it once', () => {
-    let section: { name: string; order: number; text: string } | undefined
-    let stopping: ((payload: { agent: unknown; turn: number; signal: { aborted: boolean } }) => void) | undefined
-    const ctx = {
-      systemPrompt: { section: (value: { name: string; order: number; text: string }) => { section = value; return () => {} } },
-      on: (name: string, callback: (payload: { agent: unknown; turn: number; signal: { aborted: boolean } }) => void) => {
-        if (name === 'agent/turn-stopping') stopping = callback
-        return () => {}
-      },
-    } as never
-    const stop = installWorkHistoryGuidance(ctx)
-    expect(section).toMatchObject({ name: 'dsh-tools:work-history', order: 10050 })
-    const sectionText = (section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: {} } })
+interface PreStepDecision {
+  kind: 'enter' | 'reject'
+  messages?: unknown[]
+}
+
+type PreStepHandler = (
+  payload: { agent: unknown },
+  next: () => Promise<{ kind: 'enter'; messages: unknown[] }>,
+) => Promise<PreStepDecision>
+
+function stepEvents(count: number): unknown[] {
+  return Array.from({ length: count }, () => ({ type: 'step/start' }))
+}
+
+function mainAgent(count: number): { session: { header: object; snapshotEvents: () => unknown[] }; options: object } {
+  return { session: { header: {}, snapshotEvents: () => stepEvents(count) }, options: {} }
+}
+
+function createHarness() {
+  let section: { name: string; order: number; text: unknown } | undefined
+  let preStep: PreStepHandler | undefined
+  let sessionEvent: ((session: object, event: { type: string }) => void) | undefined
+  const eventNames: string[] = []
+  const ctx = {
+    systemPrompt: { section: (value: { name: string; order: number; text: unknown }) => { section = value; return () => {} } },
+    on: (name: string, callback: unknown) => {
+      eventNames.push(name)
+      if (name === 'agent/pre-step') preStep = callback as PreStepHandler
+      if (name === 'session/event') sessionEvent = callback as (session: object, event: { type: string }) => void
+      return () => {}
+    },
+  } as never
+  const stop = installWorkHistoryGuidance(ctx)
+  return {
+    get section() { return section }, get preStep() { return preStep }, get sessionEvent() { return sessionEvent },
+    eventNames, stop,
+  }
+}
+
+describe('work-history guidance', () => {
+  it('keeps the work-history writing rule in the system prompt for main agents only', () => {
+    const h = createHarness()
+    expect(h.section).toMatchObject({ name: 'dsh-tools:work-history', order: 10050 })
+    const sectionText = (h.section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: {} } })
     expect(sectionText).toContain('只在确有项目内容改动时记录工作历史')
-    expect(sectionText).toContain('本轮实际新增或修改了项目内容（如代码、配置、文档）')
-    expect(sectionText).toContain('只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次，不要记录')
-    expect(sectionText).not.toContain('每轮结束前，思考一下是否需要记录工作历史')
     expect(sectionText).toContain('固定格式为分点记录')
     expect(sectionText).toContain('每一点都是一条陈述句')
     expect(sectionText).toContain('冷淡')
-    expect(sectionText).toContain('重点写清本轮修改的内容')
-    expect(sectionText).toContain('不要总在结尾追加')
-    expect((section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: { origin: 'subagent' } } })).toBe('')
+    expect(sectionText).not.toContain('结束本轮')
+    expect((h.section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: { origin: 'subagent' } } })).toBe('')
     expect(WORK_HISTORY_PROMPT).toContain('陈述句')
-    expect(WORK_HISTORY_PROMPT).toContain('固定格式为分点记录')
     expect(WORK_HISTORY_PROMPT).toContain('重点写清本轮修改的内容')
     expect(WORK_HISTORY_PROMPT).toContain('不要总在结尾追加')
-    expect(WORK_HISTORY_REMINDER).toContain('重点写清本轮修改的内容')
-    expect(WORK_HISTORY_REMINDER).toContain('只在确有项目内容改动时记录工作历史')
-    expect(WORK_HISTORY_REMINDER).toContain('只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次，不要记录')
-    const steered: unknown[] = []
-    const agent = { session: { header: {}, snapshotEvents: () => [] }, options: {}, steer: (message: unknown) => { steered.push(message) } }
-    stopping!({ agent, turn: 1, signal: { aborted: false } })
-    expect(steered).toHaveLength(1)
-    const message = steered[0] as { content?: Array<{ text?: string }>; source?: { kind?: string } }
-    expect(message.source?.kind).toBe(WORK_HISTORY_REMINDER_SOURCE_KIND)
-    expect(message.content?.[0]?.text).toContain(WORK_HISTORY_REMINDER.slice(0, 20))
-    stopping!({ agent, turn: 1, signal: { aborted: false } })
-    expect(steered).toHaveLength(1)
-    expect(hasWorkHistoryToolCall({ session: { snapshotEvents: () => [{ type: 'turn/start', data: { turn: 1 } }, { type: 'tool/call', data: { name: 'work_history_write', turn: 1 } }] } }, 1)).toBe(true)
-    expect(hasWorkHistoryToolCall({ session: { snapshotEvents: () => [{ type: 'turn/start', data: { turn: 1 } }, { type: 'tool/ptc-dispatch', data: { name: 'work_history_write' } }] } }, 1)).toBe(true)
-    const called = { session: { header: {}, snapshotEvents: () => [{ type: 'turn/start', data: { turn: 1 } }, { type: 'tool/call', data: { name: 'work_history_write', turn: 1 } }] }, options: {}, steer: () => { throw new Error('should not steer') } }
-    stopping!({ agent: called, turn: 1, signal: { aborted: false } })
-    stop()
+    h.stop()
   })
 
-  it('does not steer cancelled or subagent turns', () => {
-    let stopping: ((payload: { agent: unknown; turn: number; signal: { aborted: boolean } }) => void) | undefined
-    const ctx = {
-      systemPrompt: { section: () => () => {} },
-      on: (name: string, callback: (payload: { agent: unknown; turn: number; signal: { aborted: boolean } }) => void) => { if (name === 'agent/turn-stopping') stopping = callback; return () => {} },
-    } as never
-    installWorkHistoryGuidance(ctx)
-    let calls = 0
-    const agent = { session: { header: { origin: 'subagent' }, snapshotEvents: () => [] }, options: {}, steer: () => { calls++ } }
-    stopping!({ agent, turn: 2, signal: { aborted: false } })
-    stopping!({ agent: { ...agent, session: { header: {}, snapshotEvents: () => [] } }, turn: 2, signal: { aborted: true } })
-    expect(calls).toBe(0)
+  it('injects the work-history question every 30 model steps as a separate pre-step message', async () => {
+    expect(WORK_HISTORY_REMINDER_INTERVAL).toBe(30)
+    expect(WORK_HISTORY_REMINDER).toBe('要不要记录一下工作历史？')
+    const h = createHarness()
+    expect(h.eventNames).not.toContain('agent/turn-stopping')
+    const agent = mainAgent(0)
+    const next = async () => ({ kind: 'enter' as const, messages: [] })
+    let decision = await h.preStep!({ agent }, next)
+    expect(decision.messages).toHaveLength(0)
+    for (let index = 0; index < 29; index++) h.sessionEvent!(agent.session, { type: 'step/start' })
+    decision = await h.preStep!({ agent }, next)
+    expect(decision.messages).toHaveLength(0)
+    h.sessionEvent!(agent.session, { type: 'step/start' })
+    decision = await h.preStep!({ agent }, next)
+    expect(decision.kind).toBe('enter')
+    expect(decision.messages).toHaveLength(1)
+    const message = decision.messages![0] as { content?: unknown[]; source?: Record<string, unknown> }
+    expect(message.content).toEqual([{ type: 'text', text: WORK_HISTORY_REMINDER }])
+    expect(message.source).toMatchObject({ kind: WORK_HISTORY_REMINDER_SOURCE_KIND, form: 'notice' })
+    h.sessionEvent!(agent.session, { type: 'step/start' })
+    decision = await h.preStep!({ agent }, next)
+    expect(decision.messages).toHaveLength(0)
+    for (let index = 0; index < 29; index++) h.sessionEvent!(agent.session, { type: 'step/start' })
+    decision = await h.preStep!({ agent }, next)
+    expect(decision.messages).toHaveLength(1)
+    h.stop()
+  })
+
+  it('counts existing step/start events from the session snapshot', async () => {
+    const h = createHarness()
+    const decision = await h.preStep!({ agent: mainAgent(30) }, async () => ({ kind: 'enter' as const, messages: [] }))
+    expect(decision.messages).toHaveLength(1)
+    const below = await h.preStep!({ agent: mainAgent(31) }, async () => ({ kind: 'enter' as const, messages: [] }))
+    expect(below.messages).toHaveLength(0)
+    h.stop()
+  })
+
+  it('does not prompt subagents, advisors, or nested delegation sessions', async () => {
+    const h = createHarness()
+    const next = async () => ({ kind: 'enter' as const, messages: [] })
+    const agents = [
+      { ...mainAgent(30), session: { header: { origin: 'subagent' }, snapshotEvents: () => stepEvents(30) } },
+      { ...mainAgent(30), session: { header: { agentPreset: 'dsh-tools-advisor' }, snapshotEvents: () => stepEvents(30) } },
+      { ...mainAgent(30), session: { header: { delegationDepth: 1 }, snapshotEvents: () => stepEvents(30) } },
+      { ...mainAgent(30), options: { subagentDepth: 1 } },
+    ]
+    for (const agent of agents) expect((await h.preStep!({ agent }, next)).messages).toHaveLength(0)
+    h.stop()
   })
 })
