@@ -18,7 +18,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 }))
 vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
 
-import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, sidebarWidthForAnchor, sidebarRightForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, nextBubbleQueue, isQuestionNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
+import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, bubbleTailPlacement, notificationBellPinsToCorner, sidebarWidthForAnchor, sidebarRightForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, nextBubbleQueue, isQuestionNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
@@ -64,6 +64,31 @@ describe('notification bell', () => {
       wide: true, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
     }))
     expect(html).toContain(`data-mock-tooltip="${translate('bell')}" data-mock-tooltip-portal=""`)
+  })
+
+  it('桌面端零宽隐藏侧栏时，通知铃铛移到窗口左下角', () => {
+    expect(notificationBellPinsToCorner(false, 'win32', true)).toBe(true)
+    expect(notificationBellPinsToCorner(false, 'darwin', false)).toBe(true)
+    expect(notificationBellPinsToCorner(true, 'darwin', false)).toBe(false)
+    expect(notificationBellPinsToCorner(false, 'linux', false)).toBe(false)
+    expect(notificationBellPinsToCorner(false, undefined, false)).toBe(false)
+    const documentElement = { dataset: { platform: 'win32' }, hasAttribute: (name: string) => name === 'data-windows-titlebar' }
+    vi.stubGlobal('document', { body: {}, documentElement })
+    try {
+      const html = renderToStaticMarkup(createElement(NotificationBell, {
+        wide: false, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+      }))
+      expect(html).toContain('data-plugin-notification-bell=""')
+      expect(html).toContain('position:fixed')
+      expect(html).toContain('left:12px')
+      expect(html).toContain('bottom:12px')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const webRail = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: false, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
+    }))
+    expect(webRail).not.toContain('position:fixed')
   })
 
   it('treats only unread notifications not announced before as a new-arrival bubble candidate', () => {
@@ -282,6 +307,13 @@ describe('notification bell', () => {
     const container = { style: { width: '100%' }, getBoundingClientRect: () => ({ width: 999 }), parentElement: sidebar }
     expect(sidebarWidthForAnchor({ parentElement: container } as unknown as HTMLElement)).toBe(420)
     expect(sidebarRightForAnchor({ parentElement: container } as unknown as HTMLElement)).toBe(420)
+  })
+
+  it('侧栏收起后铃铛在气泡左半边时，尾巴镜像并把尖端对准铃铛中心', () => {
+    expect(bubbleTailPlacement(250, 100, 300, 20)).toEqual({ left: 133, mirrored: false })
+    const collapsed = bubbleTailPlacement(28, 8, 480, 20)
+    expect(collapsed).toEqual({ left: 17, mirrored: true })
+    expect(collapsed.left + 3).toBe(28 - 8)
   })
 
   it('会话摘要直接跳转，不宣告菜单；插件气泡提供更新按钮，下载时气泡和卡片都显示进度条', () => {

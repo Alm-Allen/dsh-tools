@@ -27,6 +27,7 @@ export interface NotificationBellProps {
 
 const footerRootStyle: React.CSSProperties = { display: 'flex', height: 0, justifyContent: 'flex-end', pointerEvents: 'none', position: 'relative', width: '100%', zIndex: 1 }
 const railRootStyle: React.CSSProperties = { display: 'flex', justifyContent: 'center' }
+const cornerRootStyle: React.CSSProperties = { bottom: 12, left: 12, position: 'fixed', zIndex: 30 }
 const bellButtonStyle: React.CSSProperties = {
   color: 'inherit',
   alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)',
@@ -51,6 +52,7 @@ const headerActionStyle: React.CSSProperties = {
 const liveStatusStyle: React.CSSProperties = {
   border: 0, clip: 'rect(0 0 0 0)', height: 1, margin: -1, overflow: 'hidden', padding: 0, position: 'absolute', whiteSpace: 'nowrap', width: 1,
 }
+const bubbleTailWidth = 20
 const bubbleTailTipRatio = 17 / 20
 export const NOTIFICATION_BUBBLE_FONT_SIZE = 14
 const bubbleTextStyle: React.CSSProperties = { boxSizing: 'border-box', ...notificationBodyTextStyle, fontSize: NOTIFICATION_BUBBLE_FONT_SIZE }
@@ -103,6 +105,18 @@ export function bubbleFrameLeft(centerX: number, bubbleWidth: number, viewportWi
 
 export function bubbleMaxWidthForSidebar(sidebarWidth: number, viewportWidth: number, sidebarRight = sidebarWidth): number {
   return Math.max(8, Math.min(sidebarWidth * 1.2, sidebarRight * 1.3 - 8, viewportWidth - 16))
+}
+
+export function bubbleTailPlacement(centerX: number, bubbleLeft: number, bubbleWidth: number, tailWidth: number): { left: number; mirrored: boolean } {
+  const centerOffset = centerX - bubbleLeft
+  const mirrored = centerOffset < bubbleWidth / 2
+  const tipOffset = tailWidth * (mirrored ? 1 - bubbleTailTipRatio : bubbleTailTipRatio)
+  const left = centerOffset - tipOffset
+  return { left: Math.max(4, Math.min(left, bubbleWidth - tailWidth - 4)), mirrored }
+}
+
+export function notificationBellPinsToCorner(wide: boolean, platform: string | undefined, windowsTitlebar: boolean): boolean {
+  return !wide && (windowsTitlebar || platform === 'darwin')
 }
 
 function sidebarRectForAnchor(anchor: HTMLElement): DOMRect | undefined {
@@ -195,10 +209,22 @@ function positionBubbleAbove(bubble: HTMLElement, anchor: HTMLButtonElement): vo
   const tail = bubble.querySelector<SVGElement>(NOTIFICATION_BUBBLE_TAIL_SELECTOR)
   if (tail === null) return
   // 气泡受视口夹住时不能靠移动整个气泡对尾巴，改在气泡内部单独把尾巴的尖端移到铃铛中心
-  const tailWidth = tail.getBoundingClientRect().width || 20
-  const tailLeft = centerX - left - tailWidth * bubbleTailTipRatio
+  const tailWidth = tail.getBoundingClientRect().width || bubbleTailWidth
+  const placement = bubbleTailPlacement(centerX, left, width, tailWidth)
   tail.style.right = 'auto'
-  tail.style.left = `${Math.max(4, Math.min(tailLeft, width - tailWidth - 4))}px`
+  // 铃铛在气泡左半边时尾巴朝左，否则圆角会遮掉尾巴根部和气泡连接的部分
+  tail.style.transform = placement.mirrored ? 'scaleX(-1)' : ''
+  tail.style.left = `${placement.left}px`
+}
+
+function followBubbleAnchor(anchor: HTMLButtonElement, position: () => void): () => void {
+  window.addEventListener('resize', position)
+  const observer = new ResizeObserver(position)
+  for (let element: HTMLElement | null = anchor; element !== null; element = element.parentElement) observer.observe(element)
+  return () => {
+    observer.disconnect()
+    window.removeEventListener('resize', position)
+  }
 }
 
 function EmptyBubble({ anchor, text, maxWidth }: { anchor: HTMLButtonElement; text: string; maxWidth?: number }): React.JSX.Element {
@@ -208,11 +234,8 @@ function EmptyBubble({ anchor, text, maxWidth }: { anchor: HTMLButtonElement; te
     if (!el) return
     const position = () => positionBubbleAbove(el, anchor)
     position()
-    window.addEventListener('resize', position)
-    return () => {
-      window.removeEventListener('resize', position)
-    }
-  }, [anchor, text])
+    return followBubbleAnchor(anchor, position)
+  }, [anchor, text, maxWidth])
   return createPortal(<div ref={bubble} aria-hidden="true" data-notification-empty-bubble=""
     style={{ position: 'fixed', width: 'max-content', maxWidth: maxWidth ?? 'calc(100vw + 8px)', zIndex: 1100, pointerEvents: 'none' }}>
     <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
@@ -261,8 +284,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     if (!el) return
     const position = () => positionBubbleAbove(el, anchor)
     position()
-    window.addEventListener('resize', position)
-    return () => window.removeEventListener('resize', position)
+    return followBubbleAnchor(anchor, position)
   }, [anchor, record, maxWidth, replyFailed, updating])
   useEffect(() => { onActivityChange(hovered || focused || updating) }, [hovered, focused, updating, onActivityChange])
   useEffect(() => () => { onActivityChange(false) }, [onActivityChange])
@@ -523,7 +545,11 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
       account.style.paddingRight = originalPaddingRight
     }
   }, [wide])
-  return <div style={wide ? footerRootStyle : railRootStyle} data-plugin-notification-bell="">
+  const documentElement = typeof document === 'undefined' ? undefined : document.documentElement
+  // 桌面端隐藏侧栏是零宽并把 footArea 整块隐藏，只能把铃铛 Portal 出来固定在窗口左下角
+  const dockedToCorner = documentElement !== undefined
+    && notificationBellPinsToCorner(wide, documentElement.dataset.platform, documentElement.hasAttribute('data-windows-titlebar'))
+  const bell = <div style={dockedToCorner ? { ...railRootStyle, ...cornerRootStyle } : wide ? footerRootStyle : railRootStyle} data-plugin-notification-bell="">
     <span role="status" aria-live="polite" aria-atomic="true" style={liveStatusStyle}>{announcement}</span>
     <Menu open={open && hasNotifications} onClose={onClose} side="top" align="end" portal
       anchor={<Tooltip label={label} side="top" delayMs={300} portal disabled={showEmpty || open}>
@@ -571,4 +597,5 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     {feedback && <Toast key={feedback} text={feedback} onDone={() => setFeedback(undefined)} />}
     {showEmpty && bellRef.current && <EmptyBubble key={emptyPulse} anchor={bellRef.current} text={t('empty')} maxWidth={bubbleWidthLimit ?? undefined} />}
   </div>
+  return dockedToCorner ? createPortal(bell, document.body) : bell
 }
