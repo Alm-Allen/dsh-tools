@@ -1,10 +1,15 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 
-export const MEMORY_REMINDER_CONTEXT_NAME = 'dsh-tools:memory-reminder'
-// 排在各内置操作上下文之后、本机路径类上下文（200）之前
-export const MEMORY_REMINDER_CONTEXT_ORDER = 125
-export const MEMORY_REMINDER_INTERVAL = 24
-export const MEMORY_REMINDER_TEXT = '记忆检查：请回顾当前会话，有没有需要写入或者更新的记忆？如需新建项目记忆，先用 memory_search 查重，再用 memory_write 提交提案；如需修正已有记忆，用 memory_update。只记录以后会话仍有用的事实、偏好、决定或约定，不要记录临时任务状态、猜测或敏感信息。无论有没有，都继续当前工作，不要向用户提及这条提醒。'
+export const MEMORY_REMINDER_SOURCE_KIND = 'dsh-tools-memory-reminder'
+export const MEMORY_REMINDER_INTERVAL = 50
+export const MEMORY_REMINDER_TEXT = '如果你认为有需要更新/删除或写入的记忆的话可以维护一下。'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'dsh-tools-memory-reminder': { readonly kind: 'dsh-tools-memory-reminder' } & ContextFormed
+  }
+}
 
 interface MemoryReminderAgent {
   readonly session?: {
@@ -29,7 +34,7 @@ function countStepStarts(session: object): number {
 }
 
 export function installMemoryReminder(ctx: Context): () => void {
-  // 上下文 provider 每步会多次求值，首次读完整历史，之后按 session/event 增量维护
+  // 首次读完整历史，之后按 session/event 增量维护
   const stepCounts = new WeakMap<object, number>()
 
   const stepCountFor = (session: object): number => {
@@ -46,21 +51,25 @@ export function installMemoryReminder(ctx: Context): () => void {
     if (count !== undefined) stepCounts.set(session, count + 1)
   })
 
-  const stopContext = ctx.systemPrompt.context({
-    name: MEMORY_REMINDER_CONTEXT_NAME,
-    order: MEMORY_REMINDER_CONTEXT_ORDER,
-    interpolate: false,
-    text: context => {
-      if (!isMemoryReminderAgent(context.agent)) return ''
-      const session = context.session ?? context.agent?.session
-      if (session === undefined) return ''
-      const count = stepCountFor(session)
-      return count > 0 && count % MEMORY_REMINDER_INTERVAL === 0 ? MEMORY_REMINDER_TEXT : ''
-    },
+  const stopPreStep = ctx.on('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter' || !isMemoryReminderAgent(payload.agent)) return decision
+    const count = stepCountFor(payload.agent.session)
+    if (count <= 0 || count % MEMORY_REMINDER_INTERVAL !== 0) return decision
+    return {
+      ...decision,
+      messages: [
+        ...decision.messages,
+        createUserMessage({
+          content: [{ type: 'text', text: MEMORY_REMINDER_TEXT }],
+          source: { kind: MEMORY_REMINDER_SOURCE_KIND, form: 'notice', summary: '记忆检查' },
+        }),
+      ],
+    }
   })
 
   return () => {
-    stopContext()
+    stopPreStep()
     stopStepCount()
   }
 }

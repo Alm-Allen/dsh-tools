@@ -6,13 +6,13 @@
 
 - 写入入口是 `memory_write`：它只提交一条待确认提案，不直接写数据库。用户在铃铛气泡里「确认」、编辑后确认或「拒绝」，确认结果再经运行时上下文回给 AI，且不阻塞当前会话。
 - 读取和检索使用 `memory_list`、`memory_search`、`memory_vector_search`；修改和删除使用 `memory_update`、`memory_delete`。
-- 工作历史使用独立的 `work_history_write` 工具：每轮结束前必须调用，提案经专门加高的铃铛长文气泡确认后以 `work-history` 标签写入 `memories` 表。
+- 工作历史使用独立的 `work_history_write` 工具：每轮结束前，思考一下是否需要记录工作历史，需要时再调用；提案经专门加高的铃铛长文气泡确认后以 `work-history` 标签写入 `memories` 表。
 - 「设置 → 插件 → 工具箱 → 配置 → 项目记忆」提供管理页：按项目、类型筛选，全文或向量检索，编辑、删除、清空和重建向量索引。
-- 普通记忆不会自动收集对话。只有 `memory_write` 提案经用户确认，或用户在管理页编辑时，才写入 SQLite。工作历史由 AI 在每轮结束前调用 `work_history_write` 提交，同样经用户确认后才以 `work-history` 标签写入 `memories`。
+- 普通记忆不会自动收集对话。只有 `memory_write` 提案经用户确认，或用户在管理页编辑时，才写入 SQLite。工作历史由 AI 在每轮结束前判断是否需要记录，需要时调用 `work_history_write` 提交，同样经用户确认后才以 `work-history` 标签写入 `memories`。
 
 ## 运行时记忆检查
 
-主会话每经过 24 个模型步，会通过 DSH 的运行时上下文快照收到一次 `dsh-tools:memory-reminder` 提醒：有没有需要写入或者更新的项目记忆。提醒提示先用 `memory_search` 查重，再用 `memory_write` 提交提案，已有记忆用 `memory_update` 修正；它只包含这段文字，不附带对话转录。该贡献与 DSH 自己的运行时上下文一起组成 `runtime-context` 快照，遵守 `includeRuntimeContext` 和 `suppressRuntimeContext`；仅主会话生效，子代理和顾问不触发。提醒本身不读写记忆，也不改变已有提案。
+主会话每经过 50 个模型步，会通过 `agent/pre-step` 单独注入一条 `dsh-tools:memory-reminder` 消息：「如果你认为有需要更新/删除或写入的记忆的话可以维护一下。」这条消息只包含这一句话，不进入 DSH 的 `runtime-context` 快照，不会夹带 DSH 原生上下文，也不附带对话转录；仅主会话生效，子代理和顾问不触发。提醒本身不读写记忆，也不改变已有提案。
 
 ## 项目隔离与文件
 
@@ -116,9 +116,9 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 工作历史是 `memories` 表中的普通记录，只通过 `tags` 中的 `work-history` 标签区分，同样参与全文检索、向量检索、计数和项目记忆管理页。
 
-- `work_history_write` 是唯一的工作历史写入工具，参数 `content` 必填。每轮结束前必须调用一次；它只在 `proposals.json` 的 `workHistoryProposals` 中创建待确认提案，不直接写数据库，不等待、不追问、不核查结果。
-- 写作要求：每一句用陈述句，可以稍长；写清本轮做了什么、结果如何、还有什么未完成或下次要注意；可以多写几句，但语气冷淡、平实，不要口语化、流水账、原始日志或逐命令记录。
-- 每轮结束前尚未调用 `work_history_write` 时，`agent/turn-stopping` 会通过 `agent.steer` 发一条提醒并让模型再走一步；同一轮只提醒一次。只在主会话生效，子代理不发提醒。
+- `work_history_write` 是唯一的工作历史写入工具，参数 `content` 必填。每轮结束前，思考一下是否需要记录工作历史，需要时调用一次；它只在 `proposals.json` 的 `workHistoryProposals` 中创建待确认提案，不直接写数据库，不等待、不追问、不核查结果。
+- 写作要求：工作历史固定格式为分点记录：每一点单独一行，以“- ”开头，每一点都是一条陈述句，可以稍长；重点写清本轮修改的内容：涉及哪些文件或功能、具体改了什么、为什么改、修改结果如何；其他工作简要带过，并写清还有什么未完成或下次要注意；不要总在结尾追加每次都会重复的验证结果、测试数量、文档或变更记录更新等例行内容，它们没有记录价值；可以多写几点，但语气冷淡、平实，不要口语化、流水账、原始日志或逐命令记录。
+- 每轮结束前尚未调用 `work_history_write` 时，`agent/turn-stopping` 会通过 `agent.steer` 发一条提醒，让模型思考是否需要记录工作历史并再走一步；同一轮只提醒一次。只在主会话生效，子代理不发提醒。
 - 工作历史提案使用专门的长文确认气泡：文本区默认四行（min-height 96px），随内容自动增高到 360px 后再滚动。确认、编辑后确认或拒绝的语义与普通记忆一致；确认结果也通过 `dsh-tools-memory-result` 运行时消息回传。
 - 用户确认后，提案的 `id` 作为 `memories.id`，`kind` 写 `note`，`title` 取正文首行（最多 80 字），`summary` 取正文前 160 字，`content` 写完整正文，`tags` 写 `[work-history]`，`source_session_id` 写原会话；拒绝不写。
 

@@ -5,7 +5,7 @@ import { WORK_HISTORY_TOOL_NAME, WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITI
 export const WORK_HISTORY_PROMPT_SECTION = 'dsh-tools:work-history'
 export const WORK_HISTORY_REMINDER_SOURCE_KIND = 'dsh-tools-work-history-reminder'
 export const WORK_HISTORY_PROMPT = `工作历史：${WORK_HISTORY_TURN_GUIDELINE} ${WORK_HISTORY_WRITING_GUIDELINE}`
-export const WORK_HISTORY_REMINDER = `本轮即将结束，但本轮还没有调用 work_history_write。请先调用 work_history_write 提交本轮工作历史。${WORK_HISTORY_WRITING_GUIDELINE} 提交后直接结束本轮，不要等待、追问或核查结果。`
+export const WORK_HISTORY_REMINDER = `本轮即将结束，请思考一下是否需要记录工作历史。需要时再调用 work_history_write 提交本轮工作历史。${WORK_HISTORY_WRITING_GUIDELINE} 提交后直接结束本轮，不要等待、追问或核查结果。`
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {

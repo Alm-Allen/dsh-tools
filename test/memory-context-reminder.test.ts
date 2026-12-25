@@ -2,18 +2,20 @@ import { describe, expect, it } from 'vitest'
 import {
   installMemoryReminder,
   isMemoryReminderAgent,
-  MEMORY_REMINDER_CONTEXT_NAME,
-  MEMORY_REMINDER_CONTEXT_ORDER,
+  MEMORY_REMINDER_INTERVAL,
+  MEMORY_REMINDER_SOURCE_KIND,
   MEMORY_REMINDER_TEXT,
 } from '../src/host/memory/memory-reminder.ts'
 
-interface ReminderContextDefinition {
-  name: string
-  order: number
-  interpolate?: boolean
-  required?: boolean
-  text: (context: { agent?: unknown; session?: unknown }) => string
+interface PreStepDecision {
+  kind: 'enter' | 'reject'
+  messages?: unknown[]
 }
+
+type PreStepHandler = (
+  payload: { agent: unknown },
+  next: () => Promise<{ kind: 'enter'; messages: unknown[] }>,
+) => Promise<PreStepDecision>
 
 function stepEvents(count: number): unknown[] {
   return Array.from({ length: count }, () => ({ type: 'step/start' }))
@@ -23,65 +25,61 @@ function mainAgent(count: number): { session: { header: object; snapshotEvents: 
   return { session: { header: {}, snapshotEvents: () => stepEvents(count) }, options: {} }
 }
 
+function createHarness() {
+  let preStep: PreStepHandler | undefined
+  let sessionEvent: ((session: object, event: { type: string }) => void) | undefined
+  let contextRegistrations = 0
+  const ctx = {
+    systemPrompt: { context: () => { contextRegistrations += 1; return () => {} } },
+    on: (name: string, callback: unknown) => {
+      if (name === 'agent/pre-step') preStep = callback as PreStepHandler
+      if (name === 'session/event') sessionEvent = callback as (session: object, event: { type: string }) => void
+      return () => {}
+    },
+  } as never
+  const stop = installMemoryReminder(ctx)
+  return { get preStep() { return preStep }, get sessionEvent() { return sessionEvent }, get contextRegistrations() { return contextRegistrations }, stop }
+}
+
 describe('memory runtime context reminder', () => {
-  it('registers an optional runtime context and prompts only at every 24th step', () => {
-    let definition: ReminderContextDefinition | undefined
-    let contextDisposed = 0
-    const ctx = {
-      systemPrompt: { context: (value: ReminderContextDefinition) => { definition = value; return () => { contextDisposed += 1 } } },
-      on: () => () => {},
-    } as never
-    const stop = installMemoryReminder(ctx)
-
-    expect(definition).toMatchObject({ name: MEMORY_REMINDER_CONTEXT_NAME, order: MEMORY_REMINDER_CONTEXT_ORDER, interpolate: false })
-    expect(definition?.required).toBeUndefined()
-    expect(MEMORY_REMINDER_TEXT).toContain('有没有需要写入或者更新的记忆')
-    expect(MEMORY_REMINDER_TEXT).toContain('memory_write')
-    expect(MEMORY_REMINDER_TEXT).toContain('memory_update')
-
-    const textAt = (count: number): string => {
-      const agent = mainAgent(count)
-      return definition!.text({ agent, session: agent.session })
-    }
-    expect(textAt(0)).toBe('')
-    expect(textAt(23)).toBe('')
-    expect(textAt(24)).toBe(MEMORY_REMINDER_TEXT)
-    expect(textAt(25)).toBe('')
-    expect(textAt(48)).toBe(MEMORY_REMINDER_TEXT)
-
-    stop()
-    expect(contextDisposed).toBe(1)
+  it('injects a one-sentence reminder as a standalone message only every 50th step', async () => {
+    expect(MEMORY_REMINDER_INTERVAL).toBe(50)
+    expect(MEMORY_REMINDER_TEXT).toBe('如果你认为有需要更新/删除或写入的记忆的话可以维护一下。')
+    const h = createHarness()
+    expect(h.contextRegistrations).toBe(0)
+    const agent = mainAgent(0)
+    const next = async () => ({ kind: 'enter' as const, messages: [] })
+    let decision = await h.preStep!({ agent }, next)
+    expect(decision.messages).toHaveLength(0)
+    for (let index = 0; index < 49; index++) h.sessionEvent!(agent.session, { type: 'step/start' })
+    decision = await h.preStep!({ agent }, next)
+    expect(decision.messages).toHaveLength(0)
+    h.sessionEvent!(agent.session, { type: 'step/start' })
+    decision = await h.preStep!({ agent }, next)
+    expect(decision.kind).toBe('enter')
+    expect(decision.messages).toHaveLength(1)
+    const message = decision.messages![0] as { content?: unknown[]; source?: Record<string, unknown> }
+    expect(message.content).toEqual([{ type: 'text', text: MEMORY_REMINDER_TEXT }])
+    expect(message.source).toMatchObject({ kind: MEMORY_REMINDER_SOURCE_KIND, form: 'notice' })
+    h.sessionEvent!(agent.session, { type: 'step/start' })
+    decision = await h.preStep!({ agent }, next)
+    expect(decision.messages).toHaveLength(0)
+    h.stop()
   })
 
-  it('tracks live step/start events after the session was first seen', () => {
-    let definition: ReminderContextDefinition | undefined
-    let sessionEvent: ((session: object, event: { type: string }) => void) | undefined
-    const ctx = {
-      systemPrompt: { context: (value: ReminderContextDefinition) => { definition = value; return () => {} } },
-      on: (name: string, callback: (session: object, event: { type: string }) => void) => {
-        if (name === 'session/event') sessionEvent = callback
-        return () => {}
-      },
-    } as never
-    installMemoryReminder(ctx)
-
-    const session = { header: {}, snapshotEvents: () => [] }
-    const agent = { session, options: {} }
-    expect(definition!.text({ agent, session })).toBe('')
-    for (let index = 0; index < 23; index++) sessionEvent!(session, { type: 'step/start' })
-    expect(definition!.text({ agent, session })).toBe('')
-    sessionEvent!(session, { type: 'step/start' })
-    expect(definition!.text({ agent, session })).toBe(MEMORY_REMINDER_TEXT)
-    for (let index = 0; index < 24; index++) sessionEvent!(session, { type: 'step/start' })
-    expect(definition!.text({ agent, session })).toBe(MEMORY_REMINDER_TEXT)
+  it('counts existing step/start events from the session snapshot', async () => {
+    const h = createHarness()
+    const agent = mainAgent(50)
+    const decision = await h.preStep!({ agent }, async () => ({ kind: 'enter' as const, messages: [] }))
+    expect(decision.messages).toHaveLength(1)
   })
 
   it('does not prompt subagents, advisors, or nested delegation sessions', () => {
     expect(isMemoryReminderAgent(undefined)).toBe(false)
-    expect(isMemoryReminderAgent(mainAgent(24))).toBe(true)
-    expect(isMemoryReminderAgent({ ...mainAgent(24), session: { header: { origin: 'subagent' }, snapshotEvents: () => stepEvents(24) } })).toBe(false)
-    expect(isMemoryReminderAgent({ ...mainAgent(24), session: { header: { agentPreset: 'dsh-tools-advisor' }, snapshotEvents: () => stepEvents(24) } })).toBe(false)
-    expect(isMemoryReminderAgent({ ...mainAgent(24), session: { header: { delegationDepth: 1 }, snapshotEvents: () => stepEvents(24) } })).toBe(false)
-    expect(isMemoryReminderAgent({ ...mainAgent(24), options: { subagentDepth: 1 } })).toBe(false)
+    expect(isMemoryReminderAgent(mainAgent(50))).toBe(true)
+    expect(isMemoryReminderAgent({ ...mainAgent(50), session: { header: { origin: 'subagent' }, snapshotEvents: () => stepEvents(50) } })).toBe(false)
+    expect(isMemoryReminderAgent({ ...mainAgent(50), session: { header: { agentPreset: 'dsh-tools-advisor' }, snapshotEvents: () => stepEvents(50) } })).toBe(false)
+    expect(isMemoryReminderAgent({ ...mainAgent(50), session: { header: { delegationDepth: 1 }, snapshotEvents: () => stepEvents(50) } })).toBe(false)
+    expect(isMemoryReminderAgent({ ...mainAgent(50), options: { subagentDepth: 1 } })).toBe(false)
   })
 })

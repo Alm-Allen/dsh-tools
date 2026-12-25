@@ -197,8 +197,12 @@ describe('memory tools', () => {
     expect(registered.get('memory_write')!.description).toContain('Call this proactively')
     expect(registered.get('memory_write')!.description).toContain('通常用陈述句')
     expect(registered.get('memory_write')!.description).not.toContain('work_history')
-    expect(registered.get('work_history_write')!.description).toContain('每轮结束前必须调用 work_history_write')
+    expect(registered.get('work_history_write')!.description).toContain('每轮结束前，思考一下是否需要记录工作历史')
+    expect(registered.get('work_history_write')!.description).toContain('固定格式为分点记录')
+    expect(registered.get('work_history_write')!.description).toContain('每一点都是一条陈述句')
     expect(registered.get('work_history_write')!.description).toContain('冷淡')
+    expect(registered.get('work_history_write')!.description).toContain('重点写清本轮修改的内容')
+    expect(registered.get('work_history_write')!.description).toContain('不要总在结尾追加')
     const written = await registered.get('memory_write')!.execute({ sentence: '项目记忆使用 SQLite FTS5。' }, { agent }) as { status: string; message: string; proposalId: string }
     expect(written.status).toBe('awaiting_user_confirmation')
     expect(written.message).toBe('已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。')
