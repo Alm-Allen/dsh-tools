@@ -78,6 +78,8 @@ Windows 上安装了 Git for Windows 并检测成功时，主 Agent 和专用顾
 
 主 Agent 的当前会话可用原生任务工具时，`run_in_background: true` 会立即返回任务 ID。默认前台等待，达到 `timeoutMs` 或接近外层 `run_code` 的时限时，已启动且仍在运行的命令转入后台，返回任务 ID 和已有输出。
 
+前台命令运行期间也会临时出现在右侧「后台任务」中，正常结束后自动移除；只有后台任务会在结束后继续驻留。
+
 对话回复后，任务仍可继续运行。在右侧「后台任务」中展开命令即可查看最新输出。模型可用 `job_list` 查看任务、`job_output` 续读、`job_kill` 停止整棵进程树。
 
 没有任务服务或控制器时，`bash` 只支持前台执行；任务注册被拒绝也会改为前台执行。这两种情况下超时都会终止命令。`bash` 不提供 `sandbox_permissions` 或 `justification`。

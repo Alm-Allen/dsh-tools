@@ -1,6 +1,6 @@
 {
   "name": "@alm-allen/dsh-tools",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Toolbox: prompt optimization, condensed reasoning, an independent advisor subagent, and plugin page display preferences for DeepSeek Harness.",
   "type": "module",
   "engines": {
