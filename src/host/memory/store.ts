@@ -56,6 +56,8 @@ export interface MemoryListOptions { readonly kind?: MemoryKind; readonly tag?: 
 export interface MemoryHit { readonly record: MemoryRecord; readonly score: number }
 export interface MemorySearchOptions extends MemoryListOptions { readonly query: string }
 export interface MemoryVectorSearchOptions { readonly limit?: number; readonly kind?: MemoryKind; readonly tag?: string }
+export interface MemoryTagCount { readonly tag: string; readonly count: number }
+export interface MemoryOverview { readonly total: number; readonly tagCounts: readonly MemoryTagCount[]; readonly untaggedCount: number }
 
 export interface MemoryExport {
   readonly schemaVersion: number
@@ -219,6 +221,16 @@ export class SqliteMemoryStore {
   count(): number {
     const row = this.db.prepare('SELECT COUNT(*) AS count FROM memories WHERE project_key = ? AND deleted_at IS NULL').get(this.projectKey) as { count: number }
     return Number(row.count)
+  }
+
+  getOverview(): MemoryOverview {
+    const tagRows = this.db.prepare("SELECT json_each.value AS tag, COUNT(DISTINCT memories.id) AS tag_count FROM memories, json_each(memories.tags) WHERE memories.project_key = ? AND memories.deleted_at IS NULL AND typeof(json_each.value) = 'text' AND trim(json_each.value) <> '' GROUP BY json_each.value ORDER BY tag_count DESC, json_each.value COLLATE NOCASE ASC").all(this.projectKey) as Array<{ tag: string; tag_count: number }>
+    const untaggedRow = this.db.prepare("SELECT COUNT(*) AS count FROM memories WHERE project_key = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(memories.tags) WHERE typeof(json_each.value) = 'text' AND trim(json_each.value) <> '')").get(this.projectKey) as { count: number }
+    return {
+      total: this.count(),
+      tagCounts: tagRows.map(row => ({ tag: row.tag, count: Number(row.tag_count) })),
+      untaggedCount: Number(untaggedRow.count),
+    }
   }
 
   list(options: MemoryListOptions = {}): MemoryRecord[] {

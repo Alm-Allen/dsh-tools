@@ -81,7 +81,7 @@ export function registerMemoryTools(ctx: Context, service: MemoryService, propos
     }),
     defineTool({
       name: WORK_HISTORY_TOOL_NAME,
-      description: `Save a work-history record for the turn that is ending. ${WORK_HISTORY_TURN_GUIDELINE} The record is written immediately without asking the user for confirmation. ${WORK_HISTORY_WRITING_GUIDELINE} Call it once per turn and finish after it returns.`,
+      description: `Save a work-history record only when this turn actually changed project content. ${WORK_HISTORY_TURN_GUIDELINE} The record is written immediately without asking the user for confirmation. ${WORK_HISTORY_WRITING_GUIDELINE} Call it at most once per turn and finish after it returns.`,
       parameters: {
         content: { type: 'string', required: true, description: `The work-history text, written in the user's language. It is saved directly without user confirmation. ${WORK_HISTORY_WRITING_GUIDELINE}` },
       },

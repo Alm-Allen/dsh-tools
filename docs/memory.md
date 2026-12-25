@@ -6,13 +6,15 @@
 
 - 写入入口是 `memory_write`：它只提交一条待确认提案，不直接写数据库。用户在铃铛气泡里「确认」、编辑后确认或「拒绝」，不会向会话回传确认结果。
 - 读取和检索使用 `memory_list`、`memory_search`、`memory_vector_search`；修改和删除使用 `memory_update`、`memory_delete`。
-- 工作历史使用独立的 `work_history_write` 工具：每轮结束前，思考一下是否需要记录工作历史，需要时再调用；直接以 `work-history` 标签写入 `memories` 表，不弹确认气泡。
+- 工作历史使用独立的 `work_history_write` 工具：只在确有项目内容改动时记录，本轮实际新增或修改了项目内容（如代码、配置、文档）时，才调用；直接以 `work-history` 标签写入 `memories` 表，不弹确认气泡。
 - 「设置 → 插件 → 工具箱 → 配置 → 项目记忆」提供管理页：按项目、类型筛选，全文或向量检索，编辑、删除、清空和重建向量索引。
-- 普通记忆不会自动收集对话。只有 `memory_write` 提案经用户确认，或用户在管理页编辑时，才写入 SQLite。工作历史由 AI 在每轮结束前判断是否需要记录，需要时调用 `work_history_write` 直接以 `work-history` 标签写入 `memories`。
+- 普通记忆不会自动收集对话。只有 `memory_write` 提案经用户确认，或用户在管理页编辑时，才写入 SQLite。工作历史由 AI 只在确有项目内容改动时记录，需要时调用 `work_history_write` 直接以 `work-history` 标签写入 `memories`。
 
 ## 运行时记忆检查
 
 主会话每经过 50 个模型步，会通过 `agent/pre-step` 单独注入一条 `dsh-tools:memory-reminder` 消息：「如果你认为有需要更新/删除或写入的记忆的话可以维护一下。」这条消息只包含这一句话，不进入 DSH 的 `runtime-context` 快照，不会夹带 DSH 原生上下文，也不附带对话转录；仅主会话生效，子代理和顾问不触发。提醒本身不读写记忆，也不改变已有提案。
+
+每次主会话创建时，会通过 `agent/created` 调用 `agent.inject` 单独注入一条来源为 `dsh-tools-memory-overview` 的项目记忆概览：当前项目共有多少条记忆、各标签各有多少条，以及无标签条数；同一条记忆有多个标签时分别计入各标签，工作历史按 `work-history` 标签计入。没有记忆时注入「当前项目暂无记忆。」；取不到可靠项目根时跳过。这条概览仅主会话生效，子代理和顾问不触发。
 
 ## 项目隔离与文件
 
@@ -93,7 +95,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 - 带 `tag` 的过滤不能用 vec0 的元数据列，改用 `vec_distance_cosine(v.embedding, ?)` + `json_each(m.tags)` 全表扫描并 `ORDER BY distance LIMIT ?`，结果仍精确且过滤先于 Top-K。没有 1000 条候选窗口或 `candidateLimit` 参数。
 - 查询向量是零向量时返回空列表；当前向量配置与 store 的 embedding model/dimension 不一致时也返回空（等待 `reindexEmbeddings()`）。
 
-服务层还提供 `clear()`、`exportData()`、`reindexEmbeddings()` 和 `migrate()`。`exportData()` 只含当前项目未删除记录（`list({ limit: 500 })`）；不含凭据，也不含索引表。
+服务层还提供 `getOverview()`、`clear()`、`exportData()`、`reindexEmbeddings()` 和 `migrate()`。`getOverview()` 返回未删除记录总数、各标签条数（同一条记忆的多个标签分别累计）和无标签条数。`exportData()` 只含当前项目未删除记录（`list({ limit: 500 })`）；不含凭据，也不含索引表。
 
 ## 记忆工具
 
@@ -116,8 +118,8 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 工作历史是 `memories` 表中的普通记录，只通过 `tags` 中的 `work-history` 标签区分，同样参与全文检索、向量检索、计数和项目记忆管理页。
 
-- `work_history_write` 是唯一的工作历史写入工具，参数 `content` 必填。每轮结束前，思考一下是否需要记录工作历史，需要时调用一次；它直接以 `work-history` 标签写入 `memories` 表，不创建提案、不弹确认气泡。
-- 写作要求：工作历史固定格式为分点记录：每一点单独一行，以“- ”开头，每一点都是一条陈述句，可以稍长；重点写清本轮修改的内容：涉及哪些文件或功能、具体改了什么、为什么改、修改结果如何；其他工作简要带过，并写清还有什么未完成或下次要注意；不要总在结尾追加每次都会重复的验证结果、测试数量、文档或变更记录更新等例行内容，它们没有记录价值；可以多写几点，但语气冷淡、平实，不要口语化、流水账、原始日志或逐命令记录。
+- `work_history_write` 是唯一的工作历史写入工具，参数 `content` 必填。只在确有项目内容改动时记录：本轮实际新增或修改了项目内容（如代码、配置、文档）时，才调用一次；只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次不要记录。它直接以 `work-history` 标签写入 `memories` 表，不创建提案、不弹确认气泡。
+- 写作要求：工作历史只写本轮实际修改的项目内容，固定格式为分点记录：每一点单独一行，以“- ”开头，每一点都是一条陈述句，可以稍长；重点写清本轮修改的内容：涉及哪些文件或功能、具体改了什么、为什么改、修改结果如何；其他工作简要带过，并写清还有什么未完成或下次要注意；不要总在结尾追加每次都会重复的验证结果、测试数量、文档或变更记录更新等例行内容，它们没有记录价值；可以多写几点，但语气冷淡、平实，不要口语化、流水账、原始日志或逐命令记录。
 - 每轮结束前尚未调用 `work_history_write` 时，`agent/turn-stopping` 会通过 `agent.steer` 发一条提醒，让模型思考是否需要记录工作历史并再走一步；同一轮只提醒一次。只在主会话生效，子代理不发提醒。
 - 写入时生成新的记录 `id`，`kind` 写 `note`，`title` 取正文首行（最多 80 字），`summary` 取正文前 160 字，`content` 写完整正文，`tags` 写 `[work-history]`，`source_session_id` 写原会话。
 

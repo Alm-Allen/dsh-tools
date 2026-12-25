@@ -5,6 +5,7 @@ import { registerMemoryTools } from './tools.ts'
 import { registerMemoryManagementRoute } from './management.ts'
 import { installWorkHistoryGuidance } from './work-history.ts'
 import { installMemoryReminder } from './memory-reminder.ts'
+import { installMemoryOverview } from './memory-overview.ts'
 import { WorkHistoryCompressor } from './work-history-compression.ts'
 
 export function installMemory(ctx: Context): () => void {
@@ -16,8 +17,10 @@ export function installMemory(ctx: Context): () => void {
   const stopManagementRoute = registerMemoryManagementRoute(ctx, service)
   const stopWorkHistoryGuidance = installWorkHistoryGuidance(ctx)
   const stopMemoryReminder = installMemoryReminder(ctx)
+  const stopMemoryOverview = installMemoryOverview(ctx, service)
   return () => {
     workHistoryCompressor.dispose()
+    stopMemoryOverview()
     stopMemoryReminder()
     stopWorkHistoryGuidance()
     stopRoute()

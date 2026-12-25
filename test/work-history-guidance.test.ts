@@ -15,7 +15,10 @@ describe('work-history turn guidance', () => {
     const stop = installWorkHistoryGuidance(ctx)
     expect(section).toMatchObject({ name: 'dsh-tools:work-history', order: 10050 })
     const sectionText = (section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: {} } })
-    expect(sectionText).toContain('每轮结束前，思考一下是否需要记录工作历史')
+    expect(sectionText).toContain('只在确有项目内容改动时记录工作历史')
+    expect(sectionText).toContain('本轮实际新增或修改了项目内容（如代码、配置、文档）')
+    expect(sectionText).toContain('只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次，不要记录')
+    expect(sectionText).not.toContain('每轮结束前，思考一下是否需要记录工作历史')
     expect(sectionText).toContain('固定格式为分点记录')
     expect(sectionText).toContain('每一点都是一条陈述句')
     expect(sectionText).toContain('冷淡')
@@ -27,7 +30,8 @@ describe('work-history turn guidance', () => {
     expect(WORK_HISTORY_PROMPT).toContain('重点写清本轮修改的内容')
     expect(WORK_HISTORY_PROMPT).toContain('不要总在结尾追加')
     expect(WORK_HISTORY_REMINDER).toContain('重点写清本轮修改的内容')
-    expect(WORK_HISTORY_REMINDER).toContain('思考一下是否需要记录工作历史')
+    expect(WORK_HISTORY_REMINDER).toContain('只在确有项目内容改动时记录工作历史')
+    expect(WORK_HISTORY_REMINDER).toContain('只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次，不要记录')
     const steered: unknown[] = []
     const agent = { session: { header: {}, snapshotEvents: () => [] }, options: {}, steer: (message: unknown) => { steered.push(message) } }
     stopping!({ agent, turn: 1, signal: { aborted: false } })

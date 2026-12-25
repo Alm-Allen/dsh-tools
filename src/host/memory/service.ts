@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import { dshHomeDir } from '../home.ts'
 import { normalizeProjectRoot, memoryDatabasePath, memoryProjectMetadataDir, memoryProjectMetadataPath, memoryStorageDir, MemoryProjectRootError, type NormalizedProjectRoot } from './project-root.ts'
-import { MemoryVectorExtensionError, SqliteMemoryStore, type MemoryListOptions, type MemoryUpdateInput, type MemoryVectorSearchOptions, type MemoryWriteInput, type MemoryHit, type MemoryRecord } from './store.ts'
+import { MemoryVectorExtensionError, SqliteMemoryStore, type MemoryListOptions, type MemoryUpdateInput, type MemoryVectorSearchOptions, type MemoryWriteInput, type MemoryHit, type MemoryOverview, type MemoryRecord } from './store.ts'
 
 interface MemoryAgentLike {
   id?: unknown
@@ -116,6 +116,7 @@ export class MemoryService {
 
   async get(agentInput: unknown, id: string): Promise<MemoryRecord | undefined> { return (await this.storeFor(agentInput)).get(id) }
   async list(agentInput: unknown, options: MemoryListOptions = {}): Promise<MemoryRecord[]> { return (await this.storeFor(agentInput)).list(options) }
+  async getOverview(agentInput: unknown): Promise<MemoryOverview> { return (await this.storeFor(agentInput)).getOverview() }
   async update(agentInput: unknown, id: string, patch: MemoryUpdateInput): Promise<MemoryRecord> { return (await this.storeFor(agentInput)).update(id, patch) }
   async delete(agentInput: unknown, id: string): Promise<boolean> { return (await this.storeFor(agentInput)).delete(id) }
   async searchFullText(agentInput: unknown, query: string, options: Omit<Parameters<SqliteMemoryStore['searchFullText']>[1], 'query'> = {}): Promise<MemoryHit[]> { return (await this.storeFor(agentInput)).searchFullText(query, options) }
