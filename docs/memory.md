@@ -1,6 +1,6 @@
 # 项目级 SQLite 记忆
 
-项目记忆让 AI 在项目工作中保存经用户确认的一句话知识。记忆按项目根隔离：每个项目根对应一个本地 SQLite 数据库，不依赖网络或外部服务。数据库里有一张权威记录表和两张派生索引表：FTS5 全文索引与 sqlite-vec 向量索引。
+项目记忆让 AI 在项目工作中保存经用户确认的简洁知识。记忆按项目根隔离：每个项目根对应一个本地 SQLite 数据库，不依赖网络或外部服务。数据库里有一张权威记录表和两张派生索引表：FTS5 全文索引与 sqlite-vec 向量索引。
 
 ## 快速了解
 
@@ -40,7 +40,9 @@
 | `memory_vec` | sqlite-vec `vec0` 虚表 | 向量检索的派生索引 |
 | `memory_vector_config` | 普通表，单行 | 当前向量索引的 model、dimension、version、generated_at |
 
-`memories` 的字段：`id`（稳定 UUID 主键）、`project_key`、`kind`（`fact` / `decision` / `preference` / `reference` / `note`）、`title`、`summary`、`content`、`tags`（JSON 字符串数组）、`source_session_id`、`created_at`、`updated_at`、`deleted_at`。`deleted_at` 非空表示软删除；列表、计数和检索都只读未删除记录。表上有 `(project_key, deleted_at, updated_at DESC)` 索引。
+`memories` 的字段：`id`（稳定 UUID 主键）、`project_key`、`kind`（`fact` / `decision` / `preference` / `reference` / `note` / `work_history`）、`title`、`summary`、`content`、`tags`（JSON 字符串数组）、`source_session_id`、`created_at`、`updated_at`、`deleted_at`。`deleted_at` 非空表示软删除；列表、计数和检索都只读未删除记录。表上有 `(project_key, deleted_at, updated_at DESC)` 索引。
+
+`work_history` 用于记录工作历史：用 1–3 句说清做过什么、结果如何、还有什么未完成或下次要注意。
 
 `memory_fts` 的列是 `memory_id UNINDEXED, title, summary, content, tags`。`memory_vec` 的声明是 `vec0(memory_id TEXT PRIMARY KEY, embedding float[256] distance_metric=cosine, project_key TEXT, model TEXT, version INTEGER, kind TEXT)`。`memory_vector_config` 的 `id=1` 行记录当前向量索引的 model、dimension、version、generated_at；`searchVector()` 会先核对它与当前 store 的 embedding 配置，不一致时返回空结果，避免混查旧向量，需要 `reindexEmbeddings()` 后恢复。
 
@@ -90,7 +92,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 | 工具 | 用途 | 主要参数（可选除注明外） |
 | --- | --- | --- |
-| `memory_write` | 提交一条待确认的一句话记忆提案，不写数据库 | `sentence` 必填；`kind`、`tags` |
+| `memory_write` | 提交一条待确认的记忆提案，不写数据库 | `sentence` 必填；`kind`、`tags` |
 | `memory_read` | 按 id 读一条 | `id` 必填；返回 `{ found, memory }` |
 | `memory_list` | 按更新时间列表 | `kind`、`tag`、`limit` |
 | `memory_update` | 修正一条已确认记忆 | `id` 必填；`kind`、`title`、`summary`、`content`、`tags` |
@@ -98,7 +100,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 | `memory_search` | FTS5 全文检索 | `query` 必填；`kind`、`tag`、`limit` |
 | `memory_vector_search` | sqlite-vec cosine 向量检索 | `query` 必填；`kind`、`tag`、`limit` |
 
-`memory_write` 的工具描述说明：它只创建一条待确认提案，不保存记忆，用户可能确认、编辑或拒绝，不能假定记忆已保存；提交后继续工作，不要等待、追问或检查是否被采纳或成功存储。其 `sentence` 写作规范：仅用简单的一句话描述，最好用祈使句。例如：“XXX会导致性能问题”、“当XXX，要注意XXX”、“用户配置好了XXX环境变量”、“用户偏向于XXX”、“用户更喜欢XXX”、“XXX貌似有XXX的问题”、“未来XXX要XXX”。它成功时返回 `{ status: "awaiting_user_confirmation", proposalId, message: "已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。" }`，不会等待用户。
+`memory_write` 的工具描述说明：它只创建一条待确认提案，不保存记忆，用户可能确认、编辑或拒绝，不能假定记忆已保存；提交后继续工作，不要等待、追问或检查是否被采纳或成功存储。其 `sentence` 写作规范：用一句话写清一条脱离当前对话也能独立看懂的信息，通常用陈述句；需要提醒后续操作时可以用祈使句。例如：“这个项目使用 pnpm 管理依赖。”“用户偏向于简洁的回复。”“修改 API 前先运行 pnpm test。”不要写“请记住……”之类的话。work_history 可以写 1–3 句，说明做过什么、结果如何、还有什么未完成或下次要注意；只保留对后续工作有用的结论，不要写流水账、原始日志或逐命令记录。它成功时返回 `{ status: "awaiting_user_confirmation", proposalId, message: "已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。" }`，不会等待用户。
 
 ## 记忆确认网关
 

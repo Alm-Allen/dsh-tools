@@ -14,7 +14,8 @@ describe('memory proposal notifications', () => {
     expect(memoryProposalReplyFromReply([{ selected: [MEMORY_PROPOSAL_ACCEPT_LABEL], custom: proposal.sentence }])).toEqual({ action: 'accept', sentence: proposal.sentence })
     expect(memoryProposalReplyFromReply([{ selected: [MEMORY_PROPOSAL_SKIP_LABEL] }])).toEqual({ action: 'skip' })
     expect(memoryProposalReplyFromReply([{ selected: [], custom: '用户更喜欢浅色主题。' }])).toEqual({ action: 'accept', sentence: '用户更喜欢浅色主题。' })
-    expect(MEMORY_SENTENCE_GUIDELINE).toContain('仅用简单的一句话描述')
+    expect(MEMORY_SENTENCE_GUIDELINE).toContain('通常用陈述句')
+    expect(MEMORY_SENTENCE_GUIDELINE).toContain('work_history')
   })
 
   it('polls pending proposals into the bubble center and posts the chosen action with the edited sentence', async () => {

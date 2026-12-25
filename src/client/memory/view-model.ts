@@ -1,6 +1,6 @@
 import type { MemoryKindDto, MemoryRecordDto } from '../../shared/memory-contracts.ts'
 
-export const MEMORY_KIND_ORDER: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note']
+export const MEMORY_KIND_ORDER: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note', 'work_history']
 
 export interface MemoryRecordGroup {
   readonly kind: MemoryKindDto

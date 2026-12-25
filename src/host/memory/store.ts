@@ -8,7 +8,7 @@ export const MEMORY_SCHEMA_VERSION = 2
 export const MEMORY_EMBEDDING_MODEL = 'dsh-tools-hash-embedding-v1'
 export const MEMORY_EMBEDDING_DIMENSION = 256
 export const MEMORY_EMBEDDING_VERSION = 1
-export const MEMORY_KINDS = ['fact', 'decision', 'preference', 'reference', 'note'] as const
+export const MEMORY_KINDS = ['fact', 'decision', 'preference', 'reference', 'note', 'work_history'] as const
 export type MemoryKind = typeof MEMORY_KINDS[number]
 
 export class MemoryStoreError extends Error {

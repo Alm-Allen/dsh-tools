@@ -77,8 +77,8 @@ describe('memory management API contract', () => {
 describe('memory manager view model', () => {
   const record = (id: string, kind: MemoryRecordDto['kind']): MemoryRecordDto => ({ id, kind, title: id, summary: '', content: '', tags: [], createdAt: 1, updatedAt: 1 })
   it('groups records by kind in stable display order', () => {
-    const groups = groupMemoryRecordsByKind([record('n', 'note'), record('f', 'fact'), record('f2', 'fact')])
-    expect(groups.map(group => [group.kind, group.records.map(item => item.id)])).toEqual([['fact', ['f', 'f2']], ['note', ['n']]])
+    const groups = groupMemoryRecordsByKind([record('n', 'note'), record('f', 'fact'), record('f2', 'fact'), record('w', 'work_history')])
+    expect(groups.map(group => [group.kind, group.records.map(item => item.id)])).toEqual([['fact', ['f', 'f2']], ['note', ['n']], ['work_history', ['w']]])
   })
   it('splits tags on commas and newlines without duplicates', () => {
     expect(splitMemoryTags(' db, sqlite，性能\n db ')).toEqual(['db', 'sqlite', '性能'])

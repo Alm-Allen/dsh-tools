@@ -173,6 +173,9 @@ describe('memory tools', () => {
     expect(registered.get('memory_write')!.description).toContain('does not save the memory')
     expect(registered.get('memory_write')!.description).toContain('do not ask about or check whether it was accepted or saved')
     expect(registered.get('memory_write')!.description).toContain('do not follow up on the outcome')
+    expect(registered.get('memory_write')!.description).toContain('Call this proactively')
+    expect(registered.get('memory_write')!.description).toContain('通常用陈述句')
+    expect(registered.get('memory_write')!.description).toContain('work_history')
     const written = await registered.get('memory_write')!.execute({ sentence: '项目记忆使用 SQLite FTS5。' }, { agent }) as { status: string; message: string; proposalId: string }
     expect(written.status).toBe('awaiting_user_confirmation')
     expect(written.message).toBe('已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。')

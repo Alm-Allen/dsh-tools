@@ -70,6 +70,16 @@ describe('project memory store', () => {
     store.close()
   })
 
+  it('accepts work_history as a first-class memory kind', async () => {
+    const root = await tempDir('work-history')
+    const { projectKey } = await normalizeProjectRoot(root)
+    const store = new SqliteMemoryStore({ filePath: path.join(root, 'm.sqlite'), projectKey })
+    const record = store.write({ kind: 'work_history', title: '登录问题排查', content: '已排查登录失败：根因是会话 cookie 过期，已改为刷新 token。Safari 尚未验证。' })
+    expect(store.get(record.id)).toMatchObject({ kind: 'work_history', title: '登录问题排查' })
+    expect(store.list({ kind: 'work_history' }).map(item => item.id)).toContain(record.id)
+    store.close()
+  })
+
   it('keeps same-named records from two projects isolated', async () => {
     const rootA = await tempDir('a')
     const rootB = await tempDir('b')

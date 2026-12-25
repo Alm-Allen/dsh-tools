@@ -28,15 +28,15 @@ export interface MemoryProposalDto {
 export interface MemoryProposalListDto { readonly proposals: readonly MemoryProposalDto[] }
 export interface MemoryProposalDecisionDto { readonly id: string; readonly action: MemoryProposalAction; readonly outcome: MemoryProposalOutcome }
 
-export const MEMORY_SENTENCE_GUIDELINE = '仅用简单的一句话描述，最好用祈使句。例如：“XXX会导致性能问题”、“当XXX，要注意XXX”、“用户配置好了XXX环境变量”、“用户偏向于XXX”、“用户更喜欢XXX”、“XXX貌似有XXX的问题”、“未来XXX要XXX”。'
+export const MEMORY_SENTENCE_GUIDELINE = '用一句话写清一条脱离当前对话也能独立看懂的信息，通常用陈述句；需要提醒后续操作时可以用祈使句。例如：“这个项目使用 pnpm 管理依赖。”“用户偏向于简洁的回复。”“修改 API 前先运行 pnpm test。”不要写“请记住……”之类的话。work_history 可以写 1–3 句，说明做过什么、结果如何、还有什么未完成或下次要注意；只保留对后续工作有用的结论，不要写流水账、原始日志或逐命令记录。'
 export const MEMORY_PROPOSAL_PENDING_MESSAGE = '已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。'
 
 export const MEMORY_MANAGEMENT_PATH = `${ROUTE_PREFIX}/memory/management`
 
-export type MemoryKindDto = 'fact' | 'decision' | 'preference' | 'reference' | 'note'
-export const MEMORY_KIND_VALUES: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note']
+export type MemoryKindDto = 'fact' | 'decision' | 'preference' | 'reference' | 'note' | 'work_history'
+export const MEMORY_KIND_VALUES: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note', 'work_history']
 export const MEMORY_KIND_LABELS: Record<MemoryKindDto, string> = {
-  fact: '事实', decision: '决定', preference: '偏好', reference: '参考', note: '笔记',
+  fact: '事实', decision: '决定', preference: '偏好', reference: '参考', note: '笔记', work_history: '工作历史',
 }
 
 export interface MemoryRecordDto {
