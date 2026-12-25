@@ -6,6 +6,7 @@ import { MemoryService } from '../src/host/memory/service.ts'
 import { MemoryProposalService, MEMORY_RESULT_SOURCE_KIND } from '../src/host/memory/proposals.ts'
 import { MemoryVectorExtensionError } from '../src/host/memory/store.ts'
 import { normalizeProjectRoot, memoryDatabasePath } from '../src/host/memory/project-root.ts'
+import { WORK_HISTORY_TAG } from '../src/shared/memory-contracts.ts'
 
 const tempDirs: string[] = []
 const previousHome = process.env.DSH_HOME
@@ -152,7 +153,7 @@ describe('memory proposal gateway', () => {
     service.close()
   })
 
-  it('queues work-history proposals separately and writes the work_histories table only after accept', async () => {
+  it('queues work-history proposals separately and writes a tagged memory record only after accept', async () => {
     const home = await tempDir('work-history-proposal-home')
     process.env.DSH_HOME = home
     const project = await tempDir('work-history-proposal-project')
@@ -163,10 +164,10 @@ describe('memory proposal gateway', () => {
     const proposed = await proposals.submitWorkHistory(agent, { content: '本轮完成接口改造。测试全部通过。' })
     expect(proposed).toMatchObject({ content: '本轮完成接口改造。测试全部通过。', question: '要记录这条工作历史吗？' })
     expect((await proposals.listProposals()).workHistoryProposals).toHaveLength(1)
-    expect(await service.listWorkHistories(agent)).toEqual([])
-    expect(await proposals.decide(proposed.id, 'accept')).toBe('accepted')
-    expect(await service.listWorkHistories(agent)).toMatchObject([{ content: '本轮完成接口改造。测试全部通过。', sourceSessionId: 'work-session', turn: 4 }])
     expect(await service.list(agent)).toEqual([])
+    expect(await proposals.decide(proposed.id, 'accept')).toBe('accepted')
+    expect(await service.list(agent)).toMatchObject([{ kind: 'note', title: '本轮完成接口改造。测试全部通过。', summary: '本轮完成接口改造。测试全部通过。', content: '本轮完成接口改造。测试全部通过。', sourceSessionId: 'work-session', tags: [WORK_HISTORY_TAG] }])
+    expect(await service.list(agent, { tag: WORK_HISTORY_TAG })).toHaveLength(1)
     expect((await proposals.listProposals()).workHistoryProposals).toEqual([])
     service.close()
   })
@@ -181,7 +182,7 @@ describe('memory tools', () => {
     const ctx = {
       get: (name: string) => name === 'workingDirectory' ? { get: () => project } : undefined,
       on: () => () => {},
-      systemPrompt: { section: () => () => {} },
+      systemPrompt: { section: () => () => {}, context: () => () => {} },
       tools: { register: (tool: { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }) => { registered.set(tool.name, tool); return () => {} } },
       webServer: { register: () => () => {} },
     } as never

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import * as sqliteVec from 'sqlite-vec'
 
-export const MEMORY_SCHEMA_VERSION = 3
+export const MEMORY_SCHEMA_VERSION = 4
 export const MEMORY_EMBEDDING_MODEL = 'dsh-tools-hash-embedding-v1'
 export const MEMORY_EMBEDDING_DIMENSION = 256
 export const MEMORY_EMBEDDING_VERSION = 1
@@ -31,23 +31,6 @@ export interface MemoryRecord {
   readonly createdAt: number
   readonly updatedAt: number
   readonly deletedAt?: number
-}
-
-export interface WorkHistoryRecord {
-  readonly id: string
-  readonly projectKey: string
-  readonly content: string
-  readonly sourceSessionId?: string
-  readonly turn?: number
-  readonly createdAt: number
-  readonly updatedAt: number
-}
-
-export interface WorkHistoryWriteInput {
-  readonly id?: string
-  readonly content: string
-  readonly sourceSessionId?: string
-  readonly turn?: number
 }
 
 export interface MemoryWriteInput {
@@ -120,10 +103,6 @@ interface MemoryRow extends Record<string, unknown> {
   source_session_id: string | null; created_at: number; updated_at: number; deleted_at: number | null
 }
 
-interface WorkHistoryRow extends Record<string, unknown> {
-  id: string; project_key: string; content: string; source_session_id: string | null; turn: number | null; created_at: number; updated_at: number
-}
-
 function recordOf(row: MemoryRow): MemoryRecord {
   let tags: string[] = []
   try { const parsed = JSON.parse(row.tags) as unknown; if (Array.isArray(parsed)) tags = parsed.filter((item): item is string => typeof item === 'string') } catch { tags = [] }
@@ -131,15 +110,6 @@ function recordOf(row: MemoryRow): MemoryRecord {
     id: row.id, projectKey: row.project_key, kind: row.kind as MemoryKind, title: row.title, summary: row.summary,
     content: row.content, tags, ...(row.source_session_id === null ? {} : { sourceSessionId: row.source_session_id }),
     createdAt: row.created_at, updatedAt: row.updated_at, ...(row.deleted_at === null ? {} : { deletedAt: row.deleted_at }),
-  }
-}
-
-function workHistoryRecordOf(row: WorkHistoryRow): WorkHistoryRecord {
-  return {
-    id: row.id, projectKey: row.project_key, content: row.content,
-    ...(row.source_session_id === null ? {} : { sourceSessionId: row.source_session_id }),
-    ...(row.turn === null ? {} : { turn: Number(row.turn) }),
-    createdAt: row.created_at, updatedAt: row.updated_at,
   }
 }
 
@@ -193,15 +163,13 @@ export class SqliteMemoryStore {
     if (current > MEMORY_SCHEMA_VERSION) throw new MemoryStoreError(`项目记忆数据库版本 ${current} 高于当前支持版本 ${MEMORY_SCHEMA_VERSION}。`)
     if (current === MEMORY_SCHEMA_VERSION) return current
     this.transaction(() => {
+      // 工作历史已并入 memories，旧的开发期独立表不再保留
+      if (current < 4) this.db.exec('DROP TABLE IF EXISTS work_histories')
       this.db.exec(`CREATE TABLE IF NOT EXISTS memories (
         id TEXT PRIMARY KEY, project_key TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
         summary TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]',
         source_session_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)`)
       this.db.exec('CREATE INDEX IF NOT EXISTS memories_project_idx ON memories(project_key, deleted_at, updated_at DESC)')
-      this.db.exec(`CREATE TABLE IF NOT EXISTS work_histories (
-        id TEXT PRIMARY KEY, project_key TEXT NOT NULL, content TEXT NOT NULL,
-        source_session_id TEXT, turn INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`)
-      this.db.exec('CREATE INDEX IF NOT EXISTS work_histories_project_idx ON work_histories(project_key, created_at DESC, id ASC)')
       this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
         memory_id UNINDEXED, title, summary, content, tags)`)
       if (current < 2) this.db.exec('DROP TABLE IF EXISTS memory_embeddings')
@@ -290,37 +258,6 @@ export class SqliteMemoryStore {
   private validateText(value: unknown, field: string): string {
     if (typeof value !== 'string' || value.trim() === '') throw new MemoryStoreError(`项目记忆的 ${field} 不能为空。`)
     return value.trim()
-  }
-
-  getWorkHistory(id: string): WorkHistoryRecord | undefined {
-    const row = this.db.prepare('SELECT * FROM work_histories WHERE id = ?').get(id) as WorkHistoryRow | undefined
-    return row === undefined ? undefined : workHistoryRecordOf(row)
-  }
-
-  countWorkHistories(): number {
-    const row = this.db.prepare('SELECT COUNT(*) AS count FROM work_histories WHERE project_key = ?').get(this.projectKey) as { count: number }
-    return Number(row.count)
-  }
-
-  listWorkHistories(limit = 100): WorkHistoryRecord[] {
-    const rows = this.db.prepare('SELECT * FROM work_histories WHERE project_key = ? ORDER BY created_at DESC, id ASC LIMIT ?').all(this.projectKey, Math.max(1, Math.min(limit, 500))) as unknown as WorkHistoryRow[]
-    return rows.map(workHistoryRecordOf)
-  }
-
-  writeWorkHistory(input: WorkHistoryWriteInput): WorkHistoryRecord {
-    if (typeof input.content !== 'string' || input.content.trim() === '') throw new MemoryStoreError('工作历史的 content 不能为空。')
-    const id = input.id ?? randomUUID()
-    if (this.getWorkHistory(id) !== undefined) throw new MemoryStoreError(`工作历史 ${id} 已存在。`)
-    const timestamp = this.now()
-    const record: WorkHistoryRecord = {
-      id, projectKey: this.projectKey, content: input.content.trim(),
-      ...(input.sourceSessionId === undefined ? {} : { sourceSessionId: input.sourceSessionId }),
-      ...(input.turn === undefined ? {} : { turn: input.turn }),
-      createdAt: timestamp, updatedAt: timestamp,
-    }
-    this.db.prepare('INSERT INTO work_histories(id, project_key, content, source_session_id, turn, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(record.id, record.projectKey, record.content, record.sourceSessionId ?? null, record.turn ?? null, record.createdAt, record.updatedAt)
-    return record
   }
 
   write(input: MemoryWriteInput): MemoryRecord {

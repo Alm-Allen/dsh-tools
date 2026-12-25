@@ -25,7 +25,7 @@ describe('dsh-tools host entry', () => {
         guard: () => () => undefined,
       },
       webServer: { register: (route: { path: string; handler: unknown }) => { routes.push(route); return () => undefined } },
-      systemPrompt: { section: () => () => undefined },
+      systemPrompt: { section: () => () => undefined, context: () => () => undefined },
       llm: {},
     }
     apply(context as never, {})

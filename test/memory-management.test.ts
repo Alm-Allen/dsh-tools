@@ -8,7 +8,7 @@ import { listManagedMemories, parseMemoryManagementQuery } from '../src/host/mem
 import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
 import { buildMemoryManagementUrl } from '../src/client/memory/management-api.ts'
 import { groupMemoryRecordsByKind, splitMemoryTags } from '../src/client/memory/view-model.ts'
-import { MEMORY_MANAGEMENT_PATH, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
+import { MEMORY_MANAGEMENT_PATH, WORK_HISTORY_TAG, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
 
 const tempDirs: string[] = []
 const previousHome = process.env.DSH_HOME
@@ -70,6 +70,22 @@ describe('memory management API contract', () => {
     expect(listManagedMemories(service, { projectKey, mode: 'vector', query: 'SQLite', limit: 100 }).records.length).toBeGreaterThan(0)
     await service.clear(agent)
     expect(service.listProjects()).toEqual([])
+    service.close()
+  })
+
+  it('lists work-history records through the same management query and tag filter', async () => {
+    const home = await tempDir('home-work-history')
+    process.env.DSH_HOME = home
+    const project = await tempDir('project-work-history')
+    const ctx = { get: (name: string) => name === 'workingDirectory' ? { get: () => project } : undefined } as never
+    const service = new MemoryService(ctx)
+    const agent = { id: 's', session: { id: 's', header: { cwd: project } } }
+    const record = await service.write(agent, { kind: 'note', title: '工作历史', content: '本轮完成接口改造。测试通过。', tags: [WORK_HISTORY_TAG] })
+    const { projectKey } = await normalizeProjectRoot(project)
+    const listed = listManagedMemories(service, { projectKey, mode: 'list', limit: 100 })
+    expect(listed.total).toBe(1)
+    expect(listed.records[0]).toMatchObject({ id: record.id, tags: [WORK_HISTORY_TAG] })
+    expect(listManagedMemories(service, { projectKey, mode: 'list', tag: WORK_HISTORY_TAG, limit: 100 }).records.map(item => item.id)).toEqual([record.id])
     service.close()
   })
 })

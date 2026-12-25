@@ -2,8 +2,9 @@ import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react'
 import {
   Button, IconChevronDownOutlineRegular, IconSearchOutlineRegular, Input, Menu, Modal, SegmentedControl, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type {
-  MemoryKindDto, MemoryManagementListDto, MemoryManagementMutation, MemoryRecordDto, MemoryProjectSummaryDto, MemorySearchMode,
+import {
+  WORK_HISTORY_TAG,
+  type MemoryKindDto, type MemoryManagementListDto, type MemoryManagementMutation, type MemoryRecordDto, type MemoryProjectSummaryDto, type MemorySearchMode,
 } from '../../shared/memory-contracts.ts'
 import { loadMemoryManagement, loadMemoryProjects, mutateMemory } from './management-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
@@ -269,7 +270,7 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
                     <span style={recordTimeStyle}>{t('updatedAt', { time: formatTime(record.updatedAt) })}</span>
                   </div>
                   {record.summary !== '' && <p style={recordSummaryStyle}>{record.summary}</p>}
-                  {record.tags.length > 0 && <div style={tagListStyle}>{record.tags.map(tag => <Tag key={tag} tone="neutral">{tag}</Tag>)}</div>}
+                  {record.tags.length > 0 && <div style={tagListStyle}>{record.tags.map(tag => <Tag key={tag} tone="neutral">{tag === WORK_HISTORY_TAG ? t('workHistoryTag') : tag}</Tag>)}</div>}
                   {expanded && <div style={recordContentStyle}>{record.content}</div>}
                   {expanded && <span style={recordTimeStyle}>{t('sourceSession')}: {record.sourceSessionId ?? '—'}</span>}
                   <div style={recordActionsStyle}>

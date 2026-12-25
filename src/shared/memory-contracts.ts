@@ -43,6 +43,7 @@ export interface MemoryProposalDecisionDto { readonly id: string; readonly actio
 export const MEMORY_SENTENCE_GUIDELINE = '用一句话写清一条脱离当前对话也能独立看懂的信息，通常用陈述句；需要提醒后续操作时可以用祈使句。例如：“这个项目使用 pnpm 管理依赖。”“用户偏向于简洁的回复。”“修改 API 前先运行 pnpm test。”不要写“请记住……”之类的话。'
 export const MEMORY_PROPOSAL_PENDING_MESSAGE = '已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。'
 export const WORK_HISTORY_TOOL_NAME = 'work_history_write'
+export const WORK_HISTORY_TAG = 'work-history'
 export const WORK_HISTORY_PROPOSAL_QUESTION = '要记录这条工作历史吗？'
 export const WORK_HISTORY_PROPOSAL_DETAIL = '可以直接修改这段工作历史，确认后保存。'
 export const WORK_HISTORY_PROPOSAL_PENDING_MESSAGE = '已提交工作历史提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认工作历史已保存；继续工作即可。'

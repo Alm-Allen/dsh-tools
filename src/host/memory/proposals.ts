@@ -9,7 +9,7 @@ import { JsonPreferencesStore } from '../advisor/json-preferences.ts'
 import { memoryProposalPath } from './project-root.ts'
 import {
   MEMORY_KIND_VALUES, MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_PATH, MEMORY_PROPOSAL_QUESTION,
-  WORK_HISTORY_PROPOSAL_QUESTION,
+  WORK_HISTORY_PROPOSAL_QUESTION, WORK_HISTORY_TAG,
   type MemoryKindDto, type MemoryProposalAction, type MemoryProposalDto, type MemoryProposalListDto, type MemoryProposalOutcome,
   type WorkHistoryProposalDto,
 } from '../../shared/memory-contracts.ts'
@@ -38,7 +38,6 @@ interface WorkHistoryProposalRecord {
   sessionId: string
   projectKey: string
   content: string
-  turn?: number
   createdAt: number
 }
 
@@ -56,7 +55,7 @@ const PROPOSAL_SCHEMA = zod.object({
   kind: zod.enum(MEMORY_KIND_VALUES as [MemoryKindDto, ...MemoryKindDto[]]), tags: zod.array(zod.string()), createdAt: zod.number(),
 })
 const WORK_HISTORY_PROPOSAL_SCHEMA = zod.object({
-  id: zod.string(), sessionId: zod.string(), projectKey: zod.string(), content: zod.string(), turn: zod.number().optional(), createdAt: zod.number(),
+  id: zod.string(), sessionId: zod.string(), projectKey: zod.string(), content: zod.string(), createdAt: zod.number(),
 })
 const FEEDBACK_SCHEMA = zod.object({ id: zod.string(), sessionId: zod.string(), text: zod.string(), createdAt: zod.number() })
 const DOCUMENT_SCHEMA = zod.object({ proposals: zod.array(PROPOSAL_SCHEMA).default([]), workHistoryProposals: zod.array(WORK_HISTORY_PROPOSAL_SCHEMA).default([]), feedback: zod.array(FEEDBACK_SCHEMA).default([]) })
@@ -83,14 +82,9 @@ export function normalizeWorkHistoryContent(value: string): string {
   return content
 }
 
-function latestTurnNumber(agentInput: unknown): number | undefined {
-  const session = (agentInput as { session?: { snapshotEvents?: () => readonly unknown[] } } | undefined)?.session
-  const events = session?.snapshotEvents?.() ?? []
-  for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index] as { type?: unknown; data?: { turn?: unknown } } | undefined
-    if (event?.type === 'turn/start' && typeof event.data?.turn === 'number') return event.data.turn
-  }
-  return undefined
+export function workHistoryMemoryTitle(content: string): string {
+  const line = content.replace(/\s+/g, ' ').trim()
+  return line.length <= 80 ? line : `${line.slice(0, 79)}…`
 }
 
 function feedbackText(outcome: Exclude<MemoryProposalOutcome, 'dismissed'>, sentence: string, original: string): string {
@@ -153,10 +147,9 @@ export class MemoryProposalService {
     const context = await this.service.contextFor(agentInput)
     const sessionId = String((agentInput as { session?: ProposalSession } | undefined)?.session?.id ?? '')
     if (sessionId === '') throw new MemoryProposalError('无法确定当前会话，不能提交工作历史提案。')
-    const turn = latestTurnNumber(agentInput)
     const record: WorkHistoryProposalRecord = {
       id: randomUUID(), sessionId, projectKey: context.projectKey,
-      content: normalizeWorkHistoryContent(input.content), ...(turn === undefined ? {} : { turn }), createdAt: this.now(),
+      content: normalizeWorkHistoryContent(input.content), createdAt: this.now(),
     }
     await this.store.hydrate()
     const current = this.store.get()
@@ -229,8 +222,11 @@ export class MemoryProposalService {
           if (editedSentence !== undefined) finalContent = normalizeWorkHistoryContent(editedSentence)
           outcome = finalContent === workHistory.content ? 'accepted' : 'edited'
           const store = this.service.getStore(workHistory.projectKey)
-          if (store.getWorkHistory(workHistory.id) === undefined) {
-            store.writeWorkHistory({ id: workHistory.id, content: finalContent, sourceSessionId: workHistory.sessionId, ...(workHistory.turn === undefined ? {} : { turn: workHistory.turn }) })
+          if (store.get(workHistory.id) === undefined) {
+            store.write({
+              id: workHistory.id, kind: 'note', title: workHistoryMemoryTitle(finalContent), summary: finalContent.slice(0, 160),
+              content: finalContent, tags: [WORK_HISTORY_TAG], sourceSessionId: workHistory.sessionId,
+            })
           }
         }
         feedback = { id: randomUUID(), sessionId: workHistory.sessionId, text: workHistoryFeedbackText(outcome, finalContent, workHistory.content), createdAt: this.now() }
