@@ -24,6 +24,9 @@ importers:
       '@deepseek-ai/dsh-client-locale':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
+      '@deepseek-ai/dsh-client-ui-chat':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
       '@deepseek-ai/dsh-client-ui-conversation':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
@@ -49,6 +52,9 @@ importers:
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
       '@deepseek-ai/dsh-client-ui-slots':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
+      '@deepseek-ai/dsh-client-ui-tool':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
       '@deepseek-ai/dsh-error':
@@ -259,6 +265,11 @@ packages:
     peerDependencies:
       '@deepseek-ai/cordis': ~4.2.1
 
+  '@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4':
+    resolution: {integrity: sha512-IEJ8zadxBnRucFwzVX0lbb0ET5SvNmS/ZnrDKOVlxcqKzR//WgI9AoZB3q0epNqGOgImQspWicyMlb7V82tuoQ==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.2.1
+
   '@deepseek-ai/dsh-client-ui-conversation@0.3.0-rc.4':
     resolution: {integrity: sha512-ioeslUNMnaKn11gzs2BeOJ6dgpJAL/u3nokV9+FpzUG5dcFBEV6jvC5Z1m9VX0k+mQ1kCn5/2o2K3EvpNBmcyw==}
     peerDependencies:
@@ -301,6 +312,11 @@ packages:
 
   '@deepseek-ai/dsh-client-ui-slots@0.3.0-rc.4':
     resolution: {integrity: sha512-NjJmId0TbdIcs0SPhpPxm7m9mPzqp3A3QXpjDLzXJYZ5lDiUBQGihJBHD2K/PHUaRQwbirHNHH3o28NdP/87Ug==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.2.1
+
+  '@deepseek-ai/dsh-client-ui-tool@0.3.0-rc.4':
+    resolution: {integrity: sha512-44YMGnEDHptKBTpKpONrSeo96EiObdQDvEROu1e2/4Nz0TqlUbiv1/4gI7rb87JXCVU7taIv5qm9wCX/o1/5iw==}
     peerDependencies:
       '@deepseek-ai/cordis': ~4.2.1
 
@@ -1670,6 +1686,11 @@ snapshots:
       '@deepseek-ai/cordis': 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)
       '@deepseek-ai/schemastery': 3.20.1
 
+  '@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)
+      '@deepseek-ai/schemastery': 3.20.1
+
   '@deepseek-ai/dsh-client-ui-conversation@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)':
     dependencies:
       '@deepseek-ai/cordis': 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)
@@ -1711,6 +1732,10 @@ snapshots:
       '@deepseek-ai/schemastery': 3.20.1
 
   '@deepseek-ai/dsh-client-ui-slots@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)
+
+  '@deepseek-ai/dsh-client-ui-tool@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)':
     dependencies:
       '@deepseek-ai/cordis': 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)
 

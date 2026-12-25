@@ -64,6 +64,21 @@ export const zh = {
   vectorHint: '按向量相似度查找相近的记忆',
   fulltextHint: '按关键词匹配标题、摘要、正文和标签',
   listHint: '按更新时间排列',
+  toolTitleMemory: '记忆',
+  toolTitleWrite: '写入记忆',
+  toolTitleRead: '读取记忆',
+  toolTitleUpdate: '更新记忆',
+  toolTitleDelete: '删除记忆',
+  toolTitleList: '查看记忆',
+  toolTitleSearch: '搜索记忆',
+  toolTitleVectorSearch: '搜索相关记忆',
+  toolStatePreparing: '准备中',
+  toolStateRunning: '运行中',
+  toolStateFailed: '失败',
+  toolStateStopped: '已停止',
+  toolInput: '输入',
+  toolOutput: '输出',
+  toolInspect: '检查',
 }
 
 export type MemoryLocaleKey = keyof typeof zh
@@ -85,6 +100,11 @@ export const en: Record<MemoryLocaleKey, string> = {
   untitled: 'Untitled memory', actionFailed: 'Action failed: {message}', loadingRecords: 'Loading memories…', retry: 'Retry',
   tagLabel: 'Tags: {tags}', vectorHint: 'Find similar memories by vector similarity', fulltextHint: 'Match title, summary, content and tags by keyword',
   listHint: 'Ordered by update time',
+  toolTitleMemory: 'Memory', toolTitleWrite: 'Write memory', toolTitleRead: 'Read memory',
+  toolTitleUpdate: 'Update memory', toolTitleDelete: 'Delete memory', toolTitleList: 'List memories',
+  toolTitleSearch: 'Search memories', toolTitleVectorSearch: 'Search related memories',
+  toolStatePreparing: 'Preparing', toolStateRunning: 'Running', toolStateFailed: 'Failed', toolStateStopped: 'Stopped',
+  toolInput: 'Input', toolOutput: 'Output', toolInspect: 'Inspect',
 }
 
 export const dictionaries = { zh, en }

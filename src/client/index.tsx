@@ -28,6 +28,7 @@ import { createPluginUpdater, installPluginUpdateNotifications, type PluginManag
 import { installSessionNotifications, type SessionNotificationSources } from './notifications/session-notifications.ts'
 import { decideMemoryProposal, dismissMemoryProposal, installMemoryProposalNotifications } from './memory/proposal-notifications.ts'
 import { dictionaries as memoryDicts, NS_MEMORY, type MemoryLocaleKey } from './memory/locales.ts'
+import { MEMORY_TOOL_VIEW_NAMES, MemoryToolRow } from './memory/MemoryToolRow.tsx'
 import { PACKAGE_ID } from '../compat.ts'
 import {
   TOOLBOX_ENTRY_ID,
@@ -173,4 +174,10 @@ export function apply(ctx: ClientContext): void {
       }, NotificationBell)
     } catch { return () => {} }
   })
+
+  for (const key of MEMORY_TOOL_VIEW_NAMES) {
+    ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+      name: 'tool.call.toolview', key, locale: NS_MEMORY,
+    }, MemoryToolRow))
+  }
 }
