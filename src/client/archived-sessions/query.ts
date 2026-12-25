@@ -1,5 +1,6 @@
 import {
   ARCHIVED_SESSIONS_PATH,
+  type ArchivedSessionDto,
   type ArchivedSessionsPageDto,
   type ArchivedSessionsQueryDto,
 } from '../../shared/archived-sessions.ts'
@@ -49,4 +50,26 @@ export function removeArchivedSessionsFromPage(
   const totalArchived = Math.max(0, page.totalArchived - removed)
   const pageCount = Math.max(1, Math.ceil(total / page.pageSize))
   return { ...page, items, total, totalArchived, pageCount, page: Math.min(page.page, pageCount) }
+}
+export interface ArchivedSessionsGroup {
+  readonly key: string
+  readonly title: string | null
+  readonly items: readonly ArchivedSessionDto[]
+}
+
+/** 按工作区分组，保留服务端给出的顺序；同组内不再重复工作区名称。 */
+export function groupArchivedSessionsByWorkspace(items: readonly ArchivedSessionDto[]): ArchivedSessionsGroup[] {
+  const groupList: ArchivedSessionsGroup[] = []
+  const groupByKey = new Map<string, { key: string; title: string | null; items: ArchivedSessionDto[] }>()
+  for (const item of items) {
+    const key = item.workspaceId ?? '__none__'
+    let group = groupByKey.get(key)
+    if (group === undefined) {
+      group = { key, title: item.workspaceTitle, items: [] }
+      groupByKey.set(key, group)
+      groupList.push(group)
+    }
+    group.items.push(item)
+  }
+  return groupList
 }

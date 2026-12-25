@@ -33,7 +33,7 @@ export function toggleQuestionOption(question: NotificationBubbleQuestionItem, s
 
 export function questionReplyDraft(question: NotificationBubbleQuestionItem, selected: readonly string[], reply: string): QuestionReplyDraft {
   const text = reply.trim()
-  if (question.multiSelect !== true && text !== '') return { selected: [], custom: text }
+  if (question.multiSelect !== true && text !== '' && question.draft === undefined) return { selected: [], custom: text }
   return { selected: [...selected], ...(text === '' ? {} : { custom: text }) }
 }
 

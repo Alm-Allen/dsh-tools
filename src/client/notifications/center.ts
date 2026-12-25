@@ -23,6 +23,7 @@ export interface NotificationBubbleQuestionItem {
   readonly id: string
   readonly question: string
   readonly detail?: string
+  readonly draft?: string
   readonly header?: string
   readonly options?: readonly NotificationBubbleQuestionOption[]
   readonly multiSelect?: boolean
@@ -148,6 +149,7 @@ function isNotificationBubble(value: unknown): value is NotificationBubble {
     if (typeof item !== 'object' || item === null) return false
     const questionItem = item as Record<string, unknown>
     return typeof questionItem.id === 'string' && typeof questionItem.question === 'string'
+      && (questionItem.draft === undefined || typeof questionItem.draft === 'string')
   })
 }
 

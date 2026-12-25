@@ -1,0 +1,27 @@
+import type { MemoryKindDto, MemoryRecordDto } from '../../shared/memory-contracts.ts'
+
+export const MEMORY_KIND_ORDER: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note']
+
+export interface MemoryRecordGroup {
+  readonly kind: MemoryKindDto
+  readonly records: readonly MemoryRecordDto[]
+}
+
+export function groupMemoryRecordsByKind(records: readonly MemoryRecordDto[]): MemoryRecordGroup[] {
+  const grouped = new Map<MemoryKindDto, MemoryRecordDto[]>()
+  for (const record of records) {
+    const bucket = grouped.get(record.kind) ?? []
+    bucket.push(record)
+    grouped.set(record.kind, bucket)
+  }
+  const groups: MemoryRecordGroup[] = []
+  for (const kind of MEMORY_KIND_ORDER) {
+    const bucket = grouped.get(kind)
+    if (bucket !== undefined && bucket.length > 0) groups.push({ kind, records: bucket })
+  }
+  return groups
+}
+
+export function splitMemoryTags(value: string): string[] {
+  return [...new Set(value.split(/[,，\n]/).map(tag => tag.trim()).filter(Boolean))]
+}

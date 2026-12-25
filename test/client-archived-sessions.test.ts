@@ -4,6 +4,7 @@ import { EMPTY_ARCHIVED_SESSIONS_QUERY, type ArchivedSessionsPageDto } from '../
 import {
   ARCHIVED_SESSIONS_SEARCH_DEBOUNCE_MS,
   buildArchivedSessionsUrl,
+  groupArchivedSessionsByWorkspace,
   removeArchivedSessionsFromPage,
   scheduleArchivedSessionsSearch,
 } from '../src/client/archived-sessions/query.ts'
@@ -21,6 +22,16 @@ describe('archived sessions client query', () => {
     expect(buildArchivedSessionsUrl(EMPTY_ARCHIVED_SESSIONS_QUERY)).toBe('/api/dsh-tools/archived-sessions?page=1&pageSize=20&sort=updated-desc')
   })
 
+})
+
+describe('归档管理页分组', () => {
+  it('按工作区聚合当前页，并保留原顺序', () => {
+    const row = (sessionId: string, workspaceId: string | null, workspaceTitle: string | null) => ({ sessionId, name: sessionId, workspaceId, workspaceTitle, cwd: null, createdAt: null, updatedAt: null, available: true })
+    const groups = groupArchivedSessionsByWorkspace([row('a', 'w1', 'One'), row('b', null, null), row('c', 'w1', 'One')])
+    expect(groups.map(group => [group.key, group.title, group.items.map(item => item.sessionId)])).toEqual([
+      ['w1', 'One', ['a', 'c']], ['__none__', null, ['b']],
+    ])
+  })
 })
 
 describe('归档会话预览', () => {

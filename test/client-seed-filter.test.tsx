@@ -22,6 +22,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 
 import { matchingGroups, OptimizerEffortRow, SeedModelFilterSettings, seedModelGroups } from '../src/client/seed/SeedModelFilterSettings.tsx'
 import { zh } from '../src/client/seed/locales.ts'
+import { OPTIMIZER_FIELD } from '../src/shared/prompt-optimizer.ts'
 
 describe('seed model filter page', () => {
   it('精简思考去掉 GPT 和空分组，保留优化器使用的完整目录', () => {
@@ -56,6 +57,15 @@ describe('seed model filter page', () => {
     expect(page).toContain('重置默认开启精简思考')
     expect(page).not.toContain('重置默认开启顾问')
     expect(page.indexOf('生效模型范围')).toBeLessThan(page.indexOf('默认开启顾问'))
+  })
+
+  it('提示词优化模型被显式覆盖时显示已覆盖标签', () => {
+    const configForm = {
+      getSnapshot: () => ({ status: 'ready' as const, writable: true, user: { [OPTIMIZER_FIELD]: { provider: 'writer', model: 'shared' } } }),
+      subscribe: () => () => {}, set: vi.fn(), unset: vi.fn(),
+    }
+    const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
+    expect(page.match(/已覆盖/g)).toHaveLength(1)
   })
 
   it('自动压缩默认关闭，读取已保存的开关并通过工具箱表单写回', () => {

@@ -26,6 +26,9 @@ import { advisorSelectionFromConfig, registerAdvisorSettingsRoute } from './sett
 
 export function describeAdvisorResult(result: AdvisorResult): string {
   const route = result.advisor === undefined ? '' : `\n顾问：${result.advisor.provider}/${result.advisor.model}`
+  if (result.status === 'started') {
+    return `${result.detail ?? '顾问咨询已启动，当前回合已结束，等待顾问结算消息后再继续。'}（activation ${result.activationId ?? ''}）${route}`
+  }
   if (result.status === 'disabled' || result.status === 'unconfigured' || result.status === 'unavailable'
     || result.status === 'cancelled') {
     return `${result.detail ?? `顾问状态：${result.status}`}${route}`
@@ -304,6 +307,7 @@ export class AdvisorService {
   private readonly llm: AdvisorLlm
   private readonly languageOf: () => ProgressUpdateLanguage
   private readonly subagent: AdvisorSubagentExecutor | undefined
+  private readonly startingSessions = new Set<string>()
 
   constructor(
     selections: AdvisorSelectionStore,
@@ -368,6 +372,108 @@ export class AdvisorService {
     }
     if (!isMainAgent(agent)) return { status: 'unavailable', advice: '', detail: '只有主代理可以咨询顾问。' }
     return await this.withConsultationLock(sessionId, () => this.consultSession(args, agentInput, signal))
+  }
+
+  /**
+   * Start one advisor activation and return at inbox acceptance. The runtime
+   * delivers the result later as a parent settlement message.
+   */
+  async startConsultation(args: { question: string; focus?: string; evidence?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
+    const agent = agentInput as AdvisorAgent | undefined
+    const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
+    if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
+      return { status: 'unavailable', advice: '', detail: '顾问需要处于活动状态的智能体会话。' }
+    }
+    if (!isMainAgent(agent)) return { status: 'unavailable', advice: '', detail: '只有主代理可以咨询顾问。' }
+    if (this.startingSessions.has(sessionId)) {
+      return { status: 'unavailable', advice: '', detail: '顾问咨询已在进行中，请等待顾问结算消息。' }
+    }
+    return await this.withConsultationLock(sessionId, () => this.startConsultationSession(args, agentInput, signal))
+  }
+
+  private async startConsultationSession(args: { question: string; focus?: string; evidence?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
+    const agent = agentInput as AdvisorAgent | undefined
+    const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
+    const session = agent?.session
+    if (agent === undefined || session === undefined) return { status: 'unavailable', advice: '', detail: '顾问需要处于活动状态的智能体会话。' }
+    if (this.startingSessions.has(sessionId)) {
+      return { status: 'unavailable', advice: '', detail: '顾问咨询已在进行中，请等待顾问结算消息。' }
+    }
+    const main = mainRouteOf(agent)
+    const mainModel = main?.model ?? selectedMainModelOf(agent) ?? null
+    const preparation = await this.prepare(args, session, sessionId, mainModel, signal)
+    if ('result' in preparation) return preparation.result
+    const { route, messages, info, question, timeoutMs, language, focusKind } = preparation.prepared
+    const subagent = this.subagent?.runtime() === undefined ? undefined : this.subagent
+    if (subagent === undefined) {
+      return await this.consultSession(args, agentInput, signal)
+    }
+    this.startingSessions.add(sessionId)
+    const active = this.selections.beginConsultation(sessionId, {
+      id: randomUUID(), startedAt: Date.now(), question: args.question,
+      ...(focusKind === 'other' ? {} : { focus: focusKind }),
+    })
+    let recorded = false
+    const record = async (value: AdvisorResult): Promise<AdvisorResult> => {
+      if (recorded) return value
+      recorded = true
+      this.startingSessions.delete(sessionId)
+      const final = value.advisor !== undefined && isSameAdvisorModel(mainModel, value.advisor.model)
+        ? { ...value, detail: value.detail === undefined
+          ? '顾问与主模型是同一个模型，因此只会增加成本，无法提供独立视角。'
+          : `${value.detail}\n顾问与主模型是同一个模型，因此只会增加成本，无法提供独立视角。` }
+        : value
+      await this.selections.finishConsultation(sessionId, {
+        id: active.id, startedAt: active.startedAt, finishedAt: Date.now(),
+        status: final.status, question: args.question,
+        ...(active.focus === undefined ? {} : { focus: active.focus }),
+        advice: final.advice,
+        ...(final.detail === undefined ? {} : { detail: final.detail }),
+        ...(final.advisor === undefined ? { advisor: route } : { advisor: final.advisor }),
+        ...(final.usage === undefined ? {} : { usage: final.usage }),
+      }).catch(() => undefined)
+      return final
+    }
+    const project: AdvisorSubagentInput['project'] = async (abort, child) => {
+      const checkpoint = child?.checkpoint
+      const transcript = projectAdvisorTranscript(child ? withoutAdvisorSettlementMessages(messages, child.id) : messages, {
+        includeImages: info?.inputModalities?.includes('image') ?? true,
+        alreadyInjectedMessageIds: checkpoint?.messageIds, alreadyInjectedToolCallIds: checkpoint?.toolCallIds,
+      })
+      let historyTokens = 0
+      try {
+        if (checkpoint) await omitCoveredCheckpoints(transcript, checkpoint.messageIds, session)
+        if (info?.context && child?.historyTokens) historyTokens = await child.historyTokens()
+        abort.throwIfAborted()
+      } catch {
+        throw new AdvisorContextError('无法确认顾问上下文，请重试。')
+      }
+      const requestHeader = session.requestHeader?.()
+      const replay: MainSummaryReplay = {
+        messages: [...messages],
+        ...(requestHeader?.tools === undefined ? {} : { tools: [...requestHeader.tools] }),
+        ...(session.toolHistory === undefined ? {} : { toolHistory: session.toolHistory() }),
+      }
+      return prepareAdvisorDelivery(transcript, {
+        llm: this.llm, main, route, info, question, historyTokens, signal: abort,
+        replay,
+      })
+    }
+    let started
+    try {
+      started = await subagent.start(agent, sessionId, { question, focusKind, language, route, timeoutMs, project }, signal)
+    } catch (error) {
+      return await record({ status: signal.aborted ? 'cancelled' : 'unavailable', advice: '', advisor: route,
+        detail: signal.aborted ? '顾问咨询已取消。' : error instanceof Error ? error.message : String(error) })
+    }
+    if (started.kind === 'unavailable') return await record(started.result)
+    void started.completion.then(record).catch(async (error: unknown) => {
+      await record({ status: 'unavailable', advice: '', advisor: route, detail: error instanceof Error ? error.message : String(error) })
+    })
+    return {
+      status: 'started', advice: '', advisor: route, activationId: started.childId,
+      detail: 'Advisor consultation started in a separate session. This turn ends now. Do not continue, call tools, or answer the user until the advisor settlement message arrives; then treat its advice as the advisor result.',
+    }
   }
 
   private async consultSession(args: { question: string; focus?: string; evidence?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
@@ -461,18 +567,6 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   }), statePath, () => firstAvailableAdvisorRoute(ctx.llm))
   const contextInjections = new AdvisorInjectionStore(`${store.filePath}.advisor-context.json`)
   const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config), new AdvisorSubagentExecutor(ctx, contextInjections))
-  // sendMessage() cold-resumes an idle child with DSH's default parent delivery.
-  // Its automatic subagent-settled notice duplicates the advice we already returned,
-  // so drop only notices from this conversation's advisor before the step admits them.
-  const disposeAdvisorSettlementFilter = ctx.on('agent/pre-step', async (payload, next) => {
-    const decision = await next()
-    if (decision.kind !== 'enter') return decision
-    if (!decision.messages.some((message) => advisorSettlementChildIdOf(message) !== undefined)) return decision
-    const childId = (await contextInjections.state(advisorIdentityOf(payload.agent).id))?.childId
-    if (childId === undefined) return decision
-    const messages = withoutAdvisorSettlementMessages(decision.messages, childId)
-    return messages.length === decision.messages.length ? decision : { ...decision, messages }
-  })
   const visibility = createAdvisorVisibility(store, () => advisorSelectionFromConfig(config))
   const unmasked = new Map<string, AdvisorAgent>()
   // Tool registries already apply scoped restrictions before they expose a definition,
@@ -500,7 +594,11 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     output: ADVISOR_OUTPUT, timeoutMs: ADVISOR_TOOL_TIMEOUT_MS, host: 'independent', isConcurrencySafe: () => false,
     presentCall: (args) => ({ card: 'generic' as const, kind: 'other' as const, title: 'Consult advisor', rawInput: args }),
     presentResult: (_args, result) => ({ card: 'generic' as const, title: 'Advisor review', content: result.content }),
-    execute: async (args, exec): Promise<JsonValue> => await service.consult(args, exec.agent, exec.signal) as unknown as JsonValue,
+    execute: async (args, exec): Promise<JsonValue> => {
+      const result = await service.startConsultation(args, exec.agent, exec.signal)
+      if (result.status === 'started') exec.concludeTurn()
+      return result as unknown as JsonValue
+    },
   })
   setToolVisibility(tool, isVisible)
   const disposeTool = ctx.tools.register(tool)
@@ -720,7 +818,6 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     disposeRoute()
     disposeCreated()
     disposeDisposed()
-    disposeAdvisorSettlementFilter()
     disposeAdvisorSdkFilter()
     disposeAdvisorAssemblyFilter()
     for (const active of masked.values()) active.release()

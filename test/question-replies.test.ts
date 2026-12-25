@@ -45,6 +45,12 @@ describe('other-session question replies', () => {
     expect(questionReplyDraft(multi, ['要'], '补充')).toEqual({ selected: ['要'], custom: '补充' })
   })
 
+  it('预填草稿的问题保留已选选项和编辑文本', () => {
+    const draftQuestion = { ...question, draft: '用户更喜欢深色主题。' }
+    expect(questionReplyDraft(draftQuestion, ['要'], '用户更喜欢深色主题。')).toEqual({ selected: ['要'], custom: '用户更喜欢深色主题。' })
+    expect(questionReplyDraft(draftQuestion, [], '用户更喜欢浅色主题。')).toEqual({ selected: [], custom: '用户更喜欢浅色主题。' })
+  })
+
   it('把选项选择与文本组成结构化答案批次并交给待回答对象', async () => {
     expect(buildQuestionReply(record.bubble!.question!.questions, [
       { selected: ['要'], custom: '' }, { selected: [] },

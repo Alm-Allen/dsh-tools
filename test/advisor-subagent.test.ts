@@ -622,3 +622,41 @@ describe('advisor subagent execution', () => {
     expect(text).toContain('OTHER-SUBAGENT-SETTLED')
   })
 })
+
+describe('async advisor activation', () => {
+  it('returns an activation id before the advisor settles and records the settlement later', async () => {
+    const { service, host, store, agent } = await makeService('async-start')
+    let resolveResult!: (value: { output: Array<{ type: 'text'; text: string }>; stopReason: string }) => void
+    host.runtime.startActivation = async (spec) => {
+      host.starts.push(spec)
+      const childId = String(spec['childId'])
+      host.children.push({ kind: 'child', id: childId, parentId: 'session-a', depth: 1, name: 'advisor', label: '顾问', mode: 'continuable', activity: 'active' })
+      return { childId, name: 'advisor', result: new Promise(resolve => { resolveResult = resolve }) }
+    }
+    const started = await service.startConsultation({ question: 'Check completeness' }, agent, new AbortController().signal)
+    expect(started).toMatchObject({ status: 'started', advice: '' })
+    expect(started.activationId).toBe(String(host.starts[0]!['childId']))
+    expect(host.starts[0]).toMatchObject({ delivery: 'parent' })
+    expect((await store.state('session-a')).activeConsultation?.question).toBe('Check completeness')
+    expect((await store.state('session-a')).consultations).toEqual([])
+
+    resolveResult({ output: [{ type: 'text', text: 'The settlement advice.' }], stopReason: 'completed' })
+    await vi.waitFor(async () => {
+      const state = await store.state('session-a')
+      expect(state.activeConsultation).toBeNull()
+      expect(state.consultations[0]).toMatchObject({ status: 'ok', advice: 'The settlement advice.' })
+    })
+  })
+
+  it('reuses the existing advisor through parent-delivered settlement without waiting', async () => {
+    const { service, host, agent } = await makeService('async-reuse')
+    host.children.push({ kind: 'child', id: 'existing-advisor', parentId: 'session-a', depth: 1, name: 'advisor', label: '顾问', mode: 'continuable', activity: 'inactive' })
+    const started = await service.startConsultation({ question: 'Second review' }, agent, new AbortController().signal)
+    expect(started).toMatchObject({ status: 'started', activationId: 'existing-advisor' })
+    expect(host.starts).toHaveLength(0)
+    expect(host.sent).toHaveLength(1)
+    await vi.waitFor(async () => {
+      expect((await service.selections.state('session-a')).consultations[0]).toMatchObject({ status: 'ok', advice: 'Consider the empty-input case.' })
+    })
+  })
+})

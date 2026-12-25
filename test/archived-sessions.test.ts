@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream'
+import { symbols } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
@@ -6,6 +7,7 @@ import type { SessionRecord, SessionTitleObservationResult } from '@deepseek-ai/
 import {
   ArchivedSessionsCache,
   ArchivedSessionsQueryError,
+  findAgentLifecycleDisposer,
   mutateArchivedSessions,
   normalizeArchivedSessionIds,
   pageArchivedSessions,
@@ -400,5 +402,34 @@ describe('archived sessions mutation', () => {
     expect(workspace.detachSession).toHaveBeenCalledWith('a')
     expect(notifySessionRemoved.mock.calls).toEqual([['a']])
     expect(notifySessionRemoved.mock.invocationCallOrder[0]).toBeLessThan(registry.unarchiveSession.mock.invocationCallOrder[0])
+  })
+
+  it('releases a loaded archived session through its agent lifecycle before deleting', async () => {
+    const archivedSessionIds = ['d']
+    const registry = {
+      archivedSessionIds, list: () => [], unarchiveSession: vi.fn(async () => undefined),
+    } satisfies ArchivedSessionsRegistryLike
+    let live = true
+    const reservation = { delete: vi.fn(async () => undefined), release: vi.fn(async () => undefined) }
+    const reserveDeletion = vi.fn(async () => reservation)
+    const releaseSession = vi.fn(async () => { live = false })
+    const result = await mutateArchivedSessions({
+      workspaceRegistry: registry,
+      sessionPersistence: { capabilities: () => ({ delete: true }), reserveDeletion },
+      sessions: { get: () => live ? { id: SessionId('d') } as Session : undefined },
+      releaseSession,
+    }, 'delete', ['d'])
+    expect(result).toMatchObject({ succeeded: 1, failed: 0 })
+    expect(releaseSession).toHaveBeenCalledWith('d')
+    expect(reserveDeletion).toHaveBeenCalledWith('d')
+    expect(reservation.delete).toHaveBeenCalledTimes(1)
+  })
+
+  it('finds the exact agent-loop lifecycle effect among owner fiber disposables', () => {
+    const lifecycle = Object.assign(() => undefined, { [symbols.effect]: { label: 'agentLoop.lifecycle(s1)' } })
+    const unrelated = Object.assign(() => undefined, { [symbols.effect]: { label: 'agentLoop.lifecycle(s2)' } })
+    const agent = { ctx: { fiber: { parent: { fiber: { _disposables: [unrelated, lifecycle] } } } } }
+    expect(findAgentLifecycleDisposer(agent, 's1')).toBe(lifecycle)
+    expect(findAgentLifecycleDisposer(agent, 'missing')).toBeUndefined()
   })
 })

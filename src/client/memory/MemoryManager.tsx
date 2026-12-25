@@ -1,0 +1,319 @@
+import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react'
+import {
+  Button, IconChevronDownOutlineRegular, IconSearchOutlineRegular, Input, Menu, Modal, SegmentedControl, Tag,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import type {
+  MemoryKindDto, MemoryManagementListDto, MemoryManagementMutation, MemoryRecordDto, MemoryProjectSummaryDto, MemorySearchMode,
+} from '../../shared/memory-contracts.ts'
+import { loadMemoryManagement, loadMemoryProjects, mutateMemory } from './management-api.ts'
+import type { MemoryLocaleKey } from './locales.ts'
+import { groupMemoryRecordsByKind, splitMemoryTags } from './view-model.ts'
+
+type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => string
+
+export interface MemoryManagerProps { readonly t: Translate }
+
+interface EditDraft {
+  readonly id: string
+  readonly kind: MemoryKindDto
+  readonly title: string
+  readonly summary: string
+  readonly content: string
+  readonly tags: string
+}
+
+const pageStyle: CSSProperties = { color: 'var(--dsw-alias-label-primary)', display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0, width: '100%' }
+const headingStyle: CSSProperties = { alignItems: 'flex-start', display: 'flex', flexDirection: 'column', gap: 4 }
+const titleStyle: CSSProperties = { fontSize: 20, fontWeight: 600, letterSpacing: '-0.01em', lineHeight: '28px', margin: 0 }
+const descriptionStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 13, lineHeight: '20px', margin: 0 }
+const panelStyle: CSSProperties = { background: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2))', border: '0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2))', borderRadius: 'var(--dsw-radius-xl)', boxSizing: 'border-box', minWidth: 0, overflow: 'hidden' }
+const panelHeadStyle: CSSProperties = { alignItems: 'center', borderBottom: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexWrap: 'wrap', gap: '4px 8px', minHeight: 44, padding: '6px 10px 8px' }
+const countStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', flex: 'none', fontSize: 11, fontVariantNumeric: 'tabular-nums', lineHeight: '16px', whiteSpace: 'nowrap' }
+const searchBoxStyle: CSSProperties = { alignItems: 'center', display: 'flex', flex: '1 1 180px', gap: 6, minWidth: 0 }
+const searchInputStyle: CSSProperties = { width: '100%' }
+const toolbarStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: '4px 8px', padding: '8px 12px', borderTop: '0.5px solid var(--dsw-alias-border-l2)' }
+const spacerStyle: CSSProperties = { flex: 1 }
+const metaStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '18px', margin: 0 }
+const errorStyle: CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, lineHeight: '18px', margin: 0 }
+const noticeStyle: CSSProperties = { background: 'var(--dsw-alias-bg-module-platform)', borderRadius: 'var(--dsw-radius-md)', color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', margin: 0, padding: '8px 12px' }
+const listStyle: CSSProperties = { display: 'flex', flexDirection: 'column', listStyle: 'none', margin: 0, padding: 0 }
+const groupStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }
+const groupHeadStyle: CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, minHeight: 26, padding: '5px 12px 1px' }
+const groupLabelStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, fontWeight: 500, lineHeight: '16px' }
+const groupCountStyle: CSSProperties = { color: 'var(--dsw-alias-label-caption)', fontSize: 11, fontVariantNumeric: 'tabular-nums', lineHeight: '16px' }
+const recordStyle: CSSProperties = { borderBottom: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexDirection: 'column', gap: 5, padding: '9px 12px' }
+const recordHeadStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }
+const recordTitleStyle: CSSProperties = { background: 'transparent', border: 0, color: 'var(--dsw-alias-label-primary)', cursor: 'pointer', flex: '1 1 200px', font: 'inherit', fontSize: 13, fontWeight: 500, lineHeight: '18px', padding: 0, textAlign: 'left' }
+const recordSummaryStyle: CSSProperties = { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', margin: 0, whiteSpace: 'pre-wrap' }
+const recordContentStyle: CSSProperties = { background: 'var(--dsw-alias-bg-module-platform)', borderRadius: 'var(--dsw-radius-md)', color: 'var(--dsw-alias-label-primary)', fontSize: 12, lineHeight: '18px', margin: '2px 0 0', padding: '8px 10px', whiteSpace: 'pre-wrap' }
+const recordActionsStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 2 }
+const recordTimeStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, lineHeight: '16px' }
+const tagListStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 4 }
+const fieldStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4 }
+const fieldLabelStyle: CSSProperties = { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px' }
+const textAreaStyle: CSSProperties = { background: 'transparent', border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)', boxSizing: 'border-box', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, lineHeight: '20px', minHeight: 120, padding: 8, resize: 'vertical', width: '100%' }
+const emptyStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexDirection: 'column', gap: 4, padding: '32px 12px', textAlign: 'center' }
+
+const formatTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format
+
+function errorText(error: unknown): string {
+  if (error instanceof Error && error.message !== '') return error.message
+  return String(error)
+}
+
+function projectDisplayName(t: Translate, project: MemoryProjectSummaryDto): string {
+  return project.rootPath ?? t('unknownProject') + ' (' + project.projectKey.slice(0, 8) + ')'
+}
+
+function searchModeHint(t: Translate, query: string, mode: MemorySearchMode): string {
+  if (query === '') return t('listHint')
+  return mode === 'fulltext' ? t('fulltextHint') : t('vectorHint')
+}
+
+const KIND_LABEL_KEYS: Record<MemoryKindDto, MemoryLocaleKey> = {
+  fact: 'kindFact', decision: 'kindDecision', preference: 'kindPreference', reference: 'kindReference', note: 'kindNote',
+}
+
+export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
+  const searchModeId = useId()
+  const [projects, setProjects] = useState<readonly MemoryProjectSummaryDto[] | null>(null)
+  const [projectsError, setProjectsError] = useState<string | null>(null)
+  const [projectKey, setProjectKey] = useState('')
+  const [projectsToken, setProjectsToken] = useState(0)
+  const [searchText, setSearchText] = useState('')
+  const [query, setQuery] = useState('')
+  const [searchMode, setSearchMode] = useState<MemorySearchMode>('fulltext')
+  const [kind, setKind] = useState<MemoryKindDto | ''>('')
+  const [snapshot, setSnapshot] = useState<MemoryManagementListDto | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadToken, setReloadToken] = useState(0)
+  const [openMenu, setOpenMenu] = useState<'project' | 'kind' | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<EditDraft | null>(null)
+  const [editError, setEditError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<MemoryRecordDto | null>(null)
+  const [confirmClear, setConfirmClear] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setProjectsError(null)
+    void loadMemoryProjects(controller.signal).then(value => {
+      if (controller.signal.aborted) return
+      setProjects(value)
+      setProjectKey(current => value.some(project => project.projectKey === current) ? current : (value[0]?.projectKey ?? ''))
+    }, (error: unknown) => {
+      if (!controller.signal.aborted) setProjectsError(errorText(error))
+    })
+    return () => { controller.abort() }
+  }, [projectsToken])
+
+  useEffect(() => {
+    if (projectKey === '') { setSnapshot(null); return }
+    const controller = new AbortController()
+    setLoading(true)
+    setLoadError(null)
+    const effectiveMode: MemorySearchMode = query === '' ? 'list' : searchMode
+    void loadMemoryManagement({
+      projectKey,
+      ...(query === '' ? {} : { query }),
+      mode: effectiveMode,
+      ...(kind === '' ? {} : { kind }),
+    }, controller.signal).then(value => {
+      if (!controller.signal.aborted) setSnapshot(value)
+    }, (error: unknown) => {
+      if (!controller.signal.aborted) setLoadError(errorText(error))
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false)
+    })
+    return () => { controller.abort() }
+  }, [projectKey, query, searchMode, kind, reloadToken])
+
+  const groups = useMemo(() => groupMemoryRecordsByKind(snapshot?.records ?? []), [snapshot])
+  const currentProject = projects?.find(project => project.projectKey === projectKey)
+  const projectLabel = currentProject === undefined ? t('project') : projectDisplayName(t, currentProject)
+  const kindLabel = kind === '' ? t('allKinds') : t(KIND_LABEL_KEYS[kind])
+  const kindItems = [
+    { id: '', label: t('allKinds') },
+    ...(['fact', 'decision', 'preference', 'reference', 'note'] as const).map(value => ({ id: value, label: t(KIND_LABEL_KEYS[value]) })),
+  ]
+  const projectItems = (projects ?? []).map(project => ({ id: project.projectKey, label: projectDisplayName(t, project) + ' · ' + String(project.count) }))
+
+  const submitSearch = (): void => {
+    setQuery(searchText.trim())
+    setExpandedId(null)
+    setNotice(null)
+  }
+
+  const refresh = (): void => { setReloadToken(value => value + 1); setProjectsToken(value => value + 1) }
+
+  const runMutation = async (mutation: MemoryManagementMutation): Promise<boolean> => {
+    if (busy) return false
+    setBusy(true); setNotice(null)
+    try {
+      const value = await mutateMemory(projectKey, mutation)
+      if (value.action === 'delete') setNotice(t('deleted'))
+      else if (value.action === 'clear') setNotice(t('cleared', { count: String(value.cleared ?? 0) }))
+      else if (value.action === 'reindex') setNotice(t('reindexed', { count: String(value.reindexed ?? 0) }))
+      else setNotice(t('saved'))
+      setReloadToken(token => token + 1); setProjectsToken(token => token + 1)
+      return true
+    } catch (error) {
+      setNotice(t('actionFailed', { message: errorText(error) }))
+      return false
+    } finally { setBusy(false) }
+  }
+
+  const openEdit = (record: MemoryRecordDto): void => {
+    setEditError(null)
+    setEditing({ id: record.id, kind: record.kind, title: record.title, summary: record.summary, content: record.content, tags: record.tags.join(', ') })
+  }
+
+  const saveEdit = async (): Promise<void> => {
+    if (editing === null || busy) return
+    setBusy(true); setEditError(null)
+    try {
+      await mutateMemory(projectKey, { action: 'update', id: editing.id, kind: editing.kind, title: editing.title, summary: editing.summary, content: editing.content, tags: splitMemoryTags(editing.tags) })
+      setEditing(null); setNotice(t('saved')); setReloadToken(token => token + 1); setProjectsToken(token => token + 1)
+    } catch (error) { setEditError(errorText(error)) }
+    finally { setBusy(false) }
+  }
+
+  const doDelete = async (): Promise<void> => {
+    const record = confirmDelete
+    setConfirmDelete(null)
+    if (record !== null) await runMutation({ action: 'delete', id: record.id })
+  }
+
+  const doClear = async (): Promise<void> => {
+    setConfirmClear(false)
+    await runMutation({ action: 'clear' })
+  }
+
+  return (
+    <div style={pageStyle} data-memory-manager>
+      <div style={headingStyle}>
+        <h2 style={titleStyle}>{t('title')}</h2>
+        <p style={descriptionStyle}>{t('description')}</p>
+      </div>
+
+      {projects === null && projectsError === null && <p style={metaStyle} role="status">{t('loading')}</p>}
+      {projectsError !== null && <p style={errorStyle} role="alert">{t('loadFailed', { message: projectsError })}</p>}
+      {projectsError !== null && <div><Button variant="outline" size="sm" onClick={refresh}>{t('retry')}</Button></div>}
+      {projects !== null && projects.length === 0 && <div style={emptyStyle} role="status">
+        <strong>{t('noProjects')}</strong><span style={metaStyle}>{t('noProjectsHint')}</span>
+      </div>}
+
+      {projects !== null && projects.length > 0 && <>
+        <div style={panelStyle}>
+          <div style={panelHeadStyle}>
+            <span style={countStyle}>{snapshot === null ? t('loadingRecords') : t('total', { count: String(snapshot.total) })}</span>
+            <div style={searchBoxStyle}>
+              <Input type="search" value={searchText} icon={<IconSearchOutlineRegular size={14} />} style={searchInputStyle}
+                aria-label={t('searchPlaceholder')} placeholder={t('searchPlaceholder')}
+                onChange={event => { setSearchText(event.target.value) }}
+                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submitSearch() } }} />
+            </div>
+            <Button variant="outline" size="sm" disabled={loading || busy} onClick={submitSearch}>{t('search')}</Button>
+            {searchText !== '' && <Button variant="ghost" size="sm" onClick={() => { setSearchText(''); setQuery(''); setExpandedId(null) }}>{t('clearSearch')}</Button>}
+          </div>
+          <div style={toolbarStyle}>
+            <Menu open={openMenu === 'project'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
+              selectedId={projectKey} items={projectItems}
+              onSelect={id => { setProjectKey(id); setQuery(''); setSearchText(''); setExpandedId(null); setOpenMenu(null); setNotice(null) }}
+              anchor={<Button variant="outline" size="sm" aria-label={t('project')} aria-haspopup="menu" aria-expanded={openMenu === 'project'} onClick={() => { setOpenMenu(openMenu === 'project' ? null : 'project') }}>
+                <span>{t('project')}：{projectLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+              </Button>} />
+            <Menu open={openMenu === 'kind'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
+              selectedId={kind} items={kindItems}
+              onSelect={id => { setKind(id as MemoryKindDto | ''); setExpandedId(null); setOpenMenu(null); setNotice(null) }}
+              anchor={<Button variant="outline" size="sm" aria-label={t('fieldKind')} aria-haspopup="menu" aria-expanded={openMenu === 'kind'} onClick={() => { setOpenMenu(openMenu === 'kind' ? null : 'kind') }}>
+                <span>{kindLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+              </Button>} />
+            <SegmentedControl id={searchModeId} label={t('searchMode')} value={searchMode} disabled={loading || busy}
+              options={[{ value: 'fulltext', label: t('modeFulltext') }, { value: 'vector', label: t('modeVector') }]}
+              onChange={value => { setSearchMode(value as MemorySearchMode); setExpandedId(null) }} />
+            <span style={spacerStyle} />
+            <Button variant="ghost" size="sm" disabled={loading || busy} onClick={refresh}>{t('refresh')}</Button>
+            <Button variant="ghost" size="sm" disabled={loading || busy} onClick={() => { void runMutation({ action: 'reindex' }) }}>{t('reindex')}</Button>
+            <Button variant="ghost" size="sm" disabled={loading || busy || snapshot === null || snapshot.total === 0} onClick={() => setConfirmClear(true)}>{t('clearAll')}</Button>
+          </div>
+        </div>
+
+        <p style={metaStyle} role="note">{searchModeHint(t, query, searchMode)}</p>
+
+        {loadError !== null && <p style={errorStyle} role="alert">{t('loadFailed', { message: loadError })}</p>}
+        {notice !== null && <p style={noticeStyle} role="status">{notice}</p>}
+        {loading && snapshot === null && <p style={metaStyle} role="status">{t('loadingRecords')}</p>}
+        {snapshot !== null && snapshot.records.length === 0 && !loading && <div style={emptyStyle} role="status">
+          <strong>{t('noRecords')}</strong><span style={metaStyle}>{t('noRecordsHint')}</span>
+        </div>}
+
+        {snapshot !== null && snapshot.records.length > 0 && <div style={panelStyle}>
+          <div style={listStyle} aria-busy={loading}>
+            {groups.map(group => <section key={group.kind} style={groupStyle}>
+              <div style={groupHeadStyle}>
+                <span style={groupLabelStyle}>{t(KIND_LABEL_KEYS[group.kind])}</span>
+                <span style={groupCountStyle}>{String(group.records.length)}</span>
+              </div>
+              {group.records.map(record => {
+                const expanded = expandedId === record.id
+                return <article key={record.id} style={recordStyle} data-memory-id={record.id}>
+                  <div style={recordHeadStyle}>
+                    <button type="button" style={recordTitleStyle} aria-expanded={expanded} onClick={() => { setExpandedId(expanded ? null : record.id) }}>
+                      {record.title || t('untitled')}
+                    </button>
+                    <Tag tone="neutral">{t(KIND_LABEL_KEYS[record.kind])}</Tag>
+                    <span style={recordTimeStyle}>{t('updatedAt', { time: formatTime(record.updatedAt) })}</span>
+                  </div>
+                  {record.summary !== '' && <p style={recordSummaryStyle}>{record.summary}</p>}
+                  {record.tags.length > 0 && <div style={tagListStyle}>{record.tags.map(tag => <Tag key={tag} tone="neutral">{tag}</Tag>)}</div>}
+                  {expanded && <div style={recordContentStyle}>{record.content}</div>}
+                  {expanded && <span style={recordTimeStyle}>{t('sourceSession')}: {record.sourceSessionId ?? '—'}</span>}
+                  <div style={recordActionsStyle}>
+                    <Button variant="ghost" size="sm" onClick={() => { setExpandedId(expanded ? null : record.id) }}>{expanded ? t('collapse') : t('expand')}</Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => openEdit(record)}>{t('edit')}</Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmDelete(record)}>{t('delete')}</Button>
+                  </div>
+                </article>
+              })}
+            </section>)}
+          </div>
+        </div>}
+      </>}
+
+      <Modal open={editing !== null} onClose={() => { if (!busy) setEditing(null) }} title={t('editTitle')} closeLabel={t('close')}
+        footer={<>
+          <Button variant="outline" size="md" disabled={busy} onClick={() => setEditing(null)}>{t('cancel')}</Button>
+          <Button variant="primary" size="md" disabled={busy} onClick={() => { void saveEdit() }}>{busy ? t('saving') : t('save')}</Button>
+        </>}>
+        {editing !== null && <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldKind')}</label><select value={editing.kind} onChange={event => setEditing({ ...editing, kind: event.target.value as MemoryKindDto })}>
+            {(['fact', 'decision', 'preference', 'reference', 'note'] as const).map(value => <option key={value} value={value}>{t(KIND_LABEL_KEYS[value])}</option>)}
+          </select></div>
+          <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldTitle')}</label><Input value={editing.title} onChange={event => setEditing({ ...editing, title: event.target.value })} /></div>
+          <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldSummary')}</label><Input value={editing.summary} onChange={event => setEditing({ ...editing, summary: event.target.value })} /></div>
+          <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldContent')}</label><textarea style={textAreaStyle} value={editing.content} onChange={event => setEditing({ ...editing, content: event.target.value })} /></div>
+          <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldTags')}</label><Input value={editing.tags} onChange={event => setEditing({ ...editing, tags: event.target.value })} /></div>
+          {editError !== null && <p style={errorStyle} role="alert">{editError}</p>}
+        </div>}
+      </Modal>
+
+      <Modal open={confirmDelete !== null} onClose={() => { if (!busy) setConfirmDelete(null) }} title={t('deleteTitle')}
+        description={confirmDelete === null ? undefined : t('deleteDescription', { name: confirmDelete.title || t('untitled') })} tone="warning" closeLabel={t('close')}
+        footer={<>
+          <Button variant="outline" size="md" disabled={busy} onClick={() => setConfirmDelete(null)}>{t('cancel')}</Button>
+          <Button variant="primary" size="md" disabled={busy} onClick={() => { void doDelete() }}>{t('deleteConfirm')}</Button>
+        </>} />
+
+      <Modal open={confirmClear} onClose={() => { if (!busy) setConfirmClear(false) }} title={t('clearTitle')}
+        description={t('clearDescription', { count: String(snapshot?.total ?? 0) })} tone="warning" closeLabel={t('close')}
+        footer={<>
+          <Button variant="outline" size="md" disabled={busy} onClick={() => setConfirmClear(false)}>{t('cancel')}</Button>
+          <Button variant="primary" size="md" disabled={busy} onClick={() => { void doClear() }}>{t('clearConfirm')}</Button>
+        </>} />
+    </div>
+  )
+}

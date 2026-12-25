@@ -121,13 +121,19 @@ export interface AdvisorSubagentRuntime {
   startActivation(spec: RecordLike): Promise<AdvisorSubagentActivation>
   sendMessage(sender: unknown, targetId: string, content: ContentBlock[], options: { signal: AbortSignal }): Promise<unknown>
   selectModel?(childId: string, selection: AdvisorRoute, authority: { kind: 'ancestor'; agent: unknown }, signal: AbortSignal): Promise<unknown>
+  interrupt?(targetSessionId: string, authority: { kind: 'ancestor'; agent: unknown }): void
 }
 
 export interface AdvisorSubagentActivation {
   childId: string
   name?: string
   result: Promise<AdvisorSubagentResult>
+  dispose?(): Promise<void>
 }
+
+export type AdvisorSubagentStartOutcome =
+  | { kind: 'started'; childId: string; completion: Promise<AdvisorResult> }
+  | { kind: 'unavailable'; result: AdvisorResult }
 
 export interface AdvisorSubagentResult {
   output?: readonly ContentBlock[]
@@ -292,6 +298,114 @@ export class AdvisorSubagentExecutor {
       else signal.addEventListener('abort', onAbort, { once: true })
     })
     return { promise, cancel: () => cleanup() }
+  }
+
+  private monitorCompletion(
+    completion: Promise<AdvisorResult>,
+    cancel: () => void,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<AdvisorResult> {
+    let ended = false
+    const stop = (): void => {
+      if (ended) return
+      ended = true
+      try { cancel() } catch { /* The runtime may already have settled the child. */ }
+    }
+    const timer = setTimeout(stop, timeoutMs)
+    timer.unref?.()
+    signal.addEventListener('abort', stop, { once: true })
+    if (signal.aborted) stop()
+    return completion.then((result) => {
+      ended = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+      return result
+    })
+  }
+
+  private async startExisting(runtime: AdvisorSubagentRuntime, parent: unknown, parentSessionId: string, childId: string, input: AdvisorSubagentInput, signal: AbortSignal): Promise<AdvisorSubagentStartOutcome> {
+    const checkpoint = await this.injectedContext(parentSessionId)
+    const transcript = await input.project(signal, {
+      id: childId, checkpoint: checkpoint?.childId === childId ? checkpoint : undefined,
+      historyTokens: () => this.historyTokens(childId),
+    })
+    const text = renderAdvisorSubagentMessage(input, transcript)
+    const before = this.usage(childId)
+    const waiting = this.waitForEnd(childId, new AbortController().signal)
+    try {
+      await this.withInternalPreset(async () => {
+        if (runtime.selectModel !== undefined) {
+          await runtime.selectModel(childId, input.route, { kind: 'ancestor', agent: parent }, signal)
+        }
+        await runtime.sendMessage(parent, childId, [{ type: 'text', text }], { signal })
+      })
+      await this.rememberInjection(parentSessionId, childId, transcript)
+      const completion = waiting.promise.then((info) => {
+        const usage = subtractUsage(this.usage(childId), before)
+        return this.resultOf(input.route, info['lastAssistantMessage'], info['stopReason'], undefined, usage)
+      }).catch((error: unknown) => unavailable(input.route, error instanceof Error ? error.message : String(error)))
+      return {
+        kind: 'started', childId,
+        completion: this.monitorCompletion(completion, () => runtime.interrupt?.(childId, { kind: 'ancestor', agent: parent }), input.timeoutMs, signal),
+      }
+    } catch (error) {
+      waiting.cancel()
+      if (signal.aborted) return { kind: 'unavailable', result: { status: 'cancelled', advice: '', advisor: input.route, detail: '顾问咨询已取消。' } }
+      return { kind: 'unavailable', result: unavailable(input.route, error instanceof Error ? error.message : String(error)) }
+    }
+  }
+
+  private async startFresh(runtime: AdvisorSubagentRuntime, parent: unknown, parentSessionId: string, input: AdvisorSubagentInput, signal: AbortSignal): Promise<AdvisorSubagentStartOutcome> {
+    const childId = randomUUID()
+    const transcript = await input.project(signal, { id: childId })
+    const text = renderAdvisorSubagentMessage(input, transcript)
+    let activation: AdvisorSubagentActivation
+    try {
+      activation = await this.withInternalPreset(() => runtime.startActivation({
+        provider: 'spawn', parent, agentPreset: ADVISOR_SUBAGENT_PRESET, name: ADVISOR_SUBAGENT_NAME,
+        label: ADVISOR_SUBAGENT_LABEL, prompt: [{ type: 'text', text }], delivery: 'parent',
+        childId, signal,
+        agentOptions: {
+          provider: input.route.provider, model: input.route.model,
+          ...(input.route.reasoningEffort === undefined ? {} : { reasoningEffort: input.route.reasoningEffort }),
+        },
+      }))
+    } catch (error) {
+      if (signal.aborted) return { kind: 'unavailable', result: { status: 'cancelled', advice: '', advisor: input.route, detail: '顾问咨询已取消。' } }
+      return { kind: 'unavailable', result: unavailable(input.route, error instanceof Error ? error.message : String(error)) }
+    }
+    await this.rememberInjection(parentSessionId, childId, transcript)
+    const completion = activation.result.then(
+      result => this.resultOf(input.route, result.output, result.stopReason, result.diagnostic, this.usage(childId)),
+      (error: unknown) => unavailable(input.route, error instanceof Error ? error.message : String(error)),
+    )
+    const cancel = (): void => {
+      if (activation.dispose !== undefined) void activation.dispose().catch(() => undefined)
+      else runtime.interrupt?.(childId, { kind: 'ancestor', agent: parent })
+    }
+    return { kind: 'started', childId, completion: this.monitorCompletion(completion, cancel, input.timeoutMs, signal) }
+  }
+
+  /** Start one advisor activation and return before its result settles. */
+  async start(parent: unknown, parentSessionId: string, input: AdvisorSubagentInput, signal: AbortSignal): Promise<AdvisorSubagentStartOutcome> {
+    const runtime = this.runtime()
+    if (runtime === undefined) return { kind: 'unavailable', result: unavailable(input.route, '当前 DSH 未提供子代理服务，无法启动顾问子代理。') }
+    try {
+      let children: readonly RecordLike[]
+      try { children = await runtime.listDescendants(parentSessionId, signal) }
+      catch (error) { return { kind: 'unavailable', result: unavailable(input.route, error instanceof Error ? error.message : String(error)) } }
+      const found = children.filter((entry) => entry['kind'] !== 'diagnostic' && entry['depth'] === 1 && entry['name'] === ADVISOR_SUBAGENT_NAME)
+      if (found.length > 1) return { kind: 'unavailable', result: unavailable(input.route, '发现多个名为 advisor 的子代理，无法保持顾问唯一。') }
+      if (found.length === 1) {
+        const child = found[0]!
+        if (child['mode'] !== 'continuable') return { kind: 'unavailable', result: unavailable(input.route, '同名 advisor 子代理不是可继续的顾问子代理。') }
+        return await this.startExisting(runtime, parent, parentSessionId, String(child['id']), input, signal)
+      }
+      return await this.startFresh(runtime, parent, parentSessionId, input, signal)
+    } catch (error) {
+      return { kind: 'unavailable', result: unavailable(input.route, error instanceof Error ? error.message : String(error)) }
+    }
   }
 
   private resultOf(route: AdvisorRoute, output: unknown, stopReason: unknown, diagnostic: unknown, usage: AdvisorUsage | undefined): AdvisorResult {

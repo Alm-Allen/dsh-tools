@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>优化提示词 · 三颗星动效提案</title>
+  <style>
+    :root {
+      --ink: #181920;
+      --muted: #666974;
+      --paper: #f4f1ea;
+      --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      --mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html { min-width: 320px; background: var(--paper); }
+    body {
+      margin: 0;
+      color: var(--ink);
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 540px at 84% -10%, rgba(227, 82, 148, 0.09), transparent 70%),
+        radial-gradient(720px 520px at -8% 16%, rgba(49, 133, 246, 0.10), transparent 68%),
+        var(--paper);
+      -webkit-font-smoothing: antialiased;
+    }
+    button { font: inherit; }
+    p, h1, h2 { margin: 0; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+    .page { width: min(1180px, calc(100% - 48px)); margin: 0 auto; padding: 36px 0 64px; }
+
+    .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-bottom: 22px; border-bottom: 1px solid rgba(24, 25, 32, 0.15); }
+    .eyebrow { display: inline-flex; align-items: center; gap: 10px; font: 600 11px/1 var(--mono); letter-spacing: 0.17em; text-transform: uppercase; color: #5a5d68; }
+    .eyebrow .pip { width: 7px; height: 7px; border-radius: 50%; background: linear-gradient(135deg, #3185f6, #795cf2 55%, #e35294); box-shadow: 0 0 0 4px rgba(121, 92, 242, 0.11); }
+    .now-note { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: #6e707b; white-space: nowrap; }
+    .now-note::before { content: ""; width: 11px; height: 11px; border: 1.5px solid currentColor; border-radius: 50%; border-right-color: transparent; transform: rotate(-26deg); opacity: 0.7; }
+
+    .hero-main { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(270px, 0.62fr); align-items: end; gap: 48px; padding: 58px 0 52px; }
+    h1 { font-size: clamp(56px, 7.1vw, 102px); line-height: 0.99; letter-spacing: -0.07em; font-weight: 650; }
+    .gradient-ink { display: inline-block; padding-right: 0.08em; background: linear-gradient(90deg, #3185f6 0%, #795cf2 52%, #e35294 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .hero-side { padding-bottom: 10px; }
+    .lede { font-size: 16px; line-height: 1.9; color: #4e515d; max-width: 400px; }
+    .hero-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .hero-tags span { padding: 7px 12px; border: 1px solid rgba(24, 25, 32, 0.14); border-radius: 999px; font-size: 12px; color: #60636e; background: rgba(255, 253, 249, 0.5); }
+
+    .selected-preview {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+      gap: 46px;
+      padding: 42px 46px 44px;
+      border-radius: 32px;
+      overflow: hidden;
+      color: #f7f6fb;
+      background:
+        radial-gradient(700px 360px at 93% 4%, rgba(121, 92, 242, 0.34), transparent 70%),
+        radial-gradient(520px 320px at 6% 98%, rgba(49, 133, 246, 0.16), transparent 70%),
+        linear-gradient(135deg, #181923 0%, #1d1e2b 100%);
+      box-shadow: 0 34px 80px -42px rgba(27, 22, 78, 0.62);
+    }
+    .selected-preview::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, rgba(154, 135, 255, 0.8), rgba(255, 132, 188, 0.75), transparent); }
+    .selected-copy { position: relative; z-index: 1; min-width: 0; }
+    .kicker { display: flex; align-items: center; gap: 9px; font: 600 11px/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: rgba(231, 229, 248, 0.58); }
+    .kicker .live-dot { width: 6px; height: 6px; border-radius: 50%; background: #9b85ff; box-shadow: 0 0 0 4px rgba(155, 133, 255, 0.16); }
+    .kicker .counter { margin-left: auto; letter-spacing: 0.08em; }
+    .selected-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 16px; margin-top: 20px; line-height: 1; }
+    .selected-name strong { font-size: clamp(44px, 4.6vw, 66px); font-weight: 650; letter-spacing: -0.055em; }
+    .selected-name em { font: 500 11px/1 var(--mono); letter-spacing: 0.18em; color: rgba(237, 235, 250, 0.48); font-style: normal; }
+    .selected-desc { min-height: 3.8em; max-width: 430px; margin-top: 22px; color: rgba(236, 235, 248, 0.76); font-size: 16px; line-height: 1.85; }
+    .selected-facts { display: flex; gap: 34px; margin: 26px 0 0; padding: 19px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+    .selected-facts div { display: flex; flex-direction: column; gap: 7px; }
+    .selected-facts dt { color: rgba(228, 226, 246, 0.44); font-size: 11px; letter-spacing: 0.08em; }
+    .selected-facts dd { margin: 0; font-size: 14px; color: #f2f1fb; }
+    .transport { display: flex; align-items: center; gap: 9px; margin-top: 28px; }
+    .control { padding: 9px 15px; border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: #f4f3fa; font-size: 12.5px; cursor: pointer; transition: background .18s, border-color .18s; }
+    .control:hover { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.42); }
+    .control:focus-visible { outline: 2px solid #bfaeff; outline-offset: 3px; }
+    .keyhint { margin-left: 5px; font-size: 11px; color: rgba(235, 233, 248, 0.42); }
+
+    .selected-stage { position: relative; z-index: 1; display: flex; align-items: center; gap: 24px; min-width: 0; }
+    .zoom-view { flex: 0 0 224px; }
+    .label { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px 4px; font-size: 11.5px; color: rgba(232, 230, 247, 0.55); }
+    .label em { font-style: normal; color: rgba(232, 230, 247, 0.31); font-size: 10.5px; letter-spacing: 0.02em; }
+    .star-box { position: relative; display: grid; width: 224px; height: 224px; place-items: center; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 30px; background: radial-gradient(circle at 50% 48%, rgba(135, 112, 255, 0.26), rgba(255, 255, 255, 0.035) 60%, rgba(255, 255, 255, 0.015)); }
+    .star-box::before { content: ""; position: absolute; width: 150px; height: 150px; border-radius: 50%; background: conic-gradient(from 210deg, rgba(49, 133, 246, 0.22), rgba(121, 92, 242, 0.26), rgba(227, 82, 148, 0.22), rgba(49, 133, 246, 0.22)); filter: blur(30px); opacity: 0.8; }
+    .star-box .star-svg { position: relative; z-index: 1; width: 136px; height: 136px; filter: drop-shadow(0 0 12px rgba(151, 128, 255, 0.2)); }
+    .star-box .star-svg path { stroke-width: 1.45; }
+    .composer-column { flex: 1 1 auto; min-width: 0; }
+    .composer { overflow: visible; padding: 19px 18px 13px; border-radius: 24px; color: #2a2d37; background: #fbfbfc; box-shadow: 0 24px 44px -24px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(0, 0, 0, 0.045); }
+    .composer-copy { min-height: 82px; padding: 1px 7px 0; font-size: 15px; line-height: 1.65; color: #4f5560; }
+    .composer-copy::after { content: ""; display: inline-block; width: 1px; height: 1.1em; margin-left: 3px; vertical-align: -0.15em; background: #6f7683; opacity: 0.5; }
+    .composer-bar { display: flex; align-items: center; gap: 4px; height: 34px; margin-top: 3px; }
+    .bar-icon { display: inline-grid; width: 28px; height: 28px; place-items: center; color: #8b919c; }
+    .bar-icon svg { display: block; }
+    .bar-spacer { flex: 1; }
+    .optimizer-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; }
+    .optimizer-button { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 8px; background: rgba(121, 92, 242, 0.07); }
+    .optimizer-button .star-svg { width: 20px; height: 20px; }
+    .tooltip { position: absolute; left: 50%; bottom: calc(100% + 11px); transform: translateX(-50%); padding: 8px 14px; border-radius: 10px; white-space: nowrap; color: #fff; background: #17181f; font-size: 13px; font-weight: 600; line-height: 1; letter-spacing: 0.01em; box-shadow: 0 8px 18px -8px rgba(0, 0, 0, 0.55); }
+    .tooltip::after { content: ""; position: absolute; left: 50%; top: 100%; margin-left: -5px; border: 5px solid transparent; border-top-color: #17181f; }
+    .composer-foot { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 0 4px; font-size: 11px; color: #9698a1; }
+
+    .gallery { padding-top: 76px; }
+    .gallery-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; margin-bottom: 26px; }
+    .gallery-head h2 { margin-top: 13px; font-size: clamp(30px, 3.2vw, 44px); line-height: 1.1; letter-spacing: -0.045em; font-weight: 650; }
+    .gallery-lede { max-width: 390px; padding-bottom: 4px; color: #696c77; font-size: 13.5px; line-height: 1.75; }
+    .style-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+    .style-card { appearance: none; display: block; width: 100%; padding: 25px 27px 22px; text-align: left; color: var(--ink); border: 1px solid rgba(24, 25, 32, 0.13); border-radius: 28px; background: rgba(255, 253, 249, 0.78); box-shadow: 0 16px 36px -34px rgba(32, 30, 80, 0.45); cursor: pointer; transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease, background .22s ease; }
+    .style-card:hover { transform: translateY(-3px); box-shadow: 0 28px 46px -30px rgba(32, 30, 80, 0.26); }
+    .style-card.is-selected { border-color: var(--accent); background: #fffefa; box-shadow: 0 0 0 1.5px var(--accent), 0 30px 56px -32px rgba(65, 51, 173, 0.48); }
+    .style-card:focus-visible { outline: 3px solid rgba(101, 80, 232, 0.42); outline-offset: 4px; }
+    .card-head { display: flex; align-items: center; gap: 13px; }
+    .card-number { display: inline-grid; flex: 0 0 36px; width: 36px; height: 36px; place-items: center; border-radius: 50%; background: #e9e5dc; color: #66615a; font: 600 11px/1 var(--mono); letter-spacing: 0.04em; transition: background .2s, color .2s; }
+    .style-card.is-selected .card-number { color: #fff; background: linear-gradient(135deg, #3185f6, #795cf2 54%, #e35294); }
+    .card-heading { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .card-title { font-size: 25px; font-weight: 650; line-height: 1.1; letter-spacing: -0.025em; }
+    .card-sub { color: #8a8889; font: 500 10px/1 var(--mono); letter-spacing: 0.15em; }
+    .card-markers { display: flex; align-items: center; gap: 9px; margin-left: auto; }
+    .badge { padding: 5px 9px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--tint) 72%, white); color: var(--accent); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+    .select-mark { display: inline-grid; width: 23px; height: 23px; place-items: center; border: 1.5px solid #c1bfb9; border-radius: 50%; color: transparent; font-size: 13px; font-weight: 700; }
+    .style-card.is-selected .select-mark { border-color: transparent; color: #fff; background: linear-gradient(135deg, #3185f6, #795cf2 54%, #e35294); }
+    .stage { position: relative; display: grid; height: 218px; place-items: center; overflow: hidden; margin: 19px 0 17px; border: 1px solid color-mix(in srgb, var(--accent) 13%, transparent); border-radius: 20px; background: radial-gradient(circle at 50% 49%, var(--tint) 0%, color-mix(in srgb, var(--tint) 45%, white) 45%, #fbfaf6 100%); }
+    .stage::before { content: ""; position: absolute; width: 160px; height: 160px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--tint) 100%, transparent) 0%, transparent 68%); filter: blur(8px); }
+    .stage-label { position: absolute; top: 12px; left: 15px; padding: 5px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.66); color: #7e7f86; font-size: 10.5px; letter-spacing: 0.04em; }
+    .stage-star { position: relative; z-index: 1; display: block; width: 104px; height: 104px; }
+    .stage-star .star-svg { width: 104px; height: 104px; }
+    .stage-star .star-svg path { stroke-width: 1.55; }
+    .stage-actual { position: absolute; right: 14px; bottom: 12px; display: flex; align-items: center; gap: 7px; color: #8e8d93; font-size: 10.5px; }
+    .actual-star { display: inline-grid; width: 20px; height: 20px; }
+    .actual-star .star-svg { width: 20px; height: 20px; }
+    .card-desc { display: block; min-height: 3.55em; color: #535663; font-size: 14.5px; line-height: 1.78; }
+    .card-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 15px; padding-top: 14px; border-top: 1px solid rgba(24, 25, 32, 0.10); color: #7b7d87; font-size: 11.5px; }
+    .metric { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .metric strong { color: #4d4f5a; font-weight: 600; font-family: var(--mono); font-size: 11px; }
+    .meter { display: inline-flex; gap: 2px; color: #c9c5bc; font-size: 9px; letter-spacing: 0; }
+    .meter .on { color: var(--accent); }
+    .keyword { margin-left: auto; color: #686b77; }
+
+    .footer { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-top: 44px; padding-top: 20px; border-top: 1px solid rgba(24, 25, 32, 0.15); color: #686b77; font-size: 12.5px; }
+    .footer strong { color: #1b1c26; font-weight: 650; }
+    .footer-fine { color: #8a8c95; font-size: 11px; text-align: right; }
+
+    /* ── 四种动效：所有位移和旋转只作用于三颗星本身 ── */
+    .star-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+    .star-svg path { fill: none; stroke: url(#star-paint); stroke-width: 1; transform-box: fill-box; transform-origin: center; }
+
+    [data-motion="orbit"] .star-group { transform-box: view-box; transform-origin: 50% 50%; animation: orbit-turn 3.2s linear infinite; }
+    @keyframes orbit-turn {
+      0% { transform: rotate(0deg) scale(0.94); }
+      25% { transform: rotate(90deg) scale(1.03); }
+      50% { transform: rotate(180deg) scale(1.07); }
+      75% { transform: rotate(270deg) scale(1.03); }
+      100% { transform: rotate(360deg) scale(0.94); }
+    }
+
+    [data-motion="bounce"] .star { animation: star-hop 1.6s cubic-bezier(.34, 0, .24, 1) infinite both; }
+    [data-motion="bounce"] .star-main { --hop-lift: -2.5px; --hop-turn: 10deg; --hop-scale: 1.17; animation-delay: 0ms; }
+    [data-motion="bounce"] .star-top { --hop-lift: -2.1px; --hop-turn: 14deg; --hop-scale: 1.22; animation-delay: 140ms; }
+    [data-motion="bounce"] .star-bottom { --hop-lift: -1.9px; --hop-turn: 12deg; --hop-scale: 1.22; animation-delay: 280ms; }
+    @keyframes star-hop {
+      0%, 60%, 100% { transform: translateY(0) scale(1) rotate(0deg); }
+      8% { transform: translateY(.55px) scale(.88) rotate(0deg); }
+      22% { transform: translateY(var(--hop-lift)) scale(var(--hop-scale)) rotate(var(--hop-turn)); }
+      36% { transform: translateY(0) scale(.94) rotate(0deg); }
+      46% { transform: translateY(-.45px) scale(1.04) rotate(0deg); }
+      55% { transform: translateY(0) scale(1) rotate(0deg); }
+    }
+
+    [data-motion="twinkle"] .star-svg { filter: drop-shadow(0 0 2.5px rgba(221, 97, 168, 0.30)); }
+    [data-motion="twinkle"] .star { animation: star-twinkle 2.1s ease-in-out infinite both; }
+    [data-motion="twinkle"] .star-main { animation-delay: 0ms; }
+    [data-motion="twinkle"] .star-top { animation-delay: 220ms; }
+    [data-motion="twinkle"] .star-bottom { animation-delay: 440ms; }
+    @keyframes star-twinkle {
+      0%, 100% { opacity: .36; transform: scale(.72); }
+      30% { opacity: 1; transform: scale(1.17); }
+      48% { opacity: 1; transform: scale(1); }
+      66% { opacity: .52; transform: scale(.84); }
+    }
+
+    [data-motion="twirl"] .star { animation: star-twirl 2.4s cubic-bezier(.52, 0, .2, 1) infinite both; }
+    [data-motion="twirl"] .star-main { --twirl-angle: 360deg; animation-delay: 0ms; }
+    [data-motion="twirl"] .star-top { --twirl-angle: -360deg; animation-delay: 120ms; }
+    [data-motion="twirl"] .star-bottom { --twirl-angle: 360deg; animation-delay: 240ms; }
+    @keyframes star-twirl {
+      0%, 8% { transform: rotate(0deg) scale(1); }
+      24% { transform: rotate(var(--twirl-angle)) scale(1.24); }
+      36% { transform: rotate(var(--twirl-angle)) scale(.87); }
+      47%, 100% { transform: rotate(var(--twirl-angle)) scale(1); }
+    }
+
+    body.is-paused .star-svg, body.is-paused .star-svg * { animation-play-state: paused !important; }
+
+    @media (max-width: 980px) {
+      .hero-main { grid-template-columns: 1fr; gap: 26px; padding-top: 42px; }
+      .hero-side { padding-bottom: 0; }
+      .selected-preview { grid-template-columns: 1fr; gap: 34px; padding: 34px 30px 36px; }
+      .selected-desc { max-width: none; min-height: 0; }
+      .selected-stage { justify-content: center; }
+    }
+    @media (max-width: 720px) {
+      .page { width: min(100% - 28px, 1180px); padding-top: 24px; }
+      .hero-top { align-items: flex-start; flex-direction: column; gap: 14px; }
+      .hero-main { padding: 38px 0 34px; }
+      h1 { font-size: clamp(50px, 15vw, 78px); }
+      .gallery { padding-top: 54px; }
+      .gallery-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+      .style-grid { grid-template-columns: 1fr; }
+      .selected-stage { align-items: stretch; flex-direction: column; }
+      .zoom-view { flex-basis: auto; }
+      .star-box { width: 100%; height: 210px; }
+      .footer { align-items: flex-start; flex-direction: column; }
+      .footer-fine { text-align: left; }
+    }
+    @media (max-width: 480px) {
+      .selected-preview { padding: 28px 21px 30px; }
+      .style-card { padding: 21px 19px 19px; }
+      .badge { display: none; }
+      .selected-facts { gap: 22px; flex-wrap: wrap; }
+      .keyhint { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .style-card { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="star-paint" gradientUnits="userSpaceOnUse" x1="0" y1="13.6" x2="16" y2="2.4">
+        <stop offset="0" stop-color="#3185f6"/>
+        <stop offset=".55" stop-color="#795cf2"/>
+        <stop offset="1" stop-color="#e35294"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <main class="page">
+    <header class="hero">
+      <div class="hero-top">
+        <p class="eyebrow"><span class="pip"></span>Prompt Optimizer · Motion Study</p>
+        <p class="now-note">现状：优化中变成静止的 C 图标</p>
+      </div>
+      <div class="hero-main">
+        <h1>让三颗星，<br><span class="gradient-ink">动起来。</span></h1>
+        <div class="hero-side">
+          <p class="lede">优化提示词时，不再换成那个静止的 C。保留原来的三颗星和蓝紫粉渐变，只让它们在 28px 的按钮里动起来。下面四套节奏同时播放，点一张卡片，上面的预览马上换成它。</p>
+          <div class="hero-tags"><span>4 个动效方向</span><span>原图标 20px</span><span>点击卡片切换</span></div>
+        </div>
+      </div>
+    </header>
+
+    <section class="selected-preview" id="selectedPreview" data-motion="bounce" aria-labelledby="selectedName">
+      <div class="selected-copy">
+        <p class="kicker"><span class="live-dot"></span>当前选择<span class="counter" id="selectedCounter">02 / 04</span></p>
+        <div class="selected-name"><strong id="selectedName">逐颗弹跳</strong><em id="selectedEnglish">STAGGERED HOP</em></div>
+        <p class="selected-desc" id="selectedDesc">主星先跳，两颗小星错半拍跟上；跃起时带一点自转，落下轻回弹。三颗星像跳跳糖，最接近你说的“转动 + 跳动”。</p>
+        <dl class="selected-facts">
+          <div><dt>循环</dt><dd id="selectedDuration">1.6s</dd></div>
+          <div><dt>关键词</dt><dd id="selectedKeywords">错峰 · 回弹</dd></div>
+          <div><dt>存在感</dt><dd id="selectedIntensity">●●●●</dd></div>
+        </dl>
+        <div class="transport">
+          <button class="control" id="playToggle" type="button">暂停全部</button>
+          <button class="control" id="replay" type="button">重播</button>
+          <span class="keyhint">空格 暂停 / 继续　·　R 重播　·　1–4 切换</span>
+        </div>
+      </div>
+
+      <div class="selected-stage">
+        <div class="zoom-view" aria-hidden="true">
+          <p class="label">放大看 <em>细节观察</em></p>
+          <div class="star-box"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></div>
+        </div>
+        <div class="composer-column">
+          <p class="label">实际尺寸 <em>20px 图标 · 28px 热区</em></p>
+          <div class="composer" aria-label="模拟输入框">
+            <div class="composer-copy">帮我写一段产品介绍，语气自然一点。</div>
+            <div class="composer-bar">
+              <span class="bar-icon" aria-hidden="true"><svg width="18" height="18" viewBox="1 1 14 14" fill="none" stroke="currentColor" stroke-width="1.25"><path d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6"/></svg></span>
+              <span class="bar-spacer"></span>
+              <span class="optimizer-wrap" role="img" aria-label="正在优化提示词…">
+                <span class="tooltip" aria-hidden="true">正在优化提示词…</span>
+                <span class="optimizer-button" aria-hidden="true"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span>
+              </span>
+              <span class="bar-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><rect x="7.4" y="2.7" width="5.2" height="9.3" rx="2.6"/><path d="M4.8 9.7a5.2 5.2 0 0 0 10.4 0M10 15v2.5M7.5 17.5h5"/></svg></span>
+            </div>
+            <div class="composer-foot"><span>输入框右下角</span><span>点击优化按钮后</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="gallery" aria-labelledby="galleryTitle">
+      <div class="gallery-head">
+        <div>
+          <p class="eyebrow"><span class="pip"></span>The Four Directions</p>
+          <h2 id="galleryTitle">四种节奏，挑一个。</h2>
+        </div>
+        <p class="gallery-lede">四张卡同时播放，方便横向比较。默认先选 <strong>02</strong>，因为它最贴近“转动 + 跳动”的描述；你随时可以点别张替换。</p>
+      </div>
+      <div class="style-grid" aria-label="四种星星动效风格">
+<button class="style-card" type="button" data-motion="orbit" data-style="orbit" aria-pressed="false" style="--tint:#e8f1ff;--accent:#2c6fd8">
+  <span class="card-head">
+    <span class="card-number">01</span>
+    <span class="card-heading"><span class="card-title">星轨公转</span><span class="card-sub">ORBIT DRIFT</span></span>
+    <span class="card-markers"><span class="select-mark" aria-hidden="true">✓</span></span>
+  </span>
+  <span class="stage">
+    <span class="stage-label">放大看</span>
+    <span class="stage-star"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span>
+    <span class="stage-actual"><span class="actual-star"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span><span>实际 20px</span></span>
+  </span>
+  <span class="card-desc">三颗星作为一个整体，绕中心慢慢转一整圈。像小行星沿轨道巡游，节奏平稳，最有“持续处理中”的感觉。</span>
+  <span class="card-foot">
+    <span class="metric">动静 <span class="meter" aria-label="存在感 2 / 4"><span class="on">●</span><span class="on">●</span><span class="">○</span><span class="">○</span></span></span>
+    <span class="metric">循环 <strong>3.2s</strong></span>
+    <span class="keyword">整体旋转 · 呼吸</span>
+  </span>
+</button>
+<button class="style-card is-selected" type="button" data-motion="bounce" data-style="bounce" aria-pressed="true" style="--tint:#ece7ff;--accent:#6c4de6">
+  <span class="card-head">
+    <span class="card-number">02</span>
+    <span class="card-heading"><span class="card-title">逐颗弹跳</span><span class="card-sub">STAGGERED HOP</span></span>
+    <span class="card-markers"><span class="badge">最贴近你的描述</span><span class="select-mark" aria-hidden="true">✓</span></span>
+  </span>
+  <span class="stage">
+    <span class="stage-label">放大看</span>
+    <span class="stage-star"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span>
+    <span class="stage-actual"><span class="actual-star"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span><span>实际 20px</span></span>
+  </span>
+  <span class="card-desc">主星先跳，两颗小星错半拍跟上；跃起时带一点自转，落下轻回弹。三颗星像跳跳糖，最接近你说的“转动 + 跳动”。</span>
+  <span class="card-foot">
+    <span class="metric">动静 <span class="meter" aria-label="存在感 4 / 4"><span class="on">●</span><span class="on">●</span><span class="on">●</span><span class="on">●</span></span></span>
+    <span class="metric">循环 <strong>1.6s</strong></span>
+    <span class="keyword">错峰 · 回弹</span>
+  </span>
+</button>
+<button class="style-card" type="button" data-motion="twinkle" data-style="twinkle" aria-pressed="false" style="--tint:#ffeaf3;--accent:#d04982">
+  <span class="card-head">
+    <span class="card-number">03</span>
+    <span class="card-heading"><span class="card-title">星芒呼吸</span><span class="card-sub">SOFT TWINKLE</span></span>
+    <span class="card-markers"><span class="select-mark" aria-hidden="true">✓</span></span>
+  </span>
+  <span class="stage">
+    <span class="stage-label">放大看</span>
+    <span class="stage-star"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span>
+    <span class="stage-actual"><span class="actual-star"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span><span>实际 20px</span></span>
+  </span>
+  <span class="card-desc">三颗星按大、上、下的顺序轮流亮起再收小，像呼吸时的一口星光。几乎不挪位置，最克制，存在感全靠明暗变化。</span>
+  <span class="card-foot">
+    <span class="metric">动静 <span class="meter" aria-label="存在感 1 / 4"><span class="on">●</span><span class="">○</span><span class="">○</span><span class="">○</span></span></span>
+    <span class="metric">循环 <strong>2.1s</strong></span>
+    <span class="keyword">明暗 · 缩放</span>
+  </span>
+</button>
+<button class="style-card" type="button" data-motion="twirl" data-style="twirl" aria-pressed="false" style="--tint:#e4f7f6;--accent:#19898c">
+  <span class="card-head">
+    <span class="card-number">04</span>
+    <span class="card-heading"><span class="card-title">火花自转</span><span class="card-sub">PINWHEEL SPARK</span></span>
+    <span class="card-markers"><span class="select-mark" aria-hidden="true">✓</span></span>
+  </span>
+  <span class="stage">
+    <span class="stage-label">放大看</span>
+    <span class="stage-star"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span>
+    <span class="stage-actual"><span class="actual-star"><svg class="star-svg " viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="star-group"><path class="star star-main" d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" vector-effect="non-scaling-stroke"/><path class="star star-top" d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" vector-effect="non-scaling-stroke"/><path class="star star-bottom" d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" vector-effect="non-scaling-stroke"/></g></svg></span><span>实际 20px</span></span>
+  </span>
+  <span class="card-desc">三颗星各自绕自己的中心转一整圈，大星先转，两颗小星接着转，收尾带一个回弹。像被拨动的火花，最俏皮。</span>
+  <span class="card-foot">
+    <span class="metric">动静 <span class="meter" aria-label="存在感 3 / 4"><span class="on">●</span><span class="on">●</span><span class="on">●</span><span class="">○</span></span></span>
+    <span class="metric">循环 <strong>2.4s</strong></span>
+    <span class="keyword">自转 · 接龙</span>
+  </span>
+</button>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <p><strong>看中哪套？</strong> 直接告诉我编号或名字，比如「我选 02」。</p>
+      <p class="footer-fine">星星轮廓与渐变色取自现有按钮实现 · 单文件、无外部依赖 · 可暂停后逐帧比较</p>
+    </footer>
+  </main>
+
+  <div class="sr-only" aria-live="polite" id="srAnnouncement"></div>
+  <noscript><p style="text-align:center">动画本体是纯 CSS，可直接观看；切换方案需要启用 JavaScript。</p></noscript>
+  <script>
+    (() => {
+      const styles = {
+        orbit: { num: '01', name: '星轨公转', en: 'ORBIT DRIFT', desc: '三颗星作为一个整体，绕中心慢慢转一整圈。像小行星沿轨道巡游，节奏平稳，最有“持续处理中”的感觉。', duration: '3.2s', keywords: '整体旋转 · 呼吸', intensity: '●●○○' },
+        bounce: { num: '02', name: '逐颗弹跳', en: 'STAGGERED HOP', desc: '主星先跳，两颗小星错半拍跟上；跃起时带一点自转，落下轻回弹。三颗星像跳跳糖，最接近你说的“转动 + 跳动”。', duration: '1.6s', keywords: '错峰 · 回弹', intensity: '●●●●' },
+        twinkle: { num: '03', name: '星芒呼吸', en: 'SOFT TWINKLE', desc: '三颗星按大、上、下的顺序轮流亮起再收小，像呼吸时的一口星光。几乎不挪位置，最克制，存在感全靠明暗变化。', duration: '2.1s', keywords: '明暗 · 缩放', intensity: '●○○○' },
+        twirl: { num: '04', name: '火花自转', en: 'PINWHEEL SPARK', desc: '三颗星各自绕自己的中心转一整圈，大星先转，两颗小星接着转，收尾带一个回弹。像被拨动的火花，最俏皮。', duration: '2.4s', keywords: '自转 · 接龙', intensity: '●●●○' }
+      };
+      const preview = document.getElementById('selectedPreview');
+      const buttons = Array.from(document.querySelectorAll('.style-card'));
+      const fields = {
+        counter: document.getElementById('selectedCounter'), name: document.getElementById('selectedName'), en: document.getElementById('selectedEnglish'),
+        desc: document.getElementById('selectedDesc'), duration: document.getElementById('selectedDuration'), keywords: document.getElementById('selectedKeywords'), intensity: document.getElementById('selectedIntensity')
+      };
+      const playToggle = document.getElementById('playToggle');
+      const replay = document.getElementById('replay');
+      const announce = document.getElementById('srAnnouncement');
+      let paused = false;
+
+      function selectStyle(id) {
+        const info = styles[id];
+        if (!info) return;
+        preview.dataset.motion = id;
+        for (const button of buttons) {
+          const isSelected = button.dataset.motion === id;
+          button.classList.toggle('is-selected', isSelected);
+          button.setAttribute('aria-pressed', String(isSelected));
+        }
+        fields.counter.textContent = info.num + ' / 04';
+        fields.name.textContent = info.name;
+        fields.en.textContent = info.en;
+        fields.desc.textContent = info.desc;
+        fields.duration.textContent = info.duration;
+        fields.keywords.textContent = info.keywords;
+        fields.intensity.textContent = info.intensity;
+        announce.textContent = '已选择 ' + info.num + ' ' + info.name;
+      }
+
+      function setPaused(next) {
+        paused = next;
+        document.body.classList.toggle('is-paused', paused);
+        playToggle.textContent = paused ? '继续播放' : '暂停全部';
+      }
+
+      function replayAll() {
+        if (paused) setPaused(false);
+        for (const animation of document.getAnimations()) {
+          try { animation.currentTime = 0; } catch {}
+        }
+      }
+
+      for (const button of buttons) button.addEventListener('click', event => {
+        selectStyle(button.dataset.motion);
+        if (event.detail > 0) button.blur();
+      });
+      playToggle.addEventListener('click', event => { setPaused(!paused); if (event.detail > 0) playToggle.blur(); });
+      replay.addEventListener('click', event => { replayAll(); if (event.detail > 0) replay.blur(); });
+      document.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (target && target.closest('button, a, input, textarea, select')) return;
+        if (event.key === ' ') { event.preventDefault(); setPaused(!paused); return; }
+        if (event.key.toLowerCase() === 'r') { replayAll(); return; }
+        const index = ['1', '2', '3', '4'].indexOf(event.key);
+        if (index !== -1) selectStyle(['orbit', 'bounce', 'twinkle', 'twirl'][index]);
+      });
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPaused(true);
+    })();
+  </script>
+</body>
+</html>

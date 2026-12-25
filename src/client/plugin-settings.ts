@@ -53,6 +53,36 @@ export function readHidePluginReadme(form?: ConfigFormLike<ToolboxConfig>): bool
  * Hide every plugin page's README/detail document while the switch is on. The
  * rule stays inside plugin detail pages and leaves other Markdown surfaces alone.
  */
+
+/**
+ * 将内置插件详情页的版本信息从右侧窄列提到标题区下方，释放整个内容宽度。
+ * DSH 的 CSS Modules 会给容器名加哈希，不能按固定容器名查询；data-compact 是实际布局开关，且版本栏位于 columns 内。
+ * 无卡片：只用上分隔线和紧凑的行内标签、值，与标题区保持同一视觉层级。
+ */
+export const PLUGIN_DETAIL_LAYOUT_CSS = [
+  '[data-plugin-detail]:has(> div:not([data-compact="true"]) > [data-package-info]) { display: flex; flex-direction: column; }',
+  '[data-plugin-detail]:has(> div:not([data-compact="true"]) > [data-package-info]) > div:first-child:not([data-has-preview]) { order: -3; }',
+  '[data-plugin-detail]:has(> div:not([data-compact="true"]) > [data-package-info]) > [data-has-preview] { order: -2; }',
+  '[data-plugin-detail] > div:not([data-compact="true"]):has(> [data-package-info]) { display: contents; }',
+  '[data-plugin-detail] > div:not([data-compact="true"]) > [data-package-info]:not([hidden]) { order: -1; display: flex; width: 100%; box-sizing: border-box; margin-top: 24px; padding-top: 14px; border-top: 0.5px solid var(--dsw-alias-border-l3); }',
+  '[data-plugin-detail]:has(> div:not([data-compact="true"]) > [data-package-info]) > [data-tabs] { margin-top: 24px; }',
+  '[data-plugin-detail] > div:not([data-compact="true"]) > [data-package-info]:not([hidden]) > section { display: flex; align-items: flex-start; gap: 28px; width: 100%; }',
+  '[data-plugin-detail] > div:not([data-compact="true"]) > [data-package-info]:not([hidden]) > section > div:first-child { flex: none; }',
+  '[data-plugin-detail] > div:not([data-compact="true"]) > [data-package-info]:not([hidden]) > section > dl { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: flex-start; gap: 8px 32px; min-width: 0; margin: 0; }',
+  '[data-plugin-detail] > div:not([data-compact="true"]) > [data-package-info]:not([hidden]) > section > dl > div { display: flex; flex-direction: row; align-items: baseline; gap: 6px; min-width: 0; }',
+  '[data-plugin-detail] > div:not([data-compact="true"]) > [data-package-info]:not([hidden]) > section > dl > div > dt { flex: none; }',
+].join('\n')
+const PLUGIN_DETAIL_LAYOUT_STYLE_ID = 'dsh-tools-plugin-detail-layout'
+
+export function installPluginDetailLayout(): () => void {
+  const style = document.createElement('style')
+  style.id = PLUGIN_DETAIL_LAYOUT_STYLE_ID
+  style.dataset.plugin = PACKAGE_ID
+  style.textContent = PLUGIN_DETAIL_LAYOUT_CSS
+  document.head.appendChild(style)
+  return () => { style.remove() }
+}
+
 export function installPluginReadmeVisibility(form?: ConfigFormLike<ToolboxConfig>): () => void {
   const style = document.createElement('style')
   style.id = README_HIDE_STYLE_ID

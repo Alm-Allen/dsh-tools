@@ -1,0 +1,86 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { MemoryService } from '../src/host/memory/service.ts'
+import { SqliteMemoryStore } from '../src/host/memory/store.ts'
+import { listManagedMemories, parseMemoryManagementQuery } from '../src/host/memory/management.ts'
+import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
+import { buildMemoryManagementUrl } from '../src/client/memory/management-api.ts'
+import { groupMemoryRecordsByKind, splitMemoryTags } from '../src/client/memory/view-model.ts'
+import { MEMORY_MANAGEMENT_PATH, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
+
+const tempDirs: string[] = []
+const previousHome = process.env.DSH_HOME
+afterEach(async () => {
+  process.env.DSH_HOME = previousHome
+  await Promise.all(tempDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })))
+})
+async function tempDir(label: string): Promise<string> { const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-tools-mm-' + label + '-')); tempDirs.push(dir); return dir }
+
+describe('memory management API contract', () => {
+  it('builds list, fulltext and vector URLs without empty query parameters', () => {
+    expect(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), mode: 'list' })).toBe(MEMORY_MANAGEMENT_PATH + '?project=' + 'a'.repeat(64))
+    const url = new URL(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), query: '季度 报告', mode: 'vector', kind: 'decision', limit: 20 }), 'http://dsh.local')
+    expect(url.searchParams.get('query')).toBe('季度 报告')
+    expect(url.searchParams.get('mode')).toBe('vector')
+    expect(url.searchParams.get('kind')).toBe('decision')
+    expect(url.searchParams.get('limit')).toBe('20')
+  })
+
+  it('parses and validates the management query', () => {
+    expect(parseMemoryManagementQuery(new URLSearchParams('project=' + 'a'.repeat(64)))).toMatchObject({ mode: 'list', limit: 100 })
+    expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&mode=unknown'))).toThrow('检索模式')
+    expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&mode=vector'))).toThrow('检索词')
+    expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&kind=bad'))).toThrow('记忆类型')
+  })
+
+  it('applies kind and tag filters inside vector search before its K limit', async () => {
+    const root = await tempDir('filter-store')
+    const { projectKey } = await normalizeProjectRoot(root)
+    const embed = (value: string): Float32Array => {
+      if (value.includes('query')) return Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0])
+      if (value.includes('closest noise')) return Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0])
+      if (value.includes('kind target')) return Float32Array.from([0.8, 0.2, 0, 0, 0, 0, 0, 0])
+      return Float32Array.from([0.5, 0.5, 0, 0, 0, 0, 0, 0])
+    }
+    const store = new SqliteMemoryStore({ filePath: path.join(root, 'm.sqlite'), projectKey, embeddingDimension: 8, embedding: embed })
+    store.write({ kind: 'note', title: 'closest noise', content: 'x', tags: ['noise'] })
+    const fact = store.write({ kind: 'fact', title: 'kind target', content: 'x', tags: ['wanted'] })
+    const service = { getStore: () => store, listProjects: () => [{ projectKey, rootPath: null, count: 2, updatedAt: 1 }] } as unknown as MemoryService
+    const filtered = listManagedMemories(service, { projectKey, mode: 'vector', query: 'query', kind: 'fact', tag: 'wanted', limit: 1 })
+    expect(filtered.records.map(record => record.id)).toEqual([fact.id])
+    store.close()
+  })
+
+  it('lists projects and searches managed records through the shared store', async () => {
+    const home = await tempDir('home')
+    process.env.DSH_HOME = home
+    const project = await tempDir('project')
+    const ctx = { get: (name: string) => name === 'workingDirectory' ? { get: () => project } : undefined } as never
+    const service = new MemoryService(ctx)
+    const agent = { id: 's', session: { id: 's', header: { cwd: project } } }
+    const record = await service.write(agent, { kind: 'decision', title: 'Use SQLite', summary: 'Store memories in SQLite', content: 'Project memory uses SQLite FTS5 and vectors.', tags: ['db'] })
+    const { projectKey } = await normalizeProjectRoot(project)
+    expect(service.listProjects()).toEqual([expect.objectContaining({ projectKey, count: 1 })])
+    const listed = listManagedMemories(service, { projectKey, mode: 'list', limit: 100 })
+    expect(listed.total).toBe(1)
+    expect(listed.records[0]).toMatchObject({ id: record.id, title: 'Use SQLite', kind: 'decision', tags: ['db'] })
+    expect(listManagedMemories(service, { projectKey, mode: 'fulltext', query: 'SQLite', limit: 100 }).records.map(item => item.id)).toEqual([record.id])
+    expect(listManagedMemories(service, { projectKey, mode: 'vector', query: 'SQLite', limit: 100 }).records.length).toBeGreaterThan(0)
+    await service.clear(agent)
+    expect(service.listProjects()).toEqual([])
+    service.close()
+  })
+})
+
+describe('memory manager view model', () => {
+  const record = (id: string, kind: MemoryRecordDto['kind']): MemoryRecordDto => ({ id, kind, title: id, summary: '', content: '', tags: [], createdAt: 1, updatedAt: 1 })
+  it('groups records by kind in stable display order', () => {
+    const groups = groupMemoryRecordsByKind([record('n', 'note'), record('f', 'fact'), record('f2', 'fact')])
+    expect(groups.map(group => [group.kind, group.records.map(item => item.id)])).toEqual([['fact', ['f', 'f2']], ['note', ['n']]])
+  })
+  it('splits tags on commas and newlines without duplicates', () => {
+    expect(splitMemoryTags(' db, sqlite，性能\n db ')).toEqual(['db', 'sqlite', '性能'])
+  })
+})

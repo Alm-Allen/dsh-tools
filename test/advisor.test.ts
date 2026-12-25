@@ -371,3 +371,32 @@ describe('advisor state store', () => {
     })
   })
 })
+
+describe('async advisor tool contract', () => {
+  it('calls concludeTurn immediately after a successful activation and not after a failure', async () => {
+    const file = path.join(os.tmpdir(), `dsh-tools-advisor-${process.pid}-${Date.now()}-conclude.json`)
+    files.push(file)
+    let tool: ToolDefinition | undefined
+    const ctx = {
+      get: () => undefined,
+      on: () => () => {},
+      logger: { warn: vi.fn() },
+      tools: { register(definition: ToolDefinition) { tool = definition; return () => {} }, guard: () => () => {} },
+      systemPrompt: { assemble: async () => ({ tools: [] }) },
+      webServer: { register: () => () => {} },
+      llm: {},
+    }
+    const dispose = installAdvisor(ctx as never, { advisorDefaultEnabled: true, advisorProvider: 'demo', advisorModel: 'reviewer' }, file)
+    const started = vi.spyOn(AdvisorService.prototype, 'startConsultation').mockResolvedValueOnce({ status: 'started', advice: '', activationId: 'activation-1' })
+    const concludeTurn = vi.fn()
+    const value = await tool!.execute({ question: 'Review this' }, { agent: undefined, signal: new AbortController().signal, concludeTurn } as never)
+    expect(value).toMatchObject({ status: 'started', activationId: 'activation-1' })
+    expect(concludeTurn).toHaveBeenCalledTimes(1)
+    started.mockResolvedValueOnce({ status: 'unavailable', advice: '', detail: 'not started' })
+    const secondConclude = vi.fn()
+    await tool!.execute({ question: 'Review this' }, { agent: undefined, signal: new AbortController().signal, concludeTurn: secondConclude } as never)
+    expect(secondConclude).not.toHaveBeenCalled()
+    started.mockRestore()
+    dispose()
+  })
+})

@@ -9,7 +9,9 @@ import {
 } from '../../shared/seed-contracts.ts'
 import type { SeedLocaleKey } from './locales.ts'
 import type { ArchivedSessionsLocaleKey } from '../archived-sessions/locales.ts'
+import type { MemoryLocaleKey } from '../memory/locales.ts'
 import { ArchivedSessionsTab } from '../archived-sessions/ArchivedSessionsTab.tsx'
+import { MemoryManager } from '../memory/MemoryManager.tsx'
 import { AdvisorModelSettings } from '../advisor/AdvisorModelSettings.tsx'
 import { setSeedDisabledModels } from './model-filter-store.ts'
 import { EffortRouteMenu, ModelRouteMenu, matchingModelGroups } from '../ModelRoutePicker.tsx'
@@ -25,13 +27,14 @@ import {
 type Translate = (key: SeedLocaleKey, params?: Record<string, string>) => string
 type FilterView = 'summary' | 'page'
 type SettingsSnapshot = ConfigFormSnapshotLike<Record<string, unknown>> | undefined
-type SectionKey = 'features' | 'notifications' | 'page' | 'archived'
+type SectionKey = 'features' | 'notifications' | 'page' | 'archived' | 'memory'
 
 export interface SeedModelFilterProps {
   readonly view: FilterView
   readonly t: Translate
   readonly configForm?: ConfigFormLike<Record<string, unknown>> | undefined
   readonly archivedT?: (key: ArchivedSessionsLocaleKey, params?: Record<string, string>) => string
+  readonly memoryT?: (key: MemoryLocaleKey, params?: Record<string, string>) => string
 }
 
 interface ApiEnvelope<T> {
@@ -234,7 +237,7 @@ function OptimizerModelRows({ configForm, snapshot, t, groups, loading, loadFail
 
   return <>
     <SettingsRow label={t('optimizerLabel')} info={t('optimizerHint')}
-      overridden={isFieldOverridden(snapshot?.user, [OPTIMIZER_FIELD])}
+      overridden={isFieldOverridden(snapshot?.user, [OPTIMIZER_FIELD])} overriddenLabel={t('configOverridden')}
       resetLabel={t('configReset')} resetAriaLabel={t('configResetLabel', { label: t('optimizerLabel') })} onReset={() => { void save('model', null) }} resetDisabled={saving !== undefined}
       disabled={locked} last={!hasEffortRow}
       meta={!loading && !loadFailed && groups.length === 0 ? t('filterNoModels')
@@ -478,13 +481,14 @@ function visibleCount(ids: ReadonlySet<string>, draft: ReadonlySet<string>): num
 /** Plugin-page entry: bundle configuration renders only its page view. */
 export function SeedModelFilterSettings(props: SeedModelFilterProps): React.JSX.Element | null {
   if (props.view !== 'page') return null
-  return <SettingsPage t={props.t} configForm={props.configForm} archivedT={props.archivedT} />
+  return <SettingsPage t={props.t} configForm={props.configForm} archivedT={props.archivedT} memoryT={props.memoryT} />
 }
 
-function SettingsPage({ t, configForm, archivedT }: {
+function SettingsPage({ t, configForm, archivedT, memoryT }: {
   readonly t: Translate
   readonly configForm?: ConfigFormLike<Record<string, unknown>> | undefined
   readonly archivedT?: (key: ArchivedSessionsLocaleKey, params?: Record<string, string>) => string
+  readonly memoryT?: (key: MemoryLocaleKey, params?: Record<string, string>) => string
 }): React.JSX.Element {
   const subscribe = useCallback((notify: () => void) => configForm?.subscribe(notify) ?? (() => {}), [configForm])
   const settings = useSyncExternalStore(subscribe, () => configForm?.getSnapshot(), () => configForm?.getSnapshot())
@@ -521,6 +525,7 @@ function SettingsPage({ t, configForm, archivedT }: {
     tab('notifications', t('sectionNotifications')),
     tab('page', t('sectionPage')),
     tab('archived', t('sectionArchived')),
+    tab('memory', t('sectionMemory')),
   ]
 
   const panelProps = (key: SectionKey) => ({
@@ -584,6 +589,10 @@ function SettingsPage({ t, configForm, archivedT }: {
 
     <section {...panelProps('archived')}>
       {archivedT !== undefined && <ArchivedSessionsTab t={archivedT} />}
+    </section>
+
+    <section {...panelProps('memory')}>
+      {memoryT !== undefined && <MemoryManager t={memoryT} />}
     </section>
   </div>
 }

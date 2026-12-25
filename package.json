@@ -88,6 +88,7 @@
     "vitest": "^4.1.8"
   },
   "dependencies": {
+    "sqlite-vec": "0.1.9",
     "zod": "4.4.3"
   },
   "files": [

@@ -1,0 +1,112 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Context } from '@deepseek-ai/cordis'
+import { isSameOriginMutation } from '../same-origin.ts'
+import { readRequestJsonObject, sendJson } from '../route-http.ts'
+import {
+  MEMORY_KIND_VALUES, MEMORY_MANAGEMENT_PATH,
+  type MemoryKindDto, type MemoryManagementListDto, type MemoryManagementQueryDto,
+  type MemoryRecordDto, type MemorySearchMode,
+} from '../../shared/memory-contracts.ts'
+import type { MemoryService } from './service.ts'
+import type { MemoryRecord } from './store.ts'
+
+export class MemoryManagementError extends Error {}
+
+export function memoryRecordDto(record: MemoryRecord): MemoryRecordDto {
+  return {
+    id: record.id, kind: record.kind, title: record.title, summary: record.summary, content: record.content,
+    tags: record.tags, ...(record.sourceSessionId === undefined ? {} : { sourceSessionId: record.sourceSessionId }),
+    createdAt: record.createdAt, updatedAt: record.updatedAt,
+  }
+}
+
+function readKind(value: unknown): MemoryKindDto | undefined {
+  if (value === undefined || value === '') return undefined
+  if (typeof value !== 'string' || !(MEMORY_KIND_VALUES as readonly string[]).includes(value)) {
+    throw new MemoryManagementError('记忆类型无效。')
+  }
+  return value as MemoryKindDto
+}
+
+function readLimit(value: unknown): number {
+  if (value === undefined || value === null || value === '') return 100
+  const limit = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(limit)) throw new MemoryManagementError('limit 必须是数字。')
+  return Math.max(1, Math.min(500, Math.trunc(limit)))
+}
+
+export function parseMemoryManagementQuery(searchParams: URLSearchParams): MemoryManagementQueryDto {
+  const projectKey = (searchParams.get('project') ?? '').trim()
+  if (projectKey === '') throw new MemoryManagementError('缺少项目键。')
+  const rawMode = searchParams.get('mode') ?? 'list'
+  if (rawMode !== 'list' && rawMode !== 'fulltext' && rawMode !== 'vector') throw new MemoryManagementError('检索模式无效。')
+  const query = (searchParams.get('query') ?? '').trim()
+  if ((rawMode === 'fulltext' || rawMode === 'vector') && query === '') throw new MemoryManagementError('请输入检索词。')
+  const kind = readKind(searchParams.get('kind') ?? undefined)
+  const tag = (searchParams.get('tag') ?? '').trim() || undefined
+  return { projectKey, mode: rawMode as MemorySearchMode, ...(query === '' ? {} : { query }), ...(kind === undefined ? {} : { kind }), ...(tag === undefined ? {} : { tag }), limit: readLimit(searchParams.get('limit') ?? undefined) }
+}
+
+export function listManagedMemories(service: MemoryService, query: MemoryManagementQueryDto): MemoryManagementListDto {
+  const store = service.getStore(query.projectKey)
+  const limit = readLimit(query.limit)
+  let records: readonly MemoryRecord[]
+  if (query.mode === 'fulltext') records = store.searchFullText(query.query ?? '', { ...(query.kind === undefined ? {} : { kind: query.kind }), ...(query.tag === undefined ? {} : { tag: query.tag }), limit }).map(hit => hit.record)
+  else if (query.mode === 'vector') records = store.searchVector(query.query ?? '', { ...(query.kind === undefined ? {} : { kind: query.kind }), ...(query.tag === undefined ? {} : { tag: query.tag }), limit }).map(hit => hit.record)
+  else records = store.list({ ...(query.kind === undefined ? {} : { kind: query.kind }), ...(query.tag === undefined ? {} : { tag: query.tag }), limit })
+  const project = service.listProjects().find(item => item.projectKey === query.projectKey)
+  return { projectKey: query.projectKey, rootPath: project?.rootPath ?? null, mode: query.mode ?? 'list', records: records.map(memoryRecordDto), total: store.count() }
+}
+
+export function registerMemoryManagementRoute(ctx: Context, service: MemoryService): () => void {
+  const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const url = new URL(request.url ?? '/', 'http://dsh.local')
+    if (url.pathname !== MEMORY_MANAGEMENT_PATH) { sendJson(response, 404, { ok: false, error: 'Not Found' }); return }
+    if (request.method === 'GET') {
+      try {
+        if (!url.searchParams.has('project')) {
+          sendJson(response, 200, { ok: true, value: { projects: service.listProjects() } })
+          return
+        }
+        sendJson(response, 200, { ok: true, value: listManagedMemories(service, parseMemoryManagementQuery(url.searchParams)) })
+      } catch (error) {
+        sendJson(response, error instanceof MemoryManagementError ? 400 : 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+      }
+      return
+    }
+    if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'Method Not Allowed' }); return }
+    if (!isSameOriginMutation(request)) { sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' }); return }
+    let body: Record<string, unknown>
+    try { body = await readRequestJsonObject(request) } catch { sendJson(response, 400, { ok: false, error: 'Malformed JSON request.' }); return }
+    const projectKey = typeof body.projectKey === 'string' ? body.projectKey.trim() : ''
+    if (!/^[0-9a-f]{64}$/.test(projectKey)) { sendJson(response, 400, { ok: false, error: '项目键无效。' }); return }
+    try {
+      const action = body.action
+      if (action === 'update') {
+        const id = typeof body.id === 'string' ? body.id : ''
+        if (id === '') throw new MemoryManagementError('缺少记忆 id。')
+        const record = service.getStore(projectKey).update(id, {
+          ...(body.kind === undefined ? {} : { kind: readKind(body.kind)! }),
+          ...(typeof body.title === 'string' ? { title: body.title } : {}),
+          ...(typeof body.summary === 'string' ? { summary: body.summary } : {}),
+          ...(typeof body.content === 'string' ? { content: body.content } : {}),
+          ...(Array.isArray(body.tags) && body.tags.every(item => typeof item === 'string') ? { tags: body.tags as string[] } : {}),
+        })
+        sendJson(response, 200, { ok: true, value: { action: 'update', record: memoryRecordDto(record) } })
+        return
+      }
+      if (action === 'delete') {
+        const id = typeof body.id === 'string' ? body.id : ''
+        if (id === '') throw new MemoryManagementError('缺少记忆 id。')
+        sendJson(response, 200, { ok: true, value: { action: 'delete', deleted: service.getStore(projectKey).delete(id) } })
+        return
+      }
+      if (action === 'clear') { sendJson(response, 200, { ok: true, value: { action: 'clear', cleared: service.getStore(projectKey).clear() } }); return }
+      if (action === 'reindex') { sendJson(response, 200, { ok: true, value: { action: 'reindex', reindexed: service.getStore(projectKey).reindexEmbeddings() } }); return }
+      throw new MemoryManagementError('不支持的管理动作。')
+    } catch (error) {
+      sendJson(response, error instanceof MemoryManagementError ? 400 : 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return ctx.webServer.register({ kind: 'exact', path: MEMORY_MANAGEMENT_PATH, handler })
+}

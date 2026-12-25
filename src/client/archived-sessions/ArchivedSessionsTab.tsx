@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   Button, Checkbox, IconChevronDownOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, Menu, Modal, RiskConfirmation, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -12,7 +12,7 @@ import {
 } from '../../shared/archived-sessions.ts'
 import { ArchivedSessionsChangedError, loadArchivedSessions, requestArchivedSessionsMutation } from './api.ts'
 import type { ArchivedSessionsLocaleKey } from './locales.ts'
-import { errorMessage, removeArchivedSessionsFromPage, scheduleArchivedSessionsSearch } from './query.ts'
+import { errorMessage, groupArchivedSessionsByWorkspace, removeArchivedSessionsFromPage, scheduleArchivedSessionsSearch } from './query.ts'
 
 export interface ArchivedSessionsTabProps {
   readonly t: (key: ArchivedSessionsLocaleKey, params?: Record<string, string>) => string
@@ -38,31 +38,38 @@ const SORT_LABELS: Record<ArchivedSessionsSort, ArchivedSessionsLocaleKey> = {
 }
 
 const rootStyle: CSSProperties = {
-  color: 'var(--dsw-alias-label-primary)', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0, width: '100%',
+  color: 'var(--dsw-alias-label-primary)', display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0, width: '100%',
 }
 const headingStyle: CSSProperties = { alignItems: 'flex-start', display: 'flex', flexDirection: 'column', gap: 4 }
-const titleStyle: CSSProperties = { fontSize: 18, fontWeight: 600, lineHeight: '26px', margin: 0 }
+const titleStyle: CSSProperties = { fontSize: 20, fontWeight: 600, letterSpacing: '-0.01em', lineHeight: '28px', margin: 0 }
 const descriptionStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 13, lineHeight: '20px', margin: 0 }
-const toolbarStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'nowrap', gap: 8, minWidth: 0 }
-const searchStyle: CSSProperties = { flex: '1 1 0%', minWidth: 120 }
+const panelStyle: CSSProperties = {
+  background: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2))',
+  border: '0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2))',
+  borderRadius: 'var(--dsw-radius-xl)', boxSizing: 'border-box', minWidth: 0, overflow: 'hidden',
+}
+const panelHeadStyle: CSSProperties = { alignItems: 'center', borderBottom: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexWrap: 'wrap', gap: '4px 8px', minHeight: 44, padding: '6px 10px 8px' }
+const searchStyle: CSSProperties = { flex: '1 1 180px', minWidth: 120 }
 const searchInputStyle: CSSProperties = { width: '100%' }
+const toolbarActionStyle: CSSProperties = { alignItems: 'center', display: 'inline-flex', flexWrap: 'wrap', gap: 2, marginLeft: 'auto' }
+const summaryBarStyle: CSSProperties = { alignItems: 'center', color: 'var(--dsw-alias-label-tertiary)', display: 'flex', flexWrap: 'wrap', fontSize: 11, gap: '4px 10px', lineHeight: '16px', minHeight: 26, padding: '6px 12px 2px' }
+const countStyle: CSSProperties = { flex: 'none', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
 const metaStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '18px', margin: 0 }
-const noticeStyle: CSSProperties = {
-  borderRadius: 'var(--dsw-radius-md)', fontSize: 13, lineHeight: '20px', margin: 0, padding: '8px 12px',
-}
-const listStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 0, listStyle: 'none', margin: 0, padding: 0 }
-const rowStyle: CSSProperties = {
-  alignItems: 'center', borderBottom: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexWrap: 'wrap',
-  gap: 8, justifyContent: 'space-between', padding: '10px 4px',
-}
-const rowMainStyle: CSSProperties = { display: 'flex', flex: '1 1 360px', flexDirection: 'column', gap: 4, minWidth: 0 }
-const rowMetaStyle: CSSProperties = { alignItems: 'center', color: 'var(--dsw-alias-label-tertiary)', display: 'flex', flexWrap: 'wrap', fontSize: 12, gap: '2px 10px', lineHeight: '18px' }
-const rowActionsStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }
-const selectionStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 10, minHeight: 28 }
+const noticeStyle: CSSProperties = { borderRadius: 'var(--dsw-radius-md)', fontSize: 13, lineHeight: '20px', margin: '0 10px 8px', padding: '8px 12px' }
+const listStyle: CSSProperties = { display: 'flex', flexDirection: 'column', listStyle: 'none', margin: 0, padding: 0 }
+const groupStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }
+const groupHeadStyle: CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, minHeight: 26, padding: '5px 12px 1px' }
+const groupLabelStyle: CSSProperties = { alignItems: 'center', color: 'var(--dsw-alias-label-tertiary)', display: 'inline-flex', fontSize: 11, fontWeight: 500, gap: 5, lineHeight: '16px' }
+const groupCountStyle: CSSProperties = { color: 'var(--dsw-alias-label-caption)', fontSize: 11, fontVariantNumeric: 'tabular-nums', lineHeight: '16px' }
+const rowStyle: CSSProperties = { alignItems: 'flex-start', borderBottom: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', padding: '9px 12px' }
+const rowMainStyle: CSSProperties = { display: 'flex', flex: '1 1 300px', flexDirection: 'column', gap: 4, minWidth: 0 }
+const rowMetaStyle: CSSProperties = { alignItems: 'center', color: 'var(--dsw-alias-label-tertiary)', display: 'flex', flexWrap: 'wrap', fontSize: 11, gap: '2px 10px', lineHeight: '16px' }
+const rowActionsStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 2, justifyContent: 'flex-end' }
+const selectionStyle: CSSProperties = { alignItems: 'center', borderBottom: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexWrap: 'wrap', gap: 8, minHeight: 38, padding: '6px 12px' }
 const spacerStyle: CSSProperties = { flex: 1 }
 const emptyStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexDirection: 'column', gap: 4, padding: '32px 12px', textAlign: 'center' }
-const paginationStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }
-const pageButtonsStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 6 }
+const paginationStyle: CSSProperties = { alignItems: 'center', borderTop: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', padding: '7px 10px' }
+const pageButtonsStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 2 }
 
 const formatTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format
 
@@ -270,6 +277,8 @@ export function ArchivedSessionsTab(props: ArchivedSessionsTabProps): React.JSX.
   const sortItems = (Object.keys(SORT_LABELS) as ArchivedSessionsSort[]).map(id => ({ id, label: t(SORT_LABELS[id]) }))
   const pageSizeItems = PAGE_SIZE_OPTIONS.map(size => ({ id: String(size), label: t('pageSizeOption', { size: String(size) }) }))
 
+  const groupedItems = useMemo(() => groupArchivedSessionsByWorkspace(pageItems), [pageItems])
+
   return (
     <div style={rootStyle} data-archived-sessions-tab>
       <div style={headingStyle}>
@@ -277,121 +286,135 @@ export function ArchivedSessionsTab(props: ArchivedSessionsTabProps): React.JSX.
         <p style={descriptionStyle}>{t('description')}</p>
       </div>
 
-      <div style={toolbarStyle} role="search" aria-label={t('filtersLabel')}>
-        <div style={searchStyle}>
-          <Input type="search" value={searchText} icon={<IconSearchOutlineRegular size={14} />} style={searchInputStyle}
-            aria-label={t('searchLabel')} placeholder={t('searchPlaceholder')}
-            onChange={event => { setSearchText(event.target.value) }} onKeyDown={onSearchKeyDown} />
-        </div>
-        <Menu open={openMenu === 'workspace'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
-          selectedId={workspaceFilter} items={workspaceItems}
-          onSelect={id => { setWorkspaceFilter(id); setPage(1); setSelectedIds(new Set()); setOpenMenu(null); setNotice(null) }}
-          anchor={<Button variant="outline" size="sm" aria-label={t('workspaceFilter')} aria-haspopup="menu" aria-expanded={openMenu === 'workspace'} onClick={() => { setOpenMenu(openMenu === 'workspace' ? null : 'workspace') }}>
-            <span>{workspaceLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
-          </Button>} />
-        <Menu open={openMenu === 'sort'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="end"
-          selectedId={sort} items={sortItems}
-          onSelect={id => { setSort(id as ArchivedSessionsSort); setPage(1); setSelectedIds(new Set()); setOpenMenu(null); setNotice(null) }}
-          anchor={<Button variant="outline" size="sm" aria-label={t('sortLabel')} aria-haspopup="menu" aria-expanded={openMenu === 'sort'} onClick={() => { setOpenMenu(openMenu === 'sort' ? null : 'sort') }}>
-            <span>{t(SORT_LABELS[sort])}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
-          </Button>} />
-        <Button variant="ghost" size="sm" disabled={!hasFilters || loading} onClick={resetFilters}>{t('resetFilters')}</Button>
-        <Button variant="outline" size="sm" icon={<IconRefreshOutlineRegular size={14} />} disabled={loading || busy !== null}
-          onClick={refreshList}>{t('refresh')}</Button>
-      </div>
-      {searchPending && <span style={metaStyle} role="status">{t('searchPending')}</span>}
-
-      <div style={metaStyle} aria-live="polite">
-        {snapshot === null ? '' : snapshot.total === snapshot.totalArchived
-          ? t('totalSummary', { total: String(snapshot.totalArchived) })
-          : t('filteredSummary', { total: String(snapshot.total), all: String(snapshot.totalArchived) })}
-        {loading && snapshot !== null ? ` ${t('loading')}` : ''}
-        {!loading && !loadError && loadingTitles && ` ${t('loadingTitles')}`}
-      </div>
-
-      {loadError !== null && <p style={{ ...noticeStyle, ...noticeBackground('error') }} role="alert">
-        {t('loadFailed', { message: loadError })}
-      </p>}
-      {loadError !== null && <div><Button variant="outline" size="sm" onClick={refreshList}>{t('retry')}</Button></div>}
-      {snapshot?.incompleteTitles && !loading && <p style={{ ...noticeStyle, ...noticeBackground('warning') }} role="status">{t('incompleteTitles')}</p>}
-      {loading && snapshot === null && <p style={metaStyle} role="status">{t('loading')}</p>}
-      {busy === 'deleteAll' && <p style={metaStyle} role="status">{t('deletingAll')}</p>}
-      {notice !== null && <p style={{ ...noticeStyle, ...noticeBackground(notice.tone) }} role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.text}</p>}
-
-      {snapshot !== null && snapshot.total === 0 && !snapshot.incompleteTitles && <div style={emptyStyle} role="status">
-        <strong>{snapshot.totalArchived === 0 ? t('noArchived') : t('noMatches')}</strong>
-        <span style={metaStyle}>{snapshot.totalArchived === 0 ? t('noArchivedHint') : t('noMatchesHint')}</span>
-      </div>}
-
-      {snapshot !== null && snapshot.totalArchived > 0 && (
-        <div style={selectionStyle}>
-          <Checkbox checked={pageAllSelected} indeterminate={pageSelectedCount > 0 && !pageAllSelected}
-            label={t('selectPage')} disabled={selectionDisabled || pageItems.length === 0} onChange={togglePageSelection} />
-          <span style={metaStyle}>{t('selectedCount', { count: String(selectedIds.size) })}</span>
-          <span style={spacerStyle} />
-          <Button variant="outline" size="sm" disabled={selectionDisabled || selectedIds.size === 0}
-            onClick={() => { void runMutation({ action: 'restore', sessionIds: [...selectedIds] }) }}>
-            {t('batchRestore', { count: String(selectedIds.size) })}
-          </Button>
-          <Button variant="primary" size="sm" disabled={selectionDisabled || selectedIds.size === 0}
-            onClick={() => { if (busy === null) setConfirmDeleteIds([...selectedIds]) }}>
-            {t('batchDelete', { count: String(selectedIds.size) })}
-          </Button>
-          <Button variant="outline" size="sm" disabled={busy !== null || loading || searchPending || loadingTitles}
-            onClick={() => {
-              setDeleteAllAcknowledged(false)
-              setDeleteAllTarget({ archiveVersion: snapshot.archiveVersion, totalArchived: snapshot.totalArchived })
-            }}>
-            {t('deleteAll', { count: String(snapshot.totalArchived) })}
-          </Button>
-        </div>
-      )}
-      {snapshot !== null && snapshot.total > 0 && <>
-        <ul style={listStyle} aria-busy={loading}>
-          {pageItems.map(item => {
-            const loadingName = loadingTitles && item.available && item.name === null
-            let name = item.name ?? t('untitled')
-            if (loadingName) name = t('loadingTitle')
-            if (item.titleReadFailed) name = t('titleUnavailable')
-            const rowDisabled = busy !== null || loading || loadingName
-            const checked = selectedIds.has(item.sessionId)
-            return <li key={item.sessionId} style={rowStyle} data-session-id={item.sessionId}>
-              <div style={rowMainStyle}>
-                <Checkbox checked={checked} label={name} title={t('selectSession', { name })}
-                  disabled={rowDisabled} onChange={next => { toggleSelection(item.sessionId, next) }} />
-                <div style={rowMetaStyle}>
-                  <span>{item.workspaceTitle ?? t('noWorkspaceValue')}</span>
-                  {item.createdAt !== null && <span>{t('createdAtText', { time: formatTime(item.createdAt) })}</span>}
-                  {item.updatedAt !== null && <span>{t('updatedAtText', { time: formatTime(item.updatedAt) })}</span>}
-                  {!item.available && <Tag tone="danger">{t('missingRecord')}</Tag>}
-                  <span title={item.sessionId}>{item.sessionId}</span>
-                </div>
-              </div>
-              <div style={rowActionsStyle}>
-                <Button variant="outline" size="sm" disabled={rowDisabled} aria-label={t('restoreAria', { name })}
-                  onClick={() => { void runMutation({ action: 'restore', sessionIds: [item.sessionId] }) }}>{t('restore')}</Button>
-                <Button variant="ghost" size="sm" disabled={rowDisabled} aria-label={t('deleteAria', { name })}
-                  onClick={() => { if (busy === null) setConfirmDeleteIds([item.sessionId]) }}>{t('delete')}</Button>
-              </div>
-            </li>
-          })}
-        </ul>
-        <div style={paginationStyle}>
-          <span style={metaStyle}>{t('pageSummary', { page: String(snapshot.page), pageCount: String(snapshot.pageCount) })}</span>
-          <div style={pageButtonsStyle}>
-            <Button variant="ghost" size="sm" disabled={loading || busy !== null || snapshot.page <= 1} onClick={() => { setPage(1) }}>{t('pageFirst')}</Button>
-            <Button variant="ghost" size="sm" disabled={loading || busy !== null || snapshot.page <= 1} onClick={() => { setPage(snapshot.page - 1) }}>{t('pagePrev')}</Button>
-            <Button variant="ghost" size="sm" disabled={loading || busy !== null || snapshot.page >= snapshot.pageCount} onClick={() => { setPage(snapshot.page + 1) }}>{t('pageNext')}</Button>
-            <Button variant="ghost" size="sm" disabled={loading || busy !== null || snapshot.page >= snapshot.pageCount} onClick={() => { setPage(snapshot.pageCount) }}>{t('pageLast')}</Button>
-            <Menu open={openMenu === 'pageSize'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="end"
-              selectedId={String(pageSize)} items={pageSizeItems}
-              onSelect={id => { setPageSize(Number(id)); setPage(1); setOpenMenu(null); setNotice(null) }}
-              anchor={<Button variant="ghost" size="sm" aria-label={t('pageSizeLabel')} aria-haspopup="menu" aria-expanded={openMenu === 'pageSize'} onClick={() => { setOpenMenu(openMenu === 'pageSize' ? null : 'pageSize') }}>
-                <span>{t('pageSizeOption', { size: String(pageSize) })}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
-              </Button>} />
+      <div style={panelStyle}>
+        <div style={panelHeadStyle} role="search" aria-label={t('filtersLabel')}>
+          <div style={searchStyle}>
+            <Input type="search" value={searchText} icon={<IconSearchOutlineRegular size={14} />} style={searchInputStyle}
+              aria-label={t('searchLabel')} placeholder={t('searchPlaceholder')}
+              onChange={event => { setSearchText(event.target.value) }} onKeyDown={onSearchKeyDown} />
+          </div>
+          <Menu open={openMenu === 'workspace'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
+            selectedId={workspaceFilter} items={workspaceItems}
+            onSelect={id => { setWorkspaceFilter(id); setPage(1); setSelectedIds(new Set()); setOpenMenu(null); setNotice(null) }}
+            anchor={<Button variant="ghost" size="sm" aria-label={t('workspaceFilter')} aria-haspopup="menu" aria-expanded={openMenu === 'workspace'} onClick={() => { setOpenMenu(openMenu === 'workspace' ? null : 'workspace') }}>
+              <span>{workspaceLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+            </Button>} />
+          <Menu open={openMenu === 'sort'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="end"
+            selectedId={sort} items={sortItems}
+            onSelect={id => { setSort(id as ArchivedSessionsSort); setPage(1); setSelectedIds(new Set()); setOpenMenu(null); setNotice(null) }}
+            anchor={<Button variant="ghost" size="sm" aria-label={t('sortLabel')} aria-haspopup="menu" aria-expanded={openMenu === 'sort'} onClick={() => { setOpenMenu(openMenu === 'sort' ? null : 'sort') }}>
+              <span>{t(SORT_LABELS[sort])}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+            </Button>} />
+          <div style={toolbarActionStyle}>
+            <Button variant="ghost" size="sm" disabled={!hasFilters || loading} onClick={resetFilters}>{t('resetFilters')}</Button>
+            <Button variant="ghost" size="sm" icon={<IconRefreshOutlineRegular size={14} />} disabled={loading || busy !== null}
+              onClick={refreshList}>{t('refresh')}</Button>
           </div>
         </div>
-      </>}
+        {searchPending && <span style={{ ...metaStyle, padding: '4px 12px 0' }} role="status">{t('searchPending')}</span>}
+
+        <div style={summaryBarStyle} aria-live="polite">
+          <span style={countStyle}>
+            {snapshot === null ? '' : snapshot.total === snapshot.totalArchived
+              ? t('totalSummary', { total: String(snapshot.totalArchived) })
+              : t('filteredSummary', { total: String(snapshot.total), all: String(snapshot.totalArchived) })}
+            {loading && snapshot !== null ? ' ' + t('loading') : ''}
+            {!loading && !loadError && loadingTitles ? ' ' + t('loadingTitles') : ''}
+          </span>
+        </div>
+
+        {loadError !== null && <p style={{ ...noticeStyle, ...noticeBackground('error') }} role="alert">
+          {t('loadFailed', { message: loadError })}
+        </p>}
+        {loadError !== null && <div style={{ padding: '0 12px 8px' }}><Button variant="outline" size="sm" onClick={refreshList}>{t('retry')}</Button></div>}
+        {snapshot?.incompleteTitles && !loading && <p style={{ ...noticeStyle, ...noticeBackground('warning') }} role="status">{t('incompleteTitles')}</p>}
+        {loading && snapshot === null && <p style={{ ...metaStyle, padding: '0 12px 8px' }} role="status">{t('loading')}</p>}
+        {busy === 'deleteAll' && <p style={{ ...metaStyle, padding: '0 12px 8px' }} role="status">{t('deletingAll')}</p>}
+        {notice !== null && <p style={{ ...noticeStyle, ...noticeBackground(notice.tone) }} role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.text}</p>}
+
+        {snapshot !== null && snapshot.total === 0 && !snapshot.incompleteTitles && <div style={emptyStyle} role="status">
+          <strong>{snapshot.totalArchived === 0 ? t('noArchived') : t('noMatches')}</strong>
+          <span style={metaStyle}>{snapshot.totalArchived === 0 ? t('noArchivedHint') : t('noMatchesHint')}</span>
+        </div>}
+
+        {snapshot !== null && snapshot.totalArchived > 0 && (
+          <div style={selectionStyle}>
+            <Checkbox checked={pageAllSelected} indeterminate={pageSelectedCount > 0 && !pageAllSelected}
+              label={t('selectPage')} disabled={selectionDisabled || pageItems.length === 0} onChange={togglePageSelection} />
+            <span style={metaStyle}>{t('selectedCount', { count: String(selectedIds.size) })}</span>
+            <span style={spacerStyle} />
+            <Button variant="outline" size="sm" disabled={selectionDisabled || selectedIds.size === 0}
+              onClick={() => { void runMutation({ action: 'restore', sessionIds: [...selectedIds] }) }}>
+              {t('batchRestore', { count: String(selectedIds.size) })}
+            </Button>
+            <Button variant="primary" size="sm" disabled={selectionDisabled || selectedIds.size === 0}
+              onClick={() => { if (busy === null) setConfirmDeleteIds([...selectedIds]) }}>
+              {t('batchDelete', { count: String(selectedIds.size) })}
+            </Button>
+            <Button variant="outline" size="sm" disabled={busy !== null || loading || searchPending || loadingTitles}
+              onClick={() => {
+                setDeleteAllAcknowledged(false)
+                setDeleteAllTarget({ archiveVersion: snapshot.archiveVersion, totalArchived: snapshot.totalArchived })
+              }}>
+              {t('deleteAll', { count: String(snapshot.totalArchived) })}
+            </Button>
+          </div>
+        )}
+
+        {snapshot !== null && snapshot.total > 0 && <>
+          <div style={listStyle} aria-busy={loading}>
+            {groupedItems.map(group => <section key={group.key} style={groupStyle} data-archived-sessions-group>
+              <div style={groupHeadStyle}>
+                <span style={groupLabelStyle}>{group.title ?? t('noWorkspaceValue')}</span>
+                <span style={groupCountStyle}>{t('groupCount', { count: String(group.items.length) })}</span>
+              </div>
+              <ul style={listStyle}>
+                {group.items.map(item => {
+                  const loadingName = loadingTitles && item.available && item.name === null
+                  let name = item.name ?? t('untitled')
+                  if (loadingName) name = t('loadingTitle')
+                  if (item.titleReadFailed) name = t('titleUnavailable')
+                  const rowDisabled = busy !== null || loading || loadingName
+                  const checked = selectedIds.has(item.sessionId)
+                  return <li key={item.sessionId} style={checked ? { ...rowStyle, background: 'var(--dsw-alias-interactive-bg-hover)' } : rowStyle} data-session-id={item.sessionId}>
+                    <div style={rowMainStyle}>
+                      <Checkbox checked={checked} label={name} title={t('selectSession', { name })}
+                        disabled={rowDisabled} onChange={next => { toggleSelection(item.sessionId, next) }} />
+                      <div style={rowMetaStyle}>
+                        {item.createdAt !== null && <span>{t('createdAtText', { time: formatTime(item.createdAt) })}</span>}
+                        {item.updatedAt !== null && <span>{t('updatedAtText', { time: formatTime(item.updatedAt) })}</span>}
+                        {!item.available && <Tag tone="danger">{t('missingRecord')}</Tag>}
+                        <span title={item.sessionId}>{item.sessionId}</span>
+                      </div>
+                    </div>
+                    <div style={rowActionsStyle}>
+                      <Button variant="ghost" size="sm" disabled={rowDisabled} aria-label={t('restoreAria', { name })}
+                        onClick={() => { void runMutation({ action: 'restore', sessionIds: [item.sessionId] }) }}>{t('restore')}</Button>
+                      <Button variant="ghost" size="sm" disabled={rowDisabled} aria-label={t('deleteAria', { name })}
+                        onClick={() => { if (busy === null) setConfirmDeleteIds([item.sessionId]) }}>{t('delete')}</Button>
+                    </div>
+                  </li>
+                })}
+              </ul>
+            </section>)}
+          </div>
+          <div style={paginationStyle}>
+            <span style={metaStyle}>{t('pageSummary', { page: String(snapshot.page), pageCount: String(snapshot.pageCount) })}</span>
+            <div style={pageButtonsStyle}>
+              <Button variant="ghost" size="sm" disabled={loading || busy !== null || snapshot.page <= 1} onClick={() => { setPage(1) }}>{t('pageFirst')}</Button>
+              <Button variant="ghost" size="sm" disabled={loading || busy !== null || snapshot.page <= 1} onClick={() => { setPage(snapshot.page - 1) }}>{t('pagePrev')}</Button>
+              <Button variant="ghost" size="sm" disabled={loading || busy !== null || snapshot.page >= snapshot.pageCount} onClick={() => { setPage(snapshot.page + 1) }}>{t('pageNext')}</Button>
+              <Button variant="ghost" size="sm" disabled={loading || busy !== null || snapshot.page >= snapshot.pageCount} onClick={() => { setPage(snapshot.pageCount) }}>{t('pageLast')}</Button>
+              <Menu open={openMenu === 'pageSize'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="end"
+                selectedId={String(pageSize)} items={pageSizeItems}
+                onSelect={id => { setPageSize(Number(id)); setPage(1); setOpenMenu(null); setNotice(null) }}
+                anchor={<Button variant="ghost" size="sm" aria-label={t('pageSizeLabel')} aria-haspopup="menu" aria-expanded={openMenu === 'pageSize'} onClick={() => { setOpenMenu(openMenu === 'pageSize' ? null : 'pageSize') }}>
+                  <span>{t('pageSizeOption', { size: String(pageSize) })}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+                </Button>} />
+            </div>
+          </div>
+        </>}
+      </div>
 
       {deleteAllTarget !== null && <RiskConfirmation
         open

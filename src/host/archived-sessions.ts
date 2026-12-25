@@ -2,6 +2,7 @@ import { hash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { scheduler } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { SessionId, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -61,6 +62,7 @@ export interface ArchivedSessionsServices {
   readonly workspaceRegistry?: ArchivedSessionsRegistryLike
   readonly sessionPersistence?: ArchivedSessionsPersistenceLike
   readonly sessions?: Pick<Context['sessions'], 'get'>
+  readonly releaseSession?: (sessionId: string) => Promise<void>
   readonly notifySessionRemoved?: (sessionId: string) => void
 }
 
@@ -180,6 +182,43 @@ function errorMessage(error: unknown): string {
 function requireRegistry(services: ArchivedSessionsServices): ArchivedSessionsRegistryLike {
   if (services.workspaceRegistry === undefined) throw new Error('Workspace registry is unavailable.')
   return services.workspaceRegistry
+}
+
+/**
+ * 0.3.0-rc.4 的 session-controller 丢弃了 AgentHandle 的 dispose 闭包；按 id 释放只能
+ * 找到 agent-loop 注册在 owner fiber 上的唯一生命周期 effect，调用它才会走完整的
+ * cancel → whenIdle → scope → data.close → detachAgent → detachSession 清理。
+ */
+export function findAgentLifecycleDisposer(agent: unknown, sessionId: string): (() => unknown) | undefined {
+  const ownerFiber = (agent as { ctx?: { fiber?: { parent?: { fiber?: { _disposables?: Iterable<unknown> } } } } })
+    .ctx?.fiber?.parent?.fiber
+  if (ownerFiber?._disposables === undefined) return undefined
+  for (const candidate of ownerFiber._disposables) {
+    if (typeof candidate !== 'function') continue
+    for (const key of Object.getOwnPropertySymbols(candidate)) {
+      const meta = Reflect.get(candidate, key) as { label?: unknown } | undefined
+      if (meta?.label === `agentLoop.lifecycle(${sessionId})`) return candidate as () => unknown
+    }
+  }
+  return undefined
+}
+
+export async function releaseLiveArchivedSession(ctx: Context, sessionId: string): Promise<void> {
+  const agent = ctx.get('agents')?.get(SessionId(sessionId))
+  if (agent !== undefined) {
+    const dispose = findAgentLifecycleDisposer(agent, sessionId)
+    if (dispose === undefined) throw new Error('找不到该会话的 Agent 生命周期，无法安全关闭。')
+    await dispose()
+  }
+  if (ctx.get('sessions')?.get(SessionId(sessionId)) !== undefined) {
+    const store = (ctx.get('sessions') as unknown as { store?: Map<string, { detach?: () => void }> }).store
+    const entry = store?.get(sessionId)
+    if (entry?.detach === undefined) throw new Error('会话仍处于打开状态，无法安全关闭。')
+    entry.detach()
+  }
+  if (ctx.get('sessions')?.get(SessionId(sessionId)) !== undefined || ctx.get('agents')?.get(SessionId(sessionId)) !== undefined) {
+    throw new Error('会话仍处于打开状态，无法安全关闭。')
+  }
 }
 
 type ArchivedSessionDetails = Pick<ArchivedSessionDto, 'name' | 'cwd' | 'createdAt' | 'updatedAt'>
@@ -396,6 +435,14 @@ export async function mutateArchivedSessions(
         results.push({ sessionId, ok: false, error: '会话不在已归档列表中，未执行删除。' })
         continue
       }
+      if (services.sessions?.get(SessionId(sessionId)) !== undefined && services.releaseSession !== undefined) {
+        try {
+          await services.releaseSession(sessionId)
+        } catch (error) {
+          results.push({ sessionId, ok: false, error: `无法关闭已加载的会话：${errorMessage(error)}` })
+          continue
+        }
+      }
       if (services.sessions?.get(SessionId(sessionId)) !== undefined) {
         results.push({ sessionId, ok: false, error: '会话仍处于打开状态，无法删除。请重新加载 DSH 后再试。' })
         continue
@@ -457,6 +504,7 @@ function archivedSessionsServicesFromContext(ctx: Context): ArchivedSessionsServ
     workspaceRegistry: ctx.get('workspaceRegistry') as unknown as ArchivedSessionsRegistryLike | undefined,
     sessionPersistence: ctx.get('sessionPersistence') as unknown as ArchivedSessionsPersistenceLike | undefined,
     sessions: ctx.get('sessions'),
+    releaseSession: sessionId => releaseLiveArchivedSession(ctx, sessionId),
     notifySessionRemoved: sessionId => {
       (ctx as unknown as { emit(event: 'api-session/removed', sessionId: string): void })
         .emit('api-session/removed', sessionId)

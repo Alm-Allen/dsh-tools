@@ -34,7 +34,7 @@ export interface AdvisorStateDto {
   /** The consultation currently waiting on the advisor model, if any. */
   activeConsultation: AdvisorActiveConsultation | null
 }
-export type AdvisorResultStatus = 'ok' | 'truncated' | 'declined' | 'empty-output' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled'
+export type AdvisorResultStatus = 'ok' | 'truncated' | 'declined' | 'empty-output' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled' | 'started'
 export interface AdvisorTokenUsage {
   inputTokens?: number
   outputTokens?: number
@@ -65,4 +65,6 @@ export interface AdvisorResult {
   advisor?: AdvisorRoute
   usage?: AdvisorTokenUsage
   detail?: string
+  /** Present when the consultation was started for runtime-delivered settlement. */
+  activationId?: string
 }
