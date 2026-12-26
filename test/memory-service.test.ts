@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryService } from '../src/host/memory/service.ts'
 import { MemoryVectorExtensionError } from '../src/host/memory/store.ts'
 import { normalizeProjectRoot, memoryDatabasePath } from '../src/host/memory/project-root.ts'
+import { projectKeyForId } from '../src/host/memory/identity.ts'
 import { WORK_HISTORY_TAG } from '../src/shared/memory-contracts.ts'
 
 const tempDirs: string[] = []
@@ -20,7 +21,7 @@ function contextFor(projectRoot: string | undefined) {
 }
 
 describe('memory service isolation', () => {
-  it('writes to $DSH_HOME by project and never mixes projects', async () => {
+  it('writes each project to its own UUID identity under $DSH_HOME and never mixes projects', async () => {
     const home = await tempDir('home')
     process.env.DSH_HOME = home
     const projectA = await tempDir('proj-a')
@@ -28,16 +29,22 @@ describe('memory service isolation', () => {
     const service = new MemoryService(contextFor(projectA))
     const agentA = { id: 'a', session: { id: 'session-a', header: { cwd: projectA } } }
     const agentB = { id: 'b', session: { id: 'session-b', header: { cwd: projectB } } }
-    await service.write(agentA, { kind: 'fact', title: 'Same title', content: 'alpha secret' })
+    const recordA = await service.write(agentA, { kind: 'fact', title: 'Same title', content: 'alpha secret' })
+    const markerA = (await fs.readFile(path.join(projectA, '.dsh', 'memory-id'), 'utf8')).trim()
+    expect(recordA.projectKey).toBe(projectKeyForId(markerA)!)
+    expect(await service.findContext(agentB)).toBeUndefined()
     expect(await service.list(agentB)).toEqual([])
-    const { projectKey } = await normalizeProjectRoot(projectA)
-    await expect(fs.stat(memoryDatabasePath(projectKey, home))).resolves.toBeTruthy()
+    await expect(fs.stat(memoryDatabasePath(recordA.projectKey, home))).resolves.toBeTruthy()
     expect((await service.searchFullText(agentA, 'secret'))[0]?.record.title).toBe('Same title')
+    const recordB = await service.write(agentB, { kind: 'fact', title: 'Other', content: 'beta' })
+    expect(recordB.projectKey).not.toBe(recordA.projectKey)
+    expect((await service.list(agentB)).map(record => record.content)).toEqual(['beta'])
     agentA.session.header.cwd = projectB
-    expect(await service.list(agentA)).toEqual([])
+    expect((await service.contextFor(agentA)).projectKey).toBe(recordB.projectKey)
+    expect((await service.list(agentA)).map(record => record.content)).toEqual(['beta'])
     const otherHome = await tempDir('home-2')
     process.env.DSH_HOME = otherHome
-    expect(await service.list(agentB)).toEqual([])
+    await expect(service.findContext(agentB)).rejects.toThrow('未登记')
     service.close()
   })
 

@@ -64,9 +64,9 @@ function candidates(store: SqliteMemoryStore, query: string, includeHistory: boo
   return { rows, snapshot, partial }
 }
 
-function source(record: MemoryRecord) {
+function source(record: MemoryRecord, project: string) {
   return {
-    id: record.id, revision: record.revision, kind: record.kind, status: record.status,
+    id: record.id, revision: record.revision, kind: record.kind, status: record.status, project,
     history: record.tags.includes(WORK_HISTORY_TAG), content: record.content.slice(0, 500),
     clipped: record.content.length > 500, reason: record.reason.slice(0, 400),
   }
@@ -91,25 +91,27 @@ async function researchModelRoute(ctx: Context, agent: unknown, configured: Opti
 
 export async function researchMemory(
   ctx: Context, service: MemoryService, agent: unknown, query: string, includeHistory: boolean,
-  signal: AbortSignal, configured?: OptimizerModel,
+  signal: AbortSignal, configured?: OptimizerModel, project?: string,
 ) {
   if (query.length > 1000) throw new Error('记忆研究问题请控制在 1000 字符以内。')
   signal.throwIfAborted()
-  const { store } = await service.contextFor(agent)
+  const context = await service.findContext(agent, project)
+  if (context === undefined) return { mode: 'empty', sources: [], project: project ?? '.' }
+  const { store } = context
   const { rows, snapshot, partial } = candidates(store, query, includeHistory)
-  if (!rows.length) return { mode: 'empty', sources: [] }
+  if (!rows.length) return { mode: 'empty', sources: [], project: context.project }
   const fallback = () => {
     const options = { knowledgeOnly: true, limit: 6 }
     const matches = store.searchFullText(query, options).map(hit => hit.record)
     if (!matches.length) matches.push(...store.searchVector(query, options).map(hit => hit.record))
     if (includeHistory) matches.push(...store.searchFullText(query, { tag: WORK_HISTORY_TAG, limit: 3 }).map(hit => hit.record))
-    return { mode: 'local', partial: true, sources: matches.map(source) }
+    return { mode: 'local', partial: true, project: context.project, sources: matches.map(record => source(record, context.project)) }
   }
   let parsed: z.infer<typeof researchOutput> | undefined
   try {
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
     const route = await researchModelRoute(ctx, agent, configured, requestSignal)
-    if (route && (await service.contextFor(agent)).store === store) {
+    if (route && (await service.findContext(agent, project))?.store === store) {
       const output = await requestMemoryModel(ctx, route, {
         purpose: 'memory-research', system: RESEARCH_PROMPT, input: { query, records: rows },
         maxTokens: 3000, signal: requestSignal,
@@ -120,7 +122,7 @@ export async function researchMemory(
     // 超时或模型不可用时只返回本地候选，不把上游异常或未验证的结论交给主会话
   }
   signal.throwIfAborted()
-  if ((await service.contextFor(agent)).store !== store) throw new Error('当前项目已切换，请重新检索记忆。')
+  if ((await service.findContext(agent, project))?.store !== store) throw new Error('当前项目已切换，请重新检索记忆。')
   signal.throwIfAborted()
   if (!parsed) return fallback()
   const cited = new Set<number>()
@@ -143,7 +145,7 @@ export async function researchMemory(
   const verified = store.applyResearch(snapshot, flags)
   if (!verified) return fallback()
   return {
-    mode: 'research', partial, findings: parsed.findings, conflicts: parsed.conflicts,
-    sources: [...cited].map(n => ({ ref: n, ...source(verified[n - 1]!) })),
+    mode: 'research', partial, project: context.project, findings: parsed.findings, conflicts: parsed.conflicts,
+    sources: [...cited].map(n => ({ ref: n, ...source(verified[n - 1]!, context.project) })),
   }
 }

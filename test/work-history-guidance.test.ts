@@ -65,7 +65,8 @@ describe('work-history guidance', () => {
 
   it('injects the work-history question every 30 model steps as a separate pre-step message', async () => {
     expect(WORK_HISTORY_REMINDER_INTERVAL).toBe(30)
-    expect(WORK_HISTORY_REMINDER).toBe('Did you actually add or modify project content this turn? If so and you have not recorded it yet, use work_history_write to save a work-history entry; otherwise ignore this reminder.')
+    expect(WORK_HISTORY_REMINDER).toContain('work_history_write once per affected project')
+    expect(WORK_HISTORY_REMINDER).toContain('checks without changes')
     const h = createHarness()
     expect(h.eventNames).not.toContain('agent/turn-stopping')
     const agent = mainAgent(0)

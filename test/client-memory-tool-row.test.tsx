@@ -40,6 +40,8 @@ function startProps(toolName: string, fields: Record<string, string>) {
 describe('memory tool row', () => {
   it('uses the Lucide brain glyph and covers every memory tool name', () => {
     expect(MEMORY_TOOL_VIEW_NAMES).toContain('memory_research')
+    expect(MEMORY_TOOL_VIEW_NAMES).toContain('memory_projects')
+    expect(MEMORY_TOOL_VIEW_NAMES).toContain('memory_register_projects')
     const icon = renderToStaticMarkup(createElement(BrainIcon, { size: 14 }))
     expect(icon).toContain('viewBox="0 0 24 24"')
     expect(icon).toContain('data-memory-brain-icon')

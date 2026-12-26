@@ -23,6 +23,7 @@ import { NOTIFICATION_BELL_FOOTER_SEAT_SIZE, notificationBellWidePlacement } fro
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
+import { MEMORY_PROJECT_REGISTRATION_QUESTION_ID } from '../src/shared/memory-registration.ts'
 
 const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
   Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), zh[key]) as never
@@ -492,6 +493,30 @@ describe('notification bell', () => {
       expect(html).toContain('data-question-option-marker="checkbox"')
       expect(html).not.toContain('data-question-option-marker="number"')
       expect(html).toContain('aria-pressed="false"')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('项目记忆登记气泡使用复选目录和确认选中、取消，不显示自由文本回复框', () => {
+    const record = { id: 'pending:a:registration', source: 'pending', title: '项目记忆范围登记', message: '会话 A', createdAt: 10,
+      action: { type: 'open-session' as const, sessionId: 'a' },
+      bubble: { question: { sessionId: 'a', key: 'registration', questions: [{
+        id: MEMORY_PROJECT_REGISTRATION_QUESTION_ID, question: '登记这些目录吗？', multiSelect: true,
+        options: [{ label: 'packages/a' }, { label: 'packages/b' }],
+      }] } } }
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const html = renderToStaticMarkup(createElement(ArrivalBubble, {
+        anchor: {} as HTMLButtonElement, record, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
+        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(), cancelQuestion: vi.fn(),
+      }))
+      expect(html).toContain('登记子项目')
+      expect(html).toContain('data-question-option-marker="checkbox"')
+      expect(html).toContain('data-question-option="packages/a"')
+      expect(html).toContain('登记所选目录')
+      expect(html).toContain('取消')
+      expect(html).not.toContain('data-question-reply-input')
     } finally {
       vi.unstubAllGlobals()
     }

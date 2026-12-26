@@ -14,8 +14,7 @@ afterEach(async () => { for (const close of cleanup.splice(0)) await close() })
 
 async function setup(output = JSON.stringify(review), finish = 'stop', frozenClock = false) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-memory-research-'))
-  const other = path.join(home, 'other')
-  await fs.mkdir(other)
+  const other = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-memory-research-other-'))
   const agent = { session: { id: 'private-session-id', header: { cwd: home }, transcript: 'private-conversation' }, model: { current: () => ({ provider: 'p', model: 'm', reasoningEffort: 'high' }) } }
   const during = vi.fn()
   const stream = vi.fn(async function* (_options: unknown) {
@@ -29,8 +28,10 @@ async function setup(output = JSON.stringify(review), finish = 'stop', frozenClo
   const ctx = { get: () => undefined, llm: { stream, isModelInCatalog, resolveModelInfo } } as never
   let now = 0
   const service = new MemoryService(ctx, { home: () => home, now: () => frozenClock ? 42 : ++now })
-  cleanup.push(async () => { service.close(); await fs.rm(home, { recursive: true, force: true }) })
-  const { store } = await service.contextFor(agent)
+  cleanup.push(async () => { service.close(); await fs.rm(home, { recursive: true, force: true }); await fs.rm(other, { recursive: true, force: true }) })
+  const seed = await service.write(agent, { kind: 'note', title: 'seed', content: 'seed' })
+  const store = service.getStore(seed.projectKey)
+  store.clear()
   const controller = new AbortController()
   const run = (history = false, route?: OptimizerModel) => researchMemory(ctx, service, agent, '取消调拨时库存怎么处理？', history, controller.signal, route)
   const fact = (content: string) => store.write({ kind: 'fact', title: content, content })

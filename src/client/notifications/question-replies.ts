@@ -18,6 +18,7 @@ export interface QuestionReplyDraft {
 export interface PendingQuestionValue {
   readonly key: string
   answer?(answer: PendingQuestionAnswer): Promise<void>
+  dismiss?(): Promise<void>
 }
 
 export interface PendingQuestionSource {
@@ -71,4 +72,17 @@ export async function replyToPendingQuestion(
     throw new Error('该提问已失效，请在会话中查看')
   }
   await pending.answer(buildQuestionReply(question.questions, reply))
+}
+
+export async function dismissPendingQuestion(
+  source: PendingQuestionSource,
+  record: NotificationRecord,
+): Promise<void> {
+  const question = record.bubble?.question
+  if (question === undefined) throw new Error('这条通知没有可关闭的提问')
+  const pending = source.getSnapshot().get(question.sessionId)
+  if (pending === undefined || pending.key !== question.key || typeof pending.dismiss !== 'function') {
+    throw new Error('该提问已失效，请在会话中查看')
+  }
+  await pending.dismiss()
 }

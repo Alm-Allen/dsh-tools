@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { MemoryService } from '../src/host/memory/service.ts'
 import {
   formatMemoryOverview,
+  formatMemoryProjectOverview,
   installMemoryOverview,
   MEMORY_OVERVIEW_SOURCE_KIND,
   MEMORY_OVERVIEW_SUMMARY,
@@ -80,7 +81,7 @@ describe('session-start memory overview', () => {
 
     expect(injected).toHaveLength(1)
     const message = injected[0] as { content: Array<{ text: string }>; source: Record<string, unknown> }
-    expect(message.content[0].text.split('\n').every(line => line.startsWith('- '))).toBe(true)
+    expect(message.content[0].text.split('\n')[0]).toBe('当前项目（.）：4 条')
     expect(message.content[0].text).toContain('- "前端"：2 条')
     expect(message.content[0].text).toContain('- "共享"：1 条')
     expect(message.content[0].text).toContain('- "work-history"：1 条')
@@ -103,13 +104,62 @@ describe('session-start memory overview', () => {
 
     await h.created!({ agent: agentFor(project, injected) })
     expect(injected).toHaveLength(1)
-    expect((injected[0] as { content: Array<{ text: string }> }).content[0].text).toBe('当前项目暂无记忆。')
+    expect((injected[0] as { content: Array<{ text: string }> }).content[0].text).toBe('当前项目（.）：0 条')
 
     await h.created!({ agent: agentFor(project, injected, { origin: 'subagent' }) })
     await h.created!({ agent: agentFor(project, injected, { agentPreset: 'dsh-tools-advisor' }) })
     await expect(h.created!({ agent: agentFor(path.join(project, 'missing'), injected) })).resolves.toBeUndefined()
     expect(injected).toHaveLength(1)
     expect(h.warnings).toHaveLength(1)
+    stop()
+    service.close()
+  })
+
+  it('shows accessible subproject relative names and counts without content or creating an identity', async () => {
+    process.env.DSH_HOME = await tempDir('home-subprojects')
+    const project = await tempDir('project-subprojects')
+    const h = createHarness()
+    const service = new MemoryService(h.ctx)
+    const stop = installMemoryOverview(h.ctx, service)
+    const injected: unknown[] = []
+    const agent = agentFor(project, injected)
+    await h.created!({ agent })
+    expect((injected[0] as { content: Array<{ text: string }> }).content[0].text).toBe('当前项目（.）：0 条')
+    await expect(fs.stat(path.join(project, '.dsh', 'memory-id'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+    await service.write(agent, { kind: 'fact', title: '根记录', content: '根正文秘密' })
+    await fs.mkdir(path.join(project, 'docs'))
+    await service.registerProjects(agent, ['docs'])
+    await service.write(agent, { kind: 'fact', title: '子记录', content: '子正文秘密' }, 'docs')
+    await h.created!({ agent })
+    const text = (injected[1] as { content: Array<{ text: string }> }).content[0].text
+    expect(text).toContain('当前项目（.）：1 条')
+    expect(text).toContain('可访问的子项目：')
+    expect(text).toContain('- "docs"：1 条')
+    expect(text).not.toContain('子正文秘密')
+    expect(text).not.toContain(project)
+    expect(formatMemoryProjectOverview({ current: { total: 0, tagCounts: [], untaggedCount: 0 }, projects: [{ project: '.', count: 0 }, { project: 'docs', count: 2 }] })).toContain('- "docs"：2 条')
+    stop()
+    service.close()
+  })
+
+  it('lists registered descendant scopes when the current directory has no identity without creating a marker', async () => {
+    process.env.DSH_HOME = await tempDir('home-orphan-subprojects')
+    const project = await tempDir('project-orphan-subprojects')
+    const h = createHarness()
+    const service = new MemoryService(h.ctx)
+    const stop = installMemoryOverview(h.ctx, service)
+    const injected: unknown[] = []
+    const agent = agentFor(project, injected)
+    const child = path.join(project, 'docs')
+    await fs.mkdir(child)
+    await service.write(agentFor(child, []), { kind: 'fact', title: '子', content: '子正文' })
+    await h.created!({ agent })
+    const text = (injected[0] as { content: Array<{ text: string }> }).content[0].text
+    expect(text).toContain('当前项目（.）：0 条')
+    expect(text).toContain('- "docs"：1 条')
+    expect(text).not.toContain('子正文')
+    await expect(fs.stat(path.join(project, '.dsh', 'memory-id'))).rejects.toMatchObject({ code: 'ENOENT' })
     stop()
     service.close()
   })

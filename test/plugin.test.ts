@@ -6,6 +6,8 @@ import { OPTIMIZER_PATH } from '../src/shared/prompt-optimizer.ts'
 import { REASONING_SEED_MODELS_PATH } from '../src/shared/seed-contracts.ts'
 import { ARCHIVED_SESSIONS_PATH } from '../src/shared/archived-sessions.ts'
 import { MEMORY_MANAGEMENT_PATH } from '../src/shared/memory-contracts.ts'
+import { MEMORY_TRANSFER_PATH } from '../src/shared/memory-transfer.ts'
+import { registerMemoryManagementRoute } from '../src/host/memory/management.ts'
 import { ROUTE_PREFIX } from '../src/compat.ts'
 
 describe('dsh-tools host entry', () => {
@@ -38,12 +40,30 @@ describe('dsh-tools host entry', () => {
       ADVISOR_STATE_PATH,
       `${ROUTE_PREFIX}/advisor/settings`,
       MEMORY_MANAGEMENT_PATH,
+      MEMORY_TRANSFER_PATH,
       OPTIMIZER_PATH,
       ARCHIVED_SESSIONS_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_research', 'memory_vector_search', 'work_history_write']))
     expect(injected).toContainEqual(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'])
+  })
+
+  it('registers the memory transfer route with the management route and unregisters both together', () => {
+    const registered: string[] = []
+    const removed: string[] = []
+    const context = {
+      webServer: {
+        register: (route: { path: string }) => {
+          registered.push(route.path)
+          return () => { removed.push(route.path) }
+        },
+      },
+    }
+    const stop = registerMemoryManagementRoute(context as never, {} as never)
+    expect(registered).toEqual([MEMORY_MANAGEMENT_PATH, MEMORY_TRANSFER_PATH])
+    stop()
+    expect(removed).toEqual([MEMORY_MANAGEMENT_PATH, MEMORY_TRANSFER_PATH])
   })
 
   it('keeps old optimizer routes and reads an optional effort with the provider and model atomically', () => {

@@ -354,3 +354,52 @@ describe('sqlite-vec vector storage', () => {
     reopened.close()
   })
 })
+
+describe('memory store transfer snapshots', () => {
+  it('lists every record and revision for transfer beyond the public 500-row list limit', async () => {
+    const root = await tempDir('transfer-list')
+    const { projectKey } = await normalizeProjectRoot(root)
+    const store = new SqliteMemoryStore({ filePath: path.join(root, 'm.sqlite'), projectKey, now: (() => { let value = 0; return () => value++ })() })
+    let firstId = ''
+    for (let index = 0; index < 520; index++) {
+      const record = store.write({ kind: 'note', title: `record ${index}`, content: `body ${index}` })
+      if (index === 0) firstId = record.id
+    }
+    store.update(firstId, { revision: 1, content: 'revised body' })
+    store.write({ kind: 'note', title: 'history', content: 'history body', tags: [WORK_HISTORY_TAG] })
+    expect(store.list({ limit: 500 })).toHaveLength(500)
+    const all = store.listTransferRecords(true)
+    expect(all).toHaveLength(521)
+    expect(all.filter(record => record.tags.includes(WORK_HISTORY_TAG))).toHaveLength(1)
+    expect(all.find(record => record.id === firstId)?.revisions[0]?.content).toBe('body 0')
+    expect(store.listTransferRecords(false)).toHaveLength(520)
+    store.close()
+  })
+
+  it('classifies duplicates and conflicts, and rolls back the whole import when index generation fails', async () => {
+    const root = await tempDir('transfer-import')
+    const { projectKey } = await normalizeProjectRoot(root)
+    const source = new SqliteMemoryStore({ filePath: path.join(root, 'source.sqlite'), projectKey })
+    const original = source.write({ kind: 'fact', title: 'original', content: 'v1' })
+    source.update(original.id, { revision: 1, content: 'v2' })
+    const records = source.listTransferRecords(true)
+    const target = new SqliteMemoryStore({ filePath: path.join(root, 'target.sqlite'), projectKey })
+    expect(target.compareTransferRecords(records)).toMatchObject({ newCount: 1, duplicateCount: 0, conflictCount: 0 })
+    expect(target.importTransferRecords(records)).toMatchObject({ added: 1, skippedDuplicates: 0, conflicts: 0 })
+    expect(target.listTransferRecords(true)).toEqual(records)
+    expect(target.compareTransferRecords(records)).toMatchObject({ newCount: 0, duplicateCount: 1, conflictCount: 0 })
+    expect(target.importTransferRecords(records)).toMatchObject({ added: 0, skippedDuplicates: 1, conflicts: 0 })
+    target.update(original.id, { revision: 2, content: 'local change' })
+    expect(target.compareTransferRecords(records)).toMatchObject({ conflictCount: 1 })
+    expect(target.importTransferRecords(records).conflictRecordIds).toEqual([original.id])
+    expect(target.get(original.id)?.content).toBe('local change')
+    target.close()
+
+    const failing = new SqliteMemoryStore({ filePath: path.join(root, 'failing.sqlite'), projectKey, embedding: () => { throw new Error('embedding boom') } })
+    expect(() => failing.importTransferRecords(records)).toThrow('embedding boom')
+    expect(failing.listTransferRecords(true)).toEqual([])
+    expect(failing.count()).toBe(0)
+    failing.close()
+    source.close()
+  })
+})

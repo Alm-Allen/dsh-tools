@@ -9,12 +9,14 @@ import {
 import { loadMemoryManagement, loadMemoryProjects, mutateMemory } from './management-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, splitMemoryTags } from './view-model.ts'
+import { MemoryTransferPanel } from './MemoryTransferPanel.tsx'
 
 type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => string
 
 export interface MemoryManagerProps {
   readonly t: Translate
   readonly onSuccess: (text: string) => void
+  readonly pickDirectory?: () => Promise<string | null>
 }
 
 interface EditDraft {
@@ -86,7 +88,7 @@ const KIND_LABEL_KEYS: Record<MemoryKindDto, MemoryLocaleKey> = {
   fact: 'kindFact', decision: 'kindDecision', preference: 'kindPreference', reference: 'kindReference', note: 'kindNote',
 }
 
-export function MemoryManager({ t, onSuccess }: MemoryManagerProps): React.JSX.Element {
+export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProps): React.JSX.Element {
   const searchModeId = useId()
   const [projects, setProjects] = useState<readonly MemoryProjectSummaryDto[] | null>(null)
   const [projectsError, setProjectsError] = useState<string | null>(null)
@@ -319,6 +321,8 @@ export function MemoryManager({ t, onSuccess }: MemoryManagerProps): React.JSX.E
           </div>
         </div>}
       </>}
+
+      {projects !== null && <MemoryTransferPanel t={t} projects={projects} onSuccess={onSuccess} onChanged={refresh} pickDirectory={pickDirectory} />}
 
       <Modal open={editing !== null} onClose={() => { if (!busy) setEditing(null) }} title={t('editTitle')} closeLabel={t('close')}
         footer={<>

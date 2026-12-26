@@ -42,6 +42,7 @@ export interface MemoryRecordDto {
 
 export interface MemoryProjectSummaryDto {
   readonly projectKey: string
+  readonly projectId?: string | null
   readonly rootPath: string | null
   readonly count: number
   readonly updatedAt: number | null

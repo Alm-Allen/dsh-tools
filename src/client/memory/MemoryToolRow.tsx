@@ -6,7 +6,7 @@ import { BrainIcon } from './BrainIcon.tsx'
 import type { MemoryLocaleKey } from './locales.ts'
 
 export const MEMORY_TOOL_VIEW_NAMES = [
-  'memory_write', 'memory_read', 'memory_update', 'memory_delete',
+  'memory_projects', 'memory_register_projects', 'memory_write', 'memory_read', 'memory_update', 'memory_delete',
   'memory_list', 'memory_research', 'memory_search', 'memory_vector_search', 'work_history_write',
 ] as const
 
@@ -14,6 +14,8 @@ type MemoryToolState = 'preparing' | 'running' | 'ok' | 'error' | 'stopped'
 type MemoryToolRowProps = ToolCallViewProps & PropsLocale<'dsh-tools-memory'>
 
 const TITLE_KEYS: Readonly<Record<string, MemoryLocaleKey>> = {
+  memory_projects: 'toolTitleProjects',
+  memory_register_projects: 'toolTitleRegisterProjects',
   memory_write: 'toolTitleWrite',
   memory_read: 'toolTitleRead',
   memory_update: 'toolTitleUpdate',
@@ -26,6 +28,8 @@ const TITLE_KEYS: Readonly<Record<string, MemoryLocaleKey>> = {
 }
 
 const SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  memory_projects: [],
+  memory_register_projects: ['projects'],
   memory_write: ['sentence'],
   memory_read: ['id'],
   memory_update: ['id'],

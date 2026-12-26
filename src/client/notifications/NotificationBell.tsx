@@ -9,6 +9,7 @@ import { NotificationItem } from './NotificationItem.tsx'
 import { desktopUpdateBubbleAction } from './desktop-updates.ts'
 import type { NotificationLocaleKey } from './locales.ts'
 import { questionReplyDraft, toggleQuestionOption, type QuestionReplyDraft } from './question-replies.ts'
+import { isMemoryProjectRegistrationQuestion, memoryProjectRegistrationReply } from './memory-registration.ts'
 import { notificationActionButtonStyle, notificationBodyTextStyle, notificationMetaTextStyle, notificationMessageTextStyle, notificationPrimaryButtonProps, notificationSecondaryButtonProps, notificationTitleTextStyle } from './notification-styles.ts'
 import { pluginRestartReasonKey } from './notification-restart.ts'
 
@@ -22,6 +23,7 @@ export interface NotificationBellProps {
   readonly updatePlugin: (record: NotificationRecord, onBubbleUpdated?: (message: string) => void) => Promise<void>
   readonly openDesktopUpdate?: () => void
   readonly answerQuestion?: (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]) => Promise<void>
+  readonly cancelQuestion?: (record: NotificationRecord) => Promise<void>
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
@@ -267,14 +269,16 @@ interface ArrivalBubbleProps {
   readonly updatePlugin: (record: NotificationRecord) => Promise<void>
   readonly openDesktopUpdate?: () => void
   readonly answerQuestion?: (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]) => Promise<void>
+  readonly cancelQuestion?: (record: NotificationRecord) => Promise<void>
   readonly maxWidth?: number
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
-export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChange, updatePlugin, openDesktopUpdate, answerQuestion, maxWidth, t }: ArrivalBubbleProps): React.JSX.Element {
+export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChange, updatePlugin, openDesktopUpdate, answerQuestion, cancelQuestion, maxWidth, t }: ArrivalBubbleProps): React.JSX.Element {
   const bubble = useRef<HTMLDivElement>(null)
   const question = record.bubble?.question
   const firstQuestion = question?.questions[0]
+  const memoryRegistration = isMemoryProjectRegistrationQuestion(firstQuestion)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const [closeHovered, setCloseHovered] = useState(false)
@@ -307,10 +311,25 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     setReplying(true)
     setReplyFailed(false)
     try {
-      const answers = question.questions.map((item, index) => index === 0
-        ? questionReplyDraft(firstQuestion, selectedOptions, reply)
-        : { selected: [] })
+      const answers = memoryRegistration
+        ? memoryProjectRegistrationReply(firstQuestion, selectedOptions)
+        : question.questions.map((item, index) => index === 0
+          ? questionReplyDraft(firstQuestion, selectedOptions, reply)
+          : { selected: [] })
       await answerQuestion(record, answers)
+      onClose()
+    } catch {
+      setReplyFailed(true)
+    } finally {
+      setReplying(false)
+    }
+  }
+  const cancelQuestionReply = async (): Promise<void> => {
+    if (replying || cancelQuestion === undefined) return
+    setReplying(true)
+    setReplyFailed(false)
+    try {
+      await cancelQuestion(record)
       onClose()
     } catch {
       setReplyFailed(true)
@@ -338,7 +357,11 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     }}>
     <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
       {showClose && <button type="button" aria-label={t('notificationBubbleClose')} data-notification-bubble-close=""
-        onClick={event => { event.stopPropagation(); onClose() }} onPointerDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation()
+          if (memoryRegistration) void cancelQuestionReply()
+          else onClose()
+        }} onPointerDown={event => event.stopPropagation()}
         onKeyDown={event => event.stopPropagation()}
         onPointerEnter={() => setCloseHovered(true)} onPointerLeave={() => setCloseHovered(false)}
         onFocus={() => setCloseHovered(true)} onBlur={() => setCloseHovered(false)}
@@ -374,12 +397,12 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
       </>}
       {question !== undefined && firstQuestion !== undefined && <>
         <div style={{ ...bubbleUpdateRowStyle, paddingRight: 20, boxSizing: 'border-box' }}>
-          <span style={{ ...bubbleMetaStyle, flex: 1, overflowWrap: 'anywhere' }}>{t('questionBubbleOrigin', { name: record.message })}</span>
+          <span style={{ ...bubbleMetaStyle, flex: 1, overflowWrap: 'anywhere' }}>{memoryRegistration ? t('memoryRegistrationTitle') : t('questionBubbleOrigin', { name: record.message })}</span>
           {sessionLink && <Button {...notificationSecondaryButtonProps} disabled={replying} onClick={onOpen}>{hint}</Button>}
         </div>
-        {firstQuestion.header !== undefined && <span style={bubbleMetaStyle}>{firstQuestion.header}</span>}
-        <span style={bubbleQuestionStyle}>{firstQuestion.question}</span>
-        {firstQuestion.detail !== undefined && <span style={bubbleMessageStyle}>{firstQuestion.detail}</span>}
+        {firstQuestion.header !== undefined && <span style={{ ...bubbleMetaStyle, overflowWrap: 'anywhere' }}>{firstQuestion.header}</span>}
+        <span style={bubbleQuestionStyle}>{memoryRegistration ? t('memoryRegistrationQuestion') : firstQuestion.question}</span>
+        {(memoryRegistration || firstQuestion.detail !== undefined) && <span style={bubbleMessageStyle}>{memoryRegistration ? t('memoryRegistrationDetail') : firstQuestion.detail}</span>}
         {questionOptions.length > 0 && <div role="group" aria-label={t('questionBubbleOptions')} style={bubbleOptionListStyle}>
           {questionOptions.map((option, optionIndex) => {
             const selected = selectedOptions.includes(option.label)
@@ -405,10 +428,18 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
             return option.description === undefined ? optionButton : <Tooltip key={option.label} label={option.description} side="left" delayMs={300}>{optionButton}</Tooltip>
           })}
         </div>}
-        {question.questions.length > 1 && <span style={bubbleMetaStyle}>
+        {!memoryRegistration && question.questions.length > 1 && <span style={bubbleMetaStyle}>
           {t('questionBubbleMore', { count: String(question.questions.length - 1) })}
         </span>}
-        <form style={bubbleReplyFormStyle} onSubmit={event => { event.preventDefault(); void submitQuestionReply() }} onClick={event => event.stopPropagation()}>
+        {memoryRegistration ? <div style={bubbleReplyFormStyle} onClick={event => event.stopPropagation()}>
+          {selectedOptions.length === 0 && <span style={bubbleMetaStyle}>{t('memoryRegistrationSelectAtLeastOne')}</span>}
+          <Button {...notificationSecondaryButtonProps} disabled={replying} onClick={event => { event.stopPropagation(); void cancelQuestionReply() }}>
+            {t('memoryRegistrationCancel')}
+          </Button>
+          <Button {...notificationPrimaryButtonProps} style={{ ...notificationPrimaryButtonProps.style, ...bubbleReplyButtonStyle }} disabled={replying || selectedOptions.length === 0} onClick={event => { event.stopPropagation(); void submitQuestionReply() }}>
+            {t(replying ? 'memoryRegistrationSubmitting' : 'memoryRegistrationConfirm')}
+          </Button>
+        </div> : <form style={bubbleReplyFormStyle} onSubmit={event => { event.preventDefault(); void submitQuestionReply() }} onClick={event => event.stopPropagation()}>
           <span data-question-reply-input="" style={bubbleReplyInputWrapStyle}>
             <Input value={reply} onChange={event => {
               const value = event.target.value
@@ -420,15 +451,15 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
           <Button {...notificationPrimaryButtonProps} type="submit" style={{ ...notificationPrimaryButtonProps.style, ...bubbleReplyButtonStyle }} disabled={replying || (reply.trim() === '' && selectedOptions.length === 0)}>
             {t(replying ? 'questionBubbleSending' : 'questionBubbleSend')}
           </Button>
-        </form>
-        {replyFailed && <span role="alert" style={bubbleErrorStyle}>{t('questionBubbleFailed')}</span>}
+        </form>}
+        {replyFailed && <span role="alert" style={bubbleErrorStyle}>{t(memoryRegistration ? 'memoryRegistrationFailed' : 'questionBubbleFailed')}</span>}
       </>}
       <svg data-notification-bubble-tail="" aria-hidden="true" width="20" height="12" viewBox="0 0 20 12" style={{ position: 'absolute', right: 8, bottom: -10, overflow: 'visible' }} fill="var(--dsw-specific-bubble)"><path d="M1 0C2 5 6 9 17 11C13 8 12 4 13 0Z" /></svg>
     </UserMessageBubble>
   </div>, document.body)
 }
 
-export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, t }: NotificationBellProps): React.JSX.Element | null {
+export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, cancelQuestion, t }: NotificationBellProps): React.JSX.Element | null {
   const notifications = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getSnapshot)
   const bubbleNotifications = useSyncExternalStore(center.subscribe, center.getBubbleSnapshot, center.getBubbleSnapshot)
   const allNotifications = useMemo(() => [...notifications, ...bubbleNotifications].sort((left, right) => right.createdAt - left.createdAt), [notifications, bubbleNotifications])
@@ -599,7 +630,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     </Menu>
     {arrivalBubble !== null && !open && bellRef.current && <ArrivalBubble key={arrivalBubble.id}
       anchor={bellRef.current} record={arrivalBubble} maxWidth={bubbleWidthLimit ?? undefined} t={t}
-      updatePlugin={record => updatePlugin(record, setFeedback)} openDesktopUpdate={openDesktopUpdate} answerQuestion={answerQuestion}
+      updatePlugin={record => updatePlugin(record, setFeedback)} openDesktopUpdate={openDesktopUpdate} answerQuestion={answerQuestion} cancelQuestion={cancelQuestion}
       onActivityChange={onBubbleActivityChange} onClose={() => onBubbleClose(arrivalBubble)}
       onOpen={() => {
         if (arrivalBubble.action?.type !== 'open-session') return onBellClick()

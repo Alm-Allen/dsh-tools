@@ -1,14 +1,16 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MemoryService } from '../src/host/memory/service.ts'
 import { SqliteMemoryStore } from '../src/host/memory/store.ts'
-import { listManagedMemories, parseMemoryManagementQuery } from '../src/host/memory/management.ts'
+import { listManagedMemories, listMemoryProjectSummaries, parseMemoryManagementQuery, registerMemoryTransferRoute } from '../src/host/memory/management.ts'
 import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
 import { buildMemoryManagementUrl } from '../src/client/memory/management-api.ts'
 import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, splitMemoryTags } from '../src/client/memory/view-model.ts'
 import { MEMORY_MANAGEMENT_PATH, WORK_HISTORY_TAG, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
+import { MEMORY_TRANSFER_PATH } from '../src/shared/memory-transfer.ts'
 
 const tempDirs: string[] = []
 const previousHome = process.env.DSH_HOME
@@ -53,6 +55,15 @@ describe('memory management API contract', () => {
     store.close()
   })
 
+  it('rejects cross-origin memory transfer requests before reading their body', async () => {
+    let handler: ((request: unknown, response: unknown) => Promise<void>) | undefined
+    const context = { webServer: { register: (route: { handler: (request: unknown, response: unknown) => Promise<void> }) => { handler = route.handler; return () => undefined } } }
+    registerMemoryTransferRoute(context as never, {} as never)
+    const response = { status: 0, writeHead(status: number) { this.status = status }, end() {} }
+    await handler!({ url: MEMORY_TRANSFER_PATH, method: 'POST', headers: { host: 'localhost:3000', origin: 'https://evil.example' } }, response)
+    expect(response.status).toBe(403)
+  })
+
   it('lists projects and searches managed records through the shared store', async () => {
     const home = await tempDir('home')
     process.env.DSH_HOME = home
@@ -61,15 +72,18 @@ describe('memory management API contract', () => {
     const service = new MemoryService(ctx)
     const agent = { id: 's', session: { id: 's', header: { cwd: project } } }
     const record = await service.write(agent, { kind: 'decision', title: 'Use SQLite', summary: 'Store memories in SQLite', content: 'Project memory uses SQLite FTS5 and vectors.', tags: ['db'] })
-    const { projectKey } = await normalizeProjectRoot(project)
-    expect(service.listProjects()).toEqual([expect.objectContaining({ projectKey, count: 1 })])
+    const projectId = (await fs.readFile(path.join(project, '.dsh', 'memory-id'), 'utf8')).trim()
+    const projectKey = createHash('sha256').update(projectId, 'utf8').digest('hex')
+    expect(service.listProjects()).toEqual([expect.objectContaining({ projectKey, projectId, count: 1 })])
+    expect(listMemoryProjectSummaries(service)[0]!.projectId).toBe(projectId)
     const listed = listManagedMemories(service, { projectKey, mode: 'list', limit: 100 })
     expect(listed.total).toBe(1)
     expect(listed.records[0]).toMatchObject({ id: record.id, title: 'Use SQLite', kind: 'decision', tags: ['db'] })
     expect(listManagedMemories(service, { projectKey, mode: 'fulltext', query: 'SQLite', limit: 100 }).records.map(item => item.id)).toEqual([record.id])
     expect(listManagedMemories(service, { projectKey, mode: 'vector', query: 'SQLite', limit: 100 }).records.length).toBeGreaterThan(0)
     await service.clear(agent)
-    expect(service.listProjects()).toEqual([])
+    expect(service.listProjects()).toEqual([expect.objectContaining({ projectKey, projectId, count: 0, updatedAt: null })])
+    expect(listManagedMemories(service, { projectKey, mode: 'list', limit: 100 }).records).toEqual([])
     service.close()
   })
 
@@ -81,7 +95,8 @@ describe('memory management API contract', () => {
     const service = new MemoryService(ctx)
     const agent = { id: 's', session: { id: 's', header: { cwd: project } } }
     const record = await service.write(agent, { kind: 'note', title: '工作历史', content: '本轮完成接口改造。测试通过。', tags: [WORK_HISTORY_TAG] })
-    const { projectKey } = await normalizeProjectRoot(project)
+    const projectId = (await fs.readFile(path.join(project, '.dsh', 'memory-id'), 'utf8')).trim()
+    const projectKey = createHash('sha256').update(projectId, 'utf8').digest('hex')
     const listed = listManagedMemories(service, { projectKey, mode: 'list', limit: 100 })
     expect(listed.total).toBe(1)
     expect(listed.records[0]).toMatchObject({ id: record.id, tags: [WORK_HISTORY_TAG] })

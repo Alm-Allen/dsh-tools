@@ -36,6 +36,7 @@ export interface SeedModelFilterProps {
   readonly configForm?: ConfigFormLike<Record<string, unknown>> | undefined
   readonly archivedT?: (key: ArchivedSessionsLocaleKey, params?: Record<string, string>) => string
   readonly memoryT?: (key: MemoryLocaleKey, params?: Record<string, string>) => string
+  readonly memoryPickDirectory?: () => Promise<string | null>
 }
 
 interface ApiEnvelope<T> {
@@ -256,7 +257,7 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
 function ConfigControlRow({ configForm, snapshot, field, fallback, label, hint, info, meta, last, t }: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
   readonly snapshot: SettingsSnapshot
   readonly field: string
-  readonly fallback: boolean | 'always'
+  readonly fallback: boolean | 'always' | 'ask'
   readonly label: string
   readonly hint: string
   readonly info?: string
@@ -264,11 +265,11 @@ function ConfigControlRow({ configForm, snapshot, field, fallback, label, hint, 
   readonly last?: boolean
 }): React.JSX.Element {
   const id = useId()
-  const [pending, setPending] = useState<boolean | 'off' | 'unfocused' | 'always' | null>()
+  const [pending, setPending] = useState<boolean | 'off' | 'unfocused' | 'always' | 'ask' | 'auto' | 'disabled' | null>()
   const [failed, setFailed] = useState(false)
   const value = pending ?? snapshot?.value?.[field]
   const disabled = pending !== undefined || snapshot?.status !== 'ready' || !snapshot.writable
-  const save = async (next: boolean | 'off' | 'unfocused' | 'always' | null) => {
+  const save = async (next: boolean | 'off' | 'unfocused' | 'always' | 'ask' | 'auto' | 'disabled' | null) => {
     if (!configForm || disabled) return
     setPending(next)
     setFailed(false)
@@ -285,12 +286,16 @@ function ConfigControlRow({ configForm, snapshot, field, fallback, label, hint, 
     overridden={isFieldOverridden(snapshot?.user, [field])} overriddenLabel={t('configOverridden')}
     resetLabel={t('configReset')} resetAriaLabel={t('configResetLabel', { label })} onReset={() => { void save(null) }} resetDisabled={disabled} disabled={disabled}
     status={failed ? <span style={errorStyle} role="alert">{t('configSaveFailed')}</span> : undefined}>
+    {fallback === 'ask' && <SegmentedControl id={id} disabled={disabled} label={label}
+      value={value === 'auto' || value === 'disabled' ? value : fallback}
+      options={(['ask', 'auto', 'disabled'] as const).map(mode => ({ value: mode, label: t(`registration_${mode}`) }))}
+      onChange={next => { void save(next) }} />}
     {fallback === 'always'
       ? <SegmentedControl id={id} disabled={disabled} label={label}
           value={value === 'off' || value === 'unfocused' ? value : fallback}
           options={(['off', 'unfocused', 'always'] as const).map(mode => ({ value: mode, label: t(`window_${mode}`) }))}
           onChange={next => { void save(next) }} />
-      : <Switch checked={typeof value === 'boolean' ? value : fallback} disabled={disabled} label={label} onChange={next => { void save(next) }} />}
+      : typeof fallback === 'boolean' && <Switch checked={typeof value === 'boolean' ? value : fallback} disabled={disabled} label={label} onChange={next => { void save(next) }} />}
   </SettingsRow>
 }
 /** 精简思考生效范围：卡片内一行摘要，点开原生 Modal 集中搜索、按供应商批量勾选并保存 */
@@ -480,14 +485,15 @@ function visibleCount(ids: ReadonlySet<string>, draft: ReadonlySet<string>): num
 /** Plugin-page entry: bundle configuration renders only its page view. */
 export function SeedModelFilterSettings(props: SeedModelFilterProps): React.JSX.Element | null {
   if (props.view !== 'page') return null
-  return <SettingsPage t={props.t} configForm={props.configForm} archivedT={props.archivedT} memoryT={props.memoryT} />
+  return <SettingsPage t={props.t} configForm={props.configForm} archivedT={props.archivedT} memoryT={props.memoryT} memoryPickDirectory={props.memoryPickDirectory} />
 }
 
-function SettingsPage({ t, configForm, archivedT, memoryT }: {
+function SettingsPage({ t, configForm, archivedT, memoryT, memoryPickDirectory }: {
   readonly t: Translate
   readonly configForm?: ConfigFormLike<Record<string, unknown>> | undefined
   readonly archivedT?: (key: ArchivedSessionsLocaleKey, params?: Record<string, string>) => string
   readonly memoryT?: (key: MemoryLocaleKey, params?: Record<string, string>) => string
+  readonly memoryPickDirectory?: () => Promise<string | null>
 }): React.JSX.Element {
   const subscribe = useCallback((notify: () => void) => configForm?.subscribe(notify) ?? (() => {}), [configForm])
   const settings = useSyncExternalStore(subscribe, () => configForm?.getSnapshot(), () => configForm?.getSnapshot())
@@ -591,13 +597,17 @@ function SettingsPage({ t, configForm, archivedT, memoryT }: {
     </section>
 
     <section {...panelProps('memory')}>
+      <SettingsGroup title={t('groupMemoryProjects')}>
+        <ConfigControlRow {...rowProps} field="memoryProjectRegistrationPolicy" fallback="ask"
+          label={t('registrationLabel')} hint={t('registrationHint')} last />
+      </SettingsGroup>
       <SettingsGroup title={t('groupResearch')} aside={loadError !== null && <>
         <span style={errorStyle} role="alert">{t('filterLoadFailed')}</span>
         <Button variant="outline" size="sm" onClick={() => setReload(n => n + 1)}>{t('filterRetry')}</Button>
       </>}>
         <ModelRouteRows modelField={MEMORY_RESEARCH_MODEL_FIELD} {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
       </SettingsGroup>
-      {memoryT !== undefined && <MemoryManager t={memoryT} onSuccess={showSuccess} />}
+      {memoryT !== undefined && <MemoryManager t={memoryT} onSuccess={showSuccess} pickDirectory={memoryPickDirectory} />}
     </section>
     {success && <Toast key={success.id} tone="success" text={success.text} onDone={() => setSuccess(undefined)} />}
   </div>

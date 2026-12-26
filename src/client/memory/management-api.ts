@@ -3,6 +3,12 @@ import {
   type MemoryManagementListDto, type MemoryManagementMutation, type MemoryManagementMutationDto,
   type MemoryManagementProjectsDto, type MemoryManagementQueryDto, type MemoryProjectSummaryDto,
 } from '../../shared/memory-contracts.ts'
+import {
+  MEMORY_TRANSFER_PATH,
+  type MemoryTransferDuplicateResultDto, type MemoryTransferExportRequestDto, type MemoryTransferExportResultDto,
+  type MemoryTransferImportRequestDto, type MemoryTransferImportResultDto, type MemoryTransferPreviewDto,
+  type MemoryTransferRebindResultDto,
+} from '../../shared/memory-transfer.ts'
 
 interface ApiEnvelope<T> { readonly ok?: boolean; readonly value?: T; readonly error?: unknown }
 
@@ -45,4 +51,31 @@ export async function mutateMemory(projectKey: string, mutation: MemoryManagemen
     method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ projectKey, ...mutation }),
   }))
+}
+
+async function postMemoryTransfer<T>(body: object): Promise<T> {
+  return parseEnvelope<T>(await fetch(MEMORY_TRANSFER_PATH, {
+    method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }))
+}
+
+export function exportMemoryTransfer(input: Omit<MemoryTransferExportRequestDto, 'action'>): Promise<MemoryTransferExportResultDto> {
+  return postMemoryTransfer<MemoryTransferExportResultDto>({ action: 'export', ...input })
+}
+
+export function previewMemoryTransfer(envelope: string, password: string): Promise<MemoryTransferPreviewDto> {
+  return postMemoryTransfer<MemoryTransferPreviewDto>({ action: 'preview', envelope, password })
+}
+
+export function importMemoryTransfer(request: MemoryTransferImportRequestDto): Promise<MemoryTransferImportResultDto> {
+  return postMemoryTransfer<MemoryTransferImportResultDto>(request)
+}
+
+export function rebindMemoryProject(projectId: string, rootPath: string): Promise<MemoryTransferRebindResultDto> {
+  return postMemoryTransfer<MemoryTransferRebindResultDto>({ action: 'rebind', projectId, rootPath })
+}
+
+export function duplicateMemoryProject(sourceProjectKey: string, targetRootPath: string): Promise<MemoryTransferDuplicateResultDto> {
+  return postMemoryTransfer<MemoryTransferDuplicateResultDto>({ action: 'duplicate', sourceProjectKey, targetRootPath })
 }

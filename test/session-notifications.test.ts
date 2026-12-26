@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createNotificationCenter } from '../src/client/notifications/center.ts'
 import { installSessionNotifications, type SessionNotificationSources } from '../src/client/notifications/session-notifications.ts'
 import { noticeTag } from '../src/client/notifications/window-notices.ts'
+import { MEMORY_PROJECT_REGISTRATION_QUESTION_ID } from '../src/shared/memory-registration.ts'
 
 function source<T>(value: T) {
   const listeners = new Set<() => void>()
@@ -260,6 +261,31 @@ describe('跨会话和窗口通知', () => {
     expect(center.getBubbleSnapshot()[0].bubble).toEqual({ question: {
       sessionId: 'b', key: 'qb', questions: [{ id: 'q2', question: '要一起发布吗？', detail: '确认后会继续', header: '发布确认', options: [{ label: '要' }, { label: '不要' }], multiSelect: false }],
     } })
+    pending.value.clear(); pending.notify()
+    expect(center.getBubbleSnapshot()).toEqual([])
+    stop()
+  })
+
+  it('项目记忆登记在铃铛中确认，当前会话也显示且不受其他互动提醒开关影响', () => {
+    const { center, pending, form, popups, stop } = setup()
+    ;(form.value.value as Record<string, unknown>).interactionNotifications = false
+    form.notify()
+    pending.value.set('a', {
+      key: 'registration', kind: 'question',
+      questions: [{
+        id: MEMORY_PROJECT_REGISTRATION_QUESTION_ID, question: '登记吗？',
+        options: [{ label: 'packages/a' }, { label: 'packages/b' }], multiSelect: true,
+      }],
+    })
+    pending.notify()
+    expect(center.getBubbleSnapshot()).toHaveLength(1)
+    expect(center.getBubbleSnapshot()[0]).toMatchObject({
+      id: 'pending:a:registration', title: 'memoryRegistrationTitle',
+      bubble: { question: { sessionId: 'a', key: 'registration' } },
+    })
+    expect(center.getBubbleSnapshot()[0]!.bubble!.question!.questions[0]!.id).toBe(MEMORY_PROJECT_REGISTRATION_QUESTION_ID)
+    expect(center.getSnapshot()).toEqual([])
+    expect(popups).toHaveLength(0)
     pending.value.clear(); pending.notify()
     expect(center.getBubbleSnapshot()).toEqual([])
     stop()

@@ -5,10 +5,12 @@ import { readRequestJsonObject, sendJson } from '../route-http.ts'
 import {
   MEMORY_KIND_VALUES, MEMORY_MANAGEMENT_PATH,
   type MemoryKindDto, type MemoryManagementListDto, type MemoryManagementQueryDto,
-  type MemoryRecordDto, type MemorySearchMode,
+  type MemoryProjectSummaryDto, type MemoryRecordDto, type MemorySearchMode,
 } from '../../shared/memory-contracts.ts'
+import { MEMORY_TRANSFER_MAX_REQUEST_BYTES, MEMORY_TRANSFER_PATH } from '../../shared/memory-transfer.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryRecord } from './store.ts'
+import { handleMemoryTransferAction, MemoryTransferError } from './transfer.ts'
 
 export class MemoryManagementError extends Error {}
 
@@ -48,6 +50,10 @@ export function parseMemoryManagementQuery(searchParams: URLSearchParams): Memor
   return { projectKey, mode: rawMode as MemorySearchMode, ...(query === '' ? {} : { query }), ...(kind === undefined ? {} : { kind }), ...(tag === undefined ? {} : { tag }), limit: readLimit(searchParams.get('limit') ?? undefined) }
 }
 
+export function listMemoryProjectSummaries(service: MemoryService): MemoryProjectSummaryDto[] {
+  return service.listProjects()
+}
+
 export function listManagedMemories(service: MemoryService, query: MemoryManagementQueryDto): MemoryManagementListDto {
   const store = service.getStore(query.projectKey)
   const limit = readLimit(query.limit)
@@ -66,7 +72,7 @@ export function registerMemoryManagementRoute(ctx: Context, service: MemoryServi
     if (request.method === 'GET') {
       try {
         if (!url.searchParams.has('project')) {
-          sendJson(response, 200, { ok: true, value: { projects: service.listProjects() } })
+          sendJson(response, 200, { ok: true, value: { projects: listMemoryProjectSummaries(service) } })
           return
         }
         sendJson(response, 200, { ok: true, value: listManagedMemories(service, parseMemoryManagementQuery(url.searchParams)) })
@@ -114,5 +120,24 @@ export function registerMemoryManagementRoute(ctx: Context, service: MemoryServi
       sendJson(response, error instanceof MemoryManagementError ? 400 : 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
     }
   }
-  return ctx.webServer.register({ kind: 'exact', path: MEMORY_MANAGEMENT_PATH, handler })
+  const stopManagement = ctx.webServer.register({ kind: 'exact', path: MEMORY_MANAGEMENT_PATH, handler })
+  const stopTransfer = registerMemoryTransferRoute(ctx, service)
+  return () => { stopManagement(); stopTransfer() }
+}
+
+export function registerMemoryTransferRoute(ctx: Context, service: MemoryService): () => void {
+  const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const url = new URL(request.url ?? '/', 'http://dsh.local')
+    if (url.pathname !== MEMORY_TRANSFER_PATH) { sendJson(response, 404, { ok: false, error: 'Not Found' }); return }
+    if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'Method Not Allowed' }); return }
+    if (!isSameOriginMutation(request)) { sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' }); return }
+    let body: Record<string, unknown>
+    try { body = await readRequestJsonObject(request, MEMORY_TRANSFER_MAX_REQUEST_BYTES) } catch { sendJson(response, 400, { ok: false, error: 'Malformed JSON request.' }); return }
+    try {
+      sendJson(response, 200, { ok: true, value: await handleMemoryTransferAction(service, body) })
+    } catch (error) {
+      sendJson(response, error instanceof MemoryTransferError ? 400 : 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return ctx.webServer.register({ kind: 'exact', path: MEMORY_TRANSFER_PATH, handler })
 }

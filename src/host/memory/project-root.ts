@@ -15,7 +15,7 @@ export interface NormalizedProjectRoot {
 /** Windows paths compare case-insensitively; all platforms use the same normalized separators. */
 export function normalizeProjectPath(input: string): string {
   let normalized = path.normalize(input)
-  while (normalized.length > 1 && (normalized.endsWith(path.sep) || normalized.endsWith('/'))) {
+  while (normalized.length > path.parse(normalized).root.length && (normalized.endsWith(path.sep) || normalized.endsWith('/'))) {
     normalized = normalized.slice(0, -1)
   }
   if (process.platform === 'win32') normalized = normalized.toLowerCase()

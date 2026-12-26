@@ -7,8 +7,14 @@ import { installWorkHistoryGuidance } from './work-history.ts'
 import { installMemoryReminder, isMemoryReminderAgent, MEMORY_GUIDANCE } from './memory-reminder.ts'
 import { installMemoryOverview } from './memory-overview.ts'
 import { WorkHistoryCompressor } from './work-history-compression.ts'
+import { registerMemoryProjectRegistration } from './registration.ts'
+import type { MemoryProjectRegistrationPolicy } from '../../shared/memory-registration.ts'
 
-export function installMemory(ctx: Context, researchModel?: () => OptimizerModel | undefined): () => void {
+export function installMemory(
+  ctx: Context,
+  researchModel?: () => OptimizerModel | undefined,
+  registrationPolicy?: () => MemoryProjectRegistrationPolicy | undefined,
+): () => void {
   const service = new MemoryService(ctx)
   const workHistoryCompressor = new WorkHistoryCompressor(ctx, service)
   const stopGuidance = ctx.systemPrompt.section({
@@ -22,8 +28,10 @@ export function installMemory(ctx: Context, researchModel?: () => OptimizerModel
   const stopWorkHistoryGuidance = installWorkHistoryGuidance(ctx)
   const stopMemoryReminder = installMemoryReminder(ctx)
   const stopMemoryOverview = installMemoryOverview(ctx, service)
+  const stopRegistration = registerMemoryProjectRegistration(ctx, service, registrationPolicy)
   return () => {
     workHistoryCompressor.dispose()
+    stopRegistration()
     stopMemoryOverview()
     stopMemoryReminder()
     stopWorkHistoryGuidance()

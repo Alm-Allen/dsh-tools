@@ -112,11 +112,24 @@ describe('seed model filter page', () => {
       subscribe: () => () => {}, set: vi.fn().mockResolvedValue(true), unset: vi.fn(),
     }
     renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
-    const control = vi.mocked(SegmentedControl).mock.calls.at(-1)![0]
+    const control = vi.mocked(SegmentedControl).mock.calls.map(call => call[0]).findLast(item => item.label === zh.windowNotificationsLabel)!
     expect(control.options.map(option => option.value)).toEqual(['off', 'unfocused', 'always'])
     expect(control.value).toBe('unfocused')
     control.onChange('off')
     expect(configForm.set).toHaveBeenCalledWith('windowNotifications', 'off')
+  })
+
+  it('在项目记忆设置中切换子项目登记策略，默认先询问', () => {
+    const configForm = {
+      getSnapshot: () => ({ status: 'ready' as const, writable: true, value: {} }),
+      subscribe: () => () => {}, set: vi.fn().mockResolvedValue(true), unset: vi.fn(),
+    }
+    renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
+    const control = vi.mocked(SegmentedControl).mock.calls.map(call => call[0]).findLast(item => item.label === zh.registrationLabel)!
+    expect(control.value).toBe('ask')
+    expect(control.options.map(option => option.value)).toEqual(['ask', 'auto', 'disabled'])
+    control.onChange('auto')
+    expect(configForm.set).toHaveBeenCalledWith('memoryProjectRegistrationPolicy', 'auto')
   })
 
   it('配置只读时说明禁用原因，保留独立的模型范围入口', () => {

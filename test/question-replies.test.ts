@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { NotificationRecord } from '../src/client/notifications/center.ts'
-import { buildQuestionReply, questionReplyDraft, replyToPendingQuestion, toggleQuestionOption, type PendingQuestionSource } from '../src/client/notifications/question-replies.ts'
+import { buildQuestionReply, dismissPendingQuestion, questionReplyDraft, replyToPendingQuestion, toggleQuestionOption, type PendingQuestionSource } from '../src/client/notifications/question-replies.ts'
 
 const question = { id: 'q1', question: '要一起发布吗？', detail: '确认后会立即继续', header: '发布确认', options: [{ label: '要' }, { label: '不要' }] }
 const record: NotificationRecord = {
@@ -62,5 +62,15 @@ describe('other-session question replies', () => {
     expect(answer).toHaveBeenCalledWith({ answers: [
       { id: 'q1', selected: ['要'] }, { id: 'q2', selected: [], custom: '补充' },
     ] })
+  })
+
+  it('关闭提问走取消通道，不提交任何答案', async () => {
+    const dismiss = vi.fn(async () => {})
+    const answer = vi.fn(async () => {})
+    const source: PendingQuestionSource = { getSnapshot: () => new Map([['b', { key: 'k', answer, dismiss }]]) }
+    await dismissPendingQuestion(source, record)
+    expect(dismiss).toHaveBeenCalledTimes(1)
+    expect(answer).not.toHaveBeenCalled()
+    await expect(dismissPendingQuestion({ getSnapshot: () => new Map([['b', { key: 'new', dismiss }]]) }, record)).rejects.toThrow('该提问已失效')
   })
 })

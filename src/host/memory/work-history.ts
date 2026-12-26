@@ -5,8 +5,8 @@ import { WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../
 export const WORK_HISTORY_PROMPT_SECTION = 'dsh-tools:work-history'
 export const WORK_HISTORY_REMINDER_SOURCE_KIND = 'dsh-tools-work-history-reminder'
 export const WORK_HISTORY_REMINDER_INTERVAL = 30
-export const WORK_HISTORY_PROMPT = `工作历史：${WORK_HISTORY_TURN_GUIDELINE} ${WORK_HISTORY_WRITING_GUIDELINE}`
-export const WORK_HISTORY_REMINDER = 'Did you actually add or modify project content this turn? If so and you have not recorded it yet, use work_history_write to save a work-history entry; otherwise ignore this reminder.'
+export const WORK_HISTORY_PROMPT = `工作历史：${WORK_HISTORY_TURN_GUIDELINE} ${WORK_HISTORY_WRITING_GUIDELINE} 涉及多个项目时，按实际改动分别记录，project 使用 memory_projects 返回的相对路径。父项目只记跨项目的共同变更，不重复子项目的细节。`
+export const WORK_HISTORY_REMINDER = 'If you changed project content this turn, use work_history_write once per affected project not yet recorded. Skip reviews, discussion and checks without changes.'
 
 export function normalizeWorkHistoryContent(value: string): string {
   const content = value.replace(/\r\n?/g, '\n').trim()

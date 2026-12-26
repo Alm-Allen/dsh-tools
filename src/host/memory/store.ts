@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import * as sqliteVec from 'sqlite-vec'
 import { MEMORY_STATUSES, WORK_HISTORY_TAG, type MemoryStatus } from '../../shared/memory-contracts.ts'
+import type { MemoryTransferPreviewRecordSampleDto, MemoryTransferRecordDto, MemoryTransferRecordSnapshotDto } from '../../shared/memory-transfer.ts'
 
 export const MEMORY_SCHEMA_VERSION = 5
 export const MEMORY_EMBEDDING_MODEL = 'dsh-tools-hash-embedding-v1'
@@ -130,6 +131,42 @@ function recordOf(row: MemoryRow): MemoryRecord {
     content: row.content, tags, ...(row.source_session_id === null ? {} : { sourceSessionId: row.source_session_id }),
     createdAt: row.created_at, updatedAt: row.updated_at, ...(row.deleted_at === null ? {} : { deletedAt: row.deleted_at }),
   }
+}
+
+function transferSnapshotOf(record: MemoryRecord): MemoryTransferRecordSnapshotDto {
+  return {
+    id: record.id, kind: record.kind, title: record.title, summary: record.summary, content: record.content,
+    tags: [...record.tags], ...(record.sourceSessionId === undefined ? {} : { sourceSessionId: record.sourceSessionId }),
+    createdAt: record.createdAt, updatedAt: record.updatedAt, status: record.status, reason: record.reason,
+    revision: record.revision, ...(record.deletedAt === undefined ? {} : { deletedAt: record.deletedAt }),
+  }
+}
+
+function transferSnapshotKey(snapshot: MemoryTransferRecordSnapshotDto): string {
+  return JSON.stringify([
+    snapshot.id, snapshot.kind, snapshot.title, snapshot.summary, snapshot.content, snapshot.tags,
+    snapshot.sourceSessionId ?? null, snapshot.createdAt, snapshot.updatedAt, snapshot.status,
+    snapshot.reason, snapshot.revision, snapshot.deletedAt ?? null,
+  ])
+}
+
+function transferRecordKey(record: MemoryTransferRecordDto): string {
+  return JSON.stringify([transferSnapshotKey(record), record.revisions.map(transferSnapshotKey)])
+}
+
+export interface MemoryTransferRecordComparison {
+  readonly newCount: number
+  readonly duplicateCount: number
+  readonly conflictCount: number
+  readonly conflictSamples: readonly MemoryTransferPreviewRecordSampleDto[]
+  readonly duplicateSamples: readonly MemoryTransferPreviewRecordSampleDto[]
+}
+
+export interface MemoryTransferRecordImportResult {
+  readonly added: number
+  readonly skippedDuplicates: number
+  readonly conflicts: number
+  readonly conflictRecordIds: readonly string[]
 }
 
 function filterKnowledge(where: string[], params: (string | number | Uint8Array)[], options: MemoryListOptions): void {
@@ -448,6 +485,90 @@ export class SqliteMemoryStore {
 
   exportData(): MemoryExport {
     return { schemaVersion: MEMORY_SCHEMA_VERSION, projectKey: this.projectKey, exportedAt: this.now(), records: this.list({ limit: 500 }) }
+  }
+
+  listTransferRecords(includeWorkHistory: boolean): MemoryTransferRecordDto[] {
+    const rows = this.db.prepare('SELECT * FROM memories WHERE project_key = ? ORDER BY created_at ASC, id ASC').all(this.projectKey) as unknown as MemoryRow[]
+    const revisionRows = this.db.prepare(`SELECT r.memory_id, r.revision, r.snapshot FROM memory_revisions r
+      JOIN memories m ON m.id = r.memory_id WHERE m.project_key = ? ORDER BY r.memory_id ASC, r.revision ASC`).all(this.projectKey) as unknown as Array<{ memory_id: string; revision: number; snapshot: string }>
+    const revisionsByMemory = new Map<string, MemoryTransferRecordSnapshotDto[]>()
+    for (const row of revisionRows) {
+      let parsed: MemoryRecord
+      try { parsed = JSON.parse(row.snapshot) as MemoryRecord } catch { throw new MemoryStoreError(`项目记忆 ${row.memory_id} 的修订快照损坏。`) }
+      const snapshot = transferSnapshotOf(parsed)
+      if (snapshot.id !== row.memory_id || snapshot.revision !== Number(row.revision)) throw new MemoryStoreError(`项目记忆 ${row.memory_id} 的修订快照无效。`)
+      const snapshotList = revisionsByMemory.get(row.memory_id) ?? []
+      snapshotList.push(snapshot)
+      revisionsByMemory.set(row.memory_id, snapshotList)
+    }
+    const recordList: MemoryTransferRecordDto[] = []
+    for (const row of rows) {
+      const record = recordOf(row)
+      const revisions = revisionsByMemory.get(record.id) ?? []
+      if (!includeWorkHistory && (record.tags.includes(WORK_HISTORY_TAG) || revisions.some(item => item.tags.includes(WORK_HISTORY_TAG)))) continue
+      recordList.push({ ...transferSnapshotOf(record), revisions })
+    }
+    return recordList
+  }
+
+  compareTransferRecords(records: readonly MemoryTransferRecordDto[]): MemoryTransferRecordComparison {
+    const existingById = new Map(this.listTransferRecords(true).map(record => [record.id, record]))
+    const conflictSamples: MemoryTransferPreviewRecordSampleDto[] = []
+    const duplicateSamples: MemoryTransferPreviewRecordSampleDto[] = []
+    let newCount = 0
+    let duplicateCount = 0
+    let conflictCount = 0
+    for (const record of records) {
+      const existing = existingById.get(record.id)
+      if (existing === undefined) { newCount++; continue }
+      if (transferRecordKey(existing) === transferRecordKey(record)) {
+        duplicateCount++
+        if (duplicateSamples.length < 10) duplicateSamples.push({ id: record.id, title: record.title, kind: record.kind, revision: record.revision })
+        continue
+      }
+      conflictCount++
+      if (conflictSamples.length < 10) conflictSamples.push({ id: record.id, title: record.title, kind: record.kind, revision: record.revision })
+    }
+    return { newCount, duplicateCount, conflictCount, conflictSamples, duplicateSamples }
+  }
+
+  importTransferRecords(records: readonly MemoryTransferRecordDto[]): MemoryTransferRecordImportResult {
+    return this.transaction(() => {
+      const existingById = new Map(this.listTransferRecords(true).map(record => [record.id, record]))
+      const toInsert: MemoryTransferRecordDto[] = []
+      let skippedDuplicates = 0
+      let conflicts = 0
+      const conflictRecordIds: string[] = []
+      for (const record of records) {
+        const existing = existingById.get(record.id)
+        if (existing === undefined) {
+          toInsert.push(record)
+          existingById.set(record.id, record)
+          continue
+        }
+        if (transferRecordKey(existing) === transferRecordKey(record)) { skippedDuplicates++; continue }
+        conflicts++
+        conflictRecordIds.push(record.id)
+      }
+      for (const record of toInsert) this.insertTransferRecord(record)
+      return { added: toInsert.length, skippedDuplicates, conflicts, conflictRecordIds }
+    })
+  }
+
+  private insertTransferRecord(record: MemoryTransferRecordDto): void {
+    this.db.prepare(`INSERT INTO memories(id, project_key, kind, title, summary, content, tags, source_session_id, created_at, updated_at, deleted_at, status, reason, revision)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      record.id, this.projectKey, record.kind, record.title, record.summary, record.content, JSON.stringify(record.tags),
+      record.sourceSessionId ?? null, record.createdAt, record.updatedAt, record.deletedAt ?? null, record.status, record.reason, record.revision,
+    )
+    for (const snapshot of record.revisions) {
+      const storedSnapshot: MemoryRecord = { ...snapshot, projectKey: this.projectKey, tags: [...snapshot.tags] }
+      this.db.prepare('INSERT INTO memory_revisions (memory_id, revision, snapshot) VALUES (?, ?, ?)').run(record.id, snapshot.revision, JSON.stringify(storedSnapshot))
+    }
+    if (record.deletedAt !== undefined) return
+    const storedRecord: MemoryRecord = { ...record, projectKey: this.projectKey, tags: [...record.tags] }
+    this.writeFts(storedRecord)
+    this.writeEmbedding(storedRecord)
   }
 
   searchFullText(query: string, options: Omit<MemorySearchOptions, 'query'> = {}): MemoryHit[] {

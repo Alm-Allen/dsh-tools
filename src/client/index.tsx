@@ -22,7 +22,7 @@ import { dictionaries as notificationDicts, NS_NOTIFICATIONS, type NotificationL
 import { dictionaries as archivedSessionsDicts, NS_ARCHIVED_SESSIONS, type ArchivedSessionsLocaleKey } from './archived-sessions/locales.ts'
 import { getDesktopUpdateBridge, installDesktopUpdateNotifications } from './notifications/desktop-updates.ts'
 import { hideOfficialDesktopUpdateButton } from './notifications/hide-desktop-update-button.ts'
-import { replyToPendingQuestion, type PendingQuestionSource, type QuestionReplyDraft } from './notifications/question-replies.ts'
+import { dismissPendingQuestion, replyToPendingQuestion, type PendingQuestionSource, type QuestionReplyDraft } from './notifications/question-replies.ts'
 import { createPluginUpdateMonitor } from './plugin-updates/monitor.ts'
 import { createPluginUpdater, installPluginUpdateNotifications, type PluginManagerRemote } from './plugin-updates/notifications.ts'
 import { installSessionNotifications, type SessionNotificationSources } from './notifications/session-notifications.ts'
@@ -84,6 +84,11 @@ export function apply(ctx: ClientContext): void {
     const uiSession = ctx.get('uiSession')
     if (uiSession === undefined) return Promise.reject(new Error('会话界面尚未就绪'))
     return replyToPendingQuestion(uiSession.pendingInteractions as unknown as PendingQuestionSource, record, reply)
+  }
+  const cancelQuestion = (record: NotificationRecord): Promise<void> => {
+    const uiSession = ctx.get('uiSession')
+    if (uiSession === undefined) return Promise.reject(new Error('会话界面尚未就绪'))
+    return dismissPendingQuestion(uiSession.pendingInteractions as unknown as PendingQuestionSource, record)
   }
   const openSession = (id: string) => {
     const workspace = ctx.get('uiWorkspace')
@@ -152,7 +157,13 @@ export function apply(ctx: ClientContext): void {
     try {
       return ctx.slots.register({
         name: 'plugins.bundle.config', key: PACKAGE_ID, locale: NS_SEED,
-        inject: () => ({ configForm, archivedT: ctx.locale.bind(NS_ARCHIVED_SESSIONS), memoryT: ctx.locale.bind(NS_MEMORY) }),
+        inject: () => ({
+          configForm, archivedT: ctx.locale.bind(NS_ARCHIVED_SESSIONS), memoryT: ctx.locale.bind(NS_MEMORY),
+          memoryPickDirectory: () => {
+            const workspace = ctx.get('uiWorkspace') as { pickDirectory?: () => Promise<string | null> } | undefined
+            try { return workspace?.pickDirectory?.() ?? Promise.resolve(null) } catch { return Promise.resolve(null) }
+          },
+        }),
       }, SeedModelFilterSettings)
     } catch { return () => {} }
   })
@@ -164,7 +175,7 @@ export function apply(ctx: ClientContext): void {
         name: 'sidebar.footer.action', id: 'dsh-tools-notification-bell', order: 100, locale: NS_NOTIFICATIONS,
         inject: () => ({
           center: notificationCenter,
-          openSession, updatePlugin, openDesktopUpdate, answerQuestion,
+          openSession, updatePlugin, openDesktopUpdate, answerQuestion, cancelQuestion,
           openBundle: (packageName: string) => { ctx.get('pluginNavigation')?.openBundle(packageName) },
         }),
       }, NotificationBell)

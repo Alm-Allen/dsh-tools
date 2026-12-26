@@ -1,4 +1,5 @@
 import { readConfigBoolean, type ConfigFormLike } from '../plugin-settings.ts'
+import { isMemoryProjectRegistrationQuestionId } from '../../shared/memory-registration.ts'
 import type { NotificationCenter, NotificationInput } from './center.ts'
 import type { NotificationLocaleKey } from './locales.ts'
 import { createWindowNotices } from './window-notices.ts'
@@ -132,17 +133,19 @@ export function installSessionNotifications({ sessions, pending, remote, center,
     const batch: NotificationInput[] = []
     for (const [sessionId, request] of requests) {
       if (!['question', 'plan-review', 'approval'].includes(request.kind)) continue
+      const isMemoryRegistration = request.questions?.some(question => isMemoryProjectRegistrationQuestionId(question.id)) === true
       const id = `pending:${sessionId}:${request.key}`
       const notice = waiting.get(sessionId) ?? { id, bell: 'pending' as const, shown: false }
       waiting.set(sessionId, notice)
       const row = byId[sessionId]
       const message = row?.displayTitle ?? sessionId
-      const title = t(request.kind === 'approval' ? 'approval' : request.kind === 'plan-review' ? 'planReview' : 'question')
-      if (row?.retainedBy.mainView) {
+      const title = isMemoryRegistration ? t('memoryRegistrationTitle')
+        : t(request.kind === 'approval' ? 'approval' : request.kind === 'plan-review' ? 'planReview' : 'question')
+      if (!isMemoryRegistration && row?.retainedBy.mainView) {
         // 已在主视图看到的待办，切走后也不补发
         if (notice.bell === 'sent') center.dismiss(id)
         notice.bell = 'seen'
-      } else if (notice.bell === 'pending' && enabled('interactionNotifications')) {
+      } else if (notice.bell === 'pending' && (isMemoryRegistration || enabled('interactionNotifications'))) {
         const question = request.kind === 'question' ? questionBubble(sessionId, request) : undefined
         const record: NotificationInput = {
           id, source: 'pending', transient: true, title, message, action: { type: 'open-session', sessionId },
@@ -150,7 +153,7 @@ export function installSessionNotifications({ sessions, pending, remote, center,
         batch.push(question === undefined ? record : { ...record, bubble: { question } })
         notice.bell = 'sent'
       }
-      if (!notice.shown) {
+      if (!isMemoryRegistration && !notice.shown) {
         const detail = preview(request.questions?.[0]?.question ?? request.reason ?? request.toolName, 140)
         notice.shown = windows.ask({ id, title, sessionId, body: detail ? `${message}\n${detail}` : message })
       }
