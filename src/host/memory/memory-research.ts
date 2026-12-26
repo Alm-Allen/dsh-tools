@@ -98,6 +98,9 @@ export async function researchMemory(
   signal.throwIfAborted()
   const context = options.target ?? await service.findContext(agent)
   if (!context) return { mode: 'empty' as const, project: '.' }
+  if (options.target !== undefined && (await service.findContext(agent, context.project))?.store !== context.store) {
+    throw new Error('当前项目已切换，请重新检索记忆。')
+  }
   const { store, project } = context
   const question = query.length > 8000 ? query.slice(0, 4000) + '\n…\n' + query.slice(-4000) : query
   const { rows, snapshot, partial } = candidates(store, question, options)

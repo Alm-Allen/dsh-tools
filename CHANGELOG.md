@@ -1,5 +1,12 @@
 # 更新记录
 
+## 未发布
+
+### 项目记忆
+
+- 默认记忆窗口收紧为当前项目和直接子项目：显式 project 只接受当前根下恰好一段的目录，memory_projects、概览、搜索和全部工具都使用同一层边界；scope: subtree 保留但不再能访问孙项目。
+- 新增项目记忆自主维护的基础设施：memoryMaintenanceEnabled（默认关闭）、独立 memoryMaintenanceModelRoute、候选枚举与发现信号、持久任务与问题存储、直接子目录候选的独立模型判定和自动登记。
+
 ## 0.7.1
 
 ### 项目记忆

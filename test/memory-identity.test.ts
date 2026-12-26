@@ -144,6 +144,27 @@ describe('memory project identity', () => {
     await expect(service.write(childAgent, { kind: 'note', title: 'No', content: 'no' }, 'sibling')).rejects.toThrow('已登记')
   })
 
+  it('keeps local project administration global after tightening agent visibility', async () => {
+    process.env.DSH_HOME = await tempDir('home')
+    const root = await tempDir('root')
+    const service = newService()
+    const rootAgent = agentAt(root)
+    await service.write(rootAgent, { kind: 'note', title: 'Root', content: 'root' })
+    await fs.mkdir(path.join(root, 'group', 'child'), { recursive: true })
+    const groupAgent = agentAt(path.join(root, 'group'))
+    const childAgent = agentAt(path.join(root, 'group', 'child'))
+    await service.registerProjects(rootAgent, ['group'])
+    await service.registerProjects(groupAgent, ['child'])
+    await service.write(childAgent, { kind: 'note', title: 'Child', content: 'child' })
+
+    expect((await service.accessibleProjects(rootAgent)).map(item => item.project)).toEqual(['.', 'group'])
+    const summaries = service.listProjects()
+    expect(summaries).toHaveLength(3)
+    const childSummary = summaries.find(item => item.rootPath !== null && item.rootPath.split(path.sep).join('/').endsWith('/group/child'))
+    expect(childSummary).toBeDefined()
+    expect(service.getStore(childSummary!.projectKey).count()).toBe(1)
+  })
+
   it('rejects traversal, absolute paths, non-directories and links outside the root during validation', async () => {
     process.env.DSH_HOME = await tempDir('home')
     const root = await tempDir('root')
@@ -222,7 +243,7 @@ describe('memory project identity', () => {
     await expect(service.bindProject(randomUUID(), path.join(dir, 'missing'))).rejects.toThrow()
   })
 
-  it('discovers renamed children and their nested projects from the parent without accepting copies', async () => {
+  it('discovers renamed direct children without exposing their nested projects from the parent or accepting copies', async () => {
     process.env.DSH_HOME = await tempDir('home')
     const root = await tempDir('root')
     const parent = agentAt(root)
@@ -230,19 +251,22 @@ describe('memory project identity', () => {
     const original = path.join(root, 'old')
     await fs.mkdir(path.join(original, 'nested'), { recursive: true })
     await service.registerProjects(parent, ['old/nested', 'old'])
-    const record = await service.write(parent, { kind: 'fact', title: 'Child', content: 'child' }, 'old/nested')
+    const child = agentAt(path.join(original, 'nested'))
+    const record = await service.write(child, { kind: 'fact', title: 'Child', content: 'child' })
     await fs.cp(original, path.join(root, 'copy'), { recursive: true })
     await fs.rename(original, path.join(root, 'new'))
     expect(await service.accessibleProjects(parent)).toEqual([
-      { project: '.', count: 0 }, { project: 'new', count: 0 }, { project: 'new/nested', count: 1 },
+      { project: '.', count: 0 }, { project: 'new', count: 0 },
     ])
-    expect(await service.get(parent, record.id, 'new/nested')).toEqual(record)
+    await expect(service.get(parent, record.id, 'new/nested')).rejects.toThrow('没有可访问')
+    expect(await service.get(agentAt(path.join(root, 'new')), record.id, 'nested')).toEqual(record)
+    expect((await service.accessibleProjects(agentAt(path.join(root, 'new')))).map(item => item.project)).toEqual(['.', 'nested'])
     await expect(service.findContext(parent, 'copy')).rejects.toThrow('重复')
     await fs.rename(path.join(root, 'new'), path.join(await tempDir('elsewhere'), 'new'))
     expect(await service.accessibleProjects(parent)).toEqual([{ project: '.', count: 0 }])
   })
 
-  it('uses the same live descendants before and after creating a parent identity or moving a child', async () => {
+  it('uses the same live direct children before and after creating a parent identity or moving a child', async () => {
     process.env.DSH_HOME = await tempDir('home')
     const root = await tempDir('root')
     const nested = path.join(root, 'group', 'child')
@@ -250,10 +274,10 @@ describe('memory project identity', () => {
     const service = newService()
     const parent = agentAt(root)
     const record = await service.write(agentAt(nested), { kind: 'fact', title: 'Child', content: 'child' })
-    expect(await service.get(parent, record.id, 'group/child')).toEqual(record)
+    await expect(service.get(parent, record.id, 'group/child')).rejects.toThrow('没有可访问')
     await expect(fs.stat(path.join(root, '.dsh'))).rejects.toMatchObject({ code: 'ENOENT' })
     await service.registerProjects(parent, ['group'])
-    expect(await service.get(parent, record.id, 'group/child')).toEqual(record)
+    await expect(service.get(parent, record.id, 'group/child')).rejects.toThrow('没有可访问')
     expect(await service.get(agentAt(path.join(root, 'group')), record.id, 'child')).toEqual(record)
     const renamed = path.join(root, 'renamed')
     await fs.rename(nested, renamed)

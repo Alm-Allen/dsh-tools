@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { LlmCallConfig, StreamChunk } from '@deepseek-ai/dsh-llm'
 
 declare module '@deepseek-ai/dsh-llm/types' {
-  interface LlmRequestPurposeMap { 'work-history-compression': true; 'memory-research': true }
+  interface LlmRequestPurposeMap { 'work-history-compression': true; 'memory-research': true; 'memory-maintenance': true }
 }
 
 interface MemoryModelAgent {
@@ -29,7 +29,7 @@ export function memoryModelRoute(ctx: Context, caller: unknown): LlmCallConfig |
 
 // 独立请求只传入本次需要的记忆，不继承主会话消息、工具或会话标识
 export async function requestMemoryModel(ctx: Context, route: LlmCallConfig, options: {
-  purpose: 'work-history-compression' | 'memory-research'
+  purpose: 'work-history-compression' | 'memory-research' | 'memory-maintenance'
   system: string
   input: unknown
   maxTokens: number

@@ -2,7 +2,7 @@
 
 AI 会直接保存值得复用的项目知识，无需用户确认。当前实现、业务决定、长期偏好与工作历史分开理解；缺乏依据的结论只记为待核实的疑点。修改保留旧版本，已被取代的结论和工作历史默认不参与当前知识检索。
 
-项目记忆以项目身份隔离：每个项目根目录可以有自己的 `.dsh/memory-id` UUID，数据保存在 `$DSH_HOME/storages/dsh-tools-memory/` 下以该 UUID 的 SHA-256 命名的 SQLite 库。会话可以读写所属项目及其已登记的后代，不能访问父项目或兄弟项目。管理页供用户管理本机各项目，不受当前会话的项目列表限制。
+项目记忆以项目身份隔离：每个项目根目录可以有自己的 `.dsh/memory-id` UUID，数据保存在 `$DSH_HOME/storages/dsh-tools-memory/` 下以该 UUID 的 SHA-256 命名的 SQLite 库。会话可以读写所属项目及其已登记的直接子项目，不能访问孙项目、父项目或兄弟项目。管理页供用户管理本机各项目，不受当前会话的项目列表限制。
 
 ## 一次纠错如何发生
 
@@ -13,11 +13,11 @@ AI 会直接保存值得复用的项目知识，无需用户确认。当前实�
 
 ## 运行时提醒
 
-主会话第一轮第一步进入模型前，工具箱通过 `agent/pre-step` 等待宿主组装本步消息，再把一条记忆概览追加到返回列表的末尾。拒绝执行或消息为空时不追加。概览先说明默认检索范围，再以 JSON 展开当前项目和所有可访问子项目的未被取代记忆总数、各标签计数、无标签数量及待核实数量；子项目以相对路径标识。同一记忆可有多个标签。读取不创建项目身份。
+主会话第一轮第一步进入模型前，工具箱通过 `agent/pre-step` 等待宿主组装本步消息，再把一条记忆概览追加到返回列表的末尾。拒绝执行或消息为空时不追加。概览先说明默认检索范围，再以 JSON 展开当前项目和直接子项目的未被取代记忆总数、各标签计数、无标签数量及待核实数量；子项目以相对路径标识。同一记忆可有多个标签。读取不创建项目身份。
 
 “周期性记忆与工作历史提示”默认开启，只控制每 50 步记忆回顾和每 30 步工作历史提醒，可在工具箱配置页关闭。关闭后只停止这两个周期提示，系统指引、首轮记忆概览和 `memoryResearchOnStart` 不受影响。默认只有计数。再打开 `memoryResearchOnStart` 后，若深度检索已启用并选好模型，就取首条直接用户消息（`source.kind: user`）中的文本检索当前项目，排除附件、宿主提示、工作历史和子项目正文。有效结论、疑似冲突和编号来源附在同一条概览中。没有可用文本、候选、相关结果或模型调用失败时，保留计数。后续轮次和恢复已有会话不会重复检索。
 
-每 50 个模型步，`agent/pre-step` 单独提醒主会话回顾自己的理解发生了什么变化，有新证据时才核实、纠错。提醒不读写记忆，也不自动调用模型。主会话指引、概览和提醒不注入子代理或顾问。指引要求按具体项目记录，不混记不同项目；优先使用概览中的嵌套项目路径，概览缺失或过期时再用 `memory_projects` 查看范围，并用 `memory_register_projects` 提议子项目登记。
+每 50 个模型步，`agent/pre-step` 单独提醒主会话回顾自己的理解发生了什么变化，有新证据时才核实、纠错。提醒不读写记忆，也不自动调用模型。主会话指引、概览和提醒不注入子代理或顾问。指引要求按具体项目记录，不混记不同项目；优先使用概览中的直接子项目路径，概览缺失或过期时再用 `memory_projects` 查看范围，并用 `memory_register_projects` 提议子项目登记。
 
 ## 项目身份与访问范围
 
@@ -29,21 +29,21 @@ AI 会直接保存值得复用的项目知识，无需用户确认。当前实�
 4. 注册表保存在 `$DSH_HOME/storages/dsh-tools-memory/project-identities.json`，记录 UUID、根路径及目录的设备与文件标识，不固定父子关系。只读调用不创建标记。首次写入当前项目或成功登记子项目时，才为尚未登记的当前根创建标记。
 5. 新项目库的 `memories.project_key` 由 UUID 派生。若当前目录及其祖先都没有标记，首次写入以当前工作目录为根；已有所属项目时，普通子目录不会因写入自动拆成新项目。
 
-### 选择子树与权限
+### 可见范围与权限
 
-- 每次访问根据真实路径、身份文件和本机登记信息判断归属，不依赖项目登记顺序。父项目可以读写自身及全部经过验证的可访问后代；子项目（当前最近身份）只能看到自身和后代，不能向上访问父项目，也不能访问兄弟项目。
-- 传入 `project` 时，它是相对于当前项目根的 POSIX 相对路径；省略或 `.` 表示当前项目。绝对路径、盘符、`..`、`.dsh` 段、符号链接或 junction 越界、非目录或不存在目标都会被拒绝。非法目标不会回退到当前项目。
+- 每次访问根据真实路径、身份文件和本机登记信息判断归属，不依赖项目登记顺序。默认记忆窗口只包含当前项目和它的直接子项目：父项目可以读写自身及已登记的直接子项目，不能访问孙项目；子项目（当前最近身份）只能看到自身和它的直接子项目，不能向上访问父项目，也不能访问兄弟项目。
+- 传入 `project` 时，它是相对于当前项目根的 POSIX 相对路径，只能是当前项目根下恰好一段的直接子目录；省略或 `.` 表示当前项目。绝对路径、盘符、`..`、`.dsh` 段、多段路径、符号链接或 junction 越界、非目录或不存在目标都会被拒绝。非法目标不会回退到当前项目。
 - 当前项目上下文是最近的已登记项目身份；例如在父项目的一个普通子目录启动仍是父项目 `.`，要成为独立项目必须显式登记该子目录。
-- `memory_projects` 只列出核验通过的项目。当前项目已登记时 `.` 排在首位，其余按相对路径排序；`count` 是未删除记录数。即使当前根尚未登记，也可以发现独立登记过的下级项目。列出项目本身不创建标记或空数据库。
+- `memory_projects` 只列出当前项目和核验通过的直接子项目。当前项目已登记时 `.` 排在首位，其余按相对路径排序；`count` 是未删除记录数。即使当前根尚未登记，也可以发现直接子目录中已登记的项目。列出项目本身不创建标记或空数据库。
 
-例如，工作区内的 `app`、`app/web` 和 `app-old` 都已登记。以下调用从工作区发起：
+例如，工作区内的 `app` 和 `app-old` 都已登记，`app` 内的 `web` 也已登记。以下调用从工作区发起：
 
 ```ts
 await tools.memory_projects({})
 await tools.memory_search({ query: '构建', project: 'app', scope: 'subtree', limit: 8 })
 ```
 
-第二次调用只查 `app` 和 `app/web`，不含 `app-old`，合计最多 8 条。后续读取或修订命中项时要沿用返回的 `project` 和 `id`，修订还要带当前 `revision`。副本可以保留相同的记录 ID，不能只按 ID 判断归属。
+第二次调用只查 `app`，不含 `app/web` 和 `app-old`，合计最多 8 条。工作区看不到孙项目 `app/web`；在 `app` 根目录打开会话后，才可以用 `project: 'web'` 访问它。后续读取或修订命中项时要沿用返回的 `project` 和 `id`，修订还要带当前 `revision`。副本可以保留相同的记录 ID，不能只按 ID 判断归属。
 
 ### 显式子项目登记
 
@@ -76,6 +76,7 @@ await tools.memory_search({ query: '构建', project: 'app', scope: 'subtree', l
 | `<项目根>/.dsh/memory-id` | 该项目的独立 UUID 标记 |
 | `$DSH_HOME/storages/dsh-tools-memory/project-identities.json` | 项目身份注册表：UUID、根路径、目录的设备与文件标识、登记及更新时间 |
 | `$DSH_HOME/storages/dsh-tools-memory/<projectKey>.sqlite` | 一个 UUID 项目的全部记忆数据（主体库），projectKey 是 UUID 的 SHA-256 |
+| `$DSH_HOME/storages/dsh-tools-memory/memory-maintenance.sqlite` | 项目记忆自主维护的持久任务、问题、发现候选与信号；不属于任何一个项目记忆库 |
 | `$DSH_HOME/storages/dsh-tools-memory/projects/<旧projectKey>.json` | 旧版根路径元数据，仅兼容残留在旧库旁，不参与新身份解析 |
 
 目录权限 0700，文件 0600（Windows 按 ACL）。每个连接设置 `PRAGMA foreign_keys = ON`、`busy_timeout = 5000`、`journal_mode = WAL`；所有写操作用 `BEGIN IMMEDIATE` 事务。`PRAGMA user_version` 是 schema 迁移版本，`migrate()` 可重复调用。
@@ -130,7 +131,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 **从旧版迁移**：原有脚本或提示里的 `memory_research` 改用 `memory_search`，例如 `await tools.memory_search({ query: "撤单后库存如何回补？", project: "app", includeHistory: true })`。从 `hits` 读取来源；只有实际尝试深度检索时才会附带 `reviews`。旧会话中的研究记录仍可展开查看。
 
-`memory_search` 和 `memory_vector_search` 默认检索当前项目及所有可访问的已登记后代。用 `scope: current` 可只查当前项目；指定 `project` 并用 `scope: current` 可只查该子项目；指定 `project` 并用 `scope: subtree` 可查该子项目及其后代。各项目分别检索、分别标记冲突，**不同项目的候选不会发进同一请求**。`kind` 和 `tag` 在选取候选前生效。`includeHistory: true` 同时搜索工作历史；显式 `tag` 优先，`tag: work-history` 只查历史。
+`memory_search` 和 `memory_vector_search` 默认检索当前项目及直接子项目。用 `scope: current` 可只查当前项目；指定直接子项目的 `project` 并用 `scope: current` 可只查该子项目。`scope: subtree` 保留为兼容名称，但它只代表当前项目的可见窗口（当前项目及直接子项目），不能越过一层；指定 `project` 后只查该直接子项目自身。各项目分别检索、分别标记冲突，**不同项目的候选不会发进同一请求**。`kind` 和 `tag` 在选取候选前生效。`includeHistory: true` 同时搜索工作历史；显式 `tag` 优先，`tag: work-history` 只查历史。
 
 - 输入是问题及带临时编号的候选文本、类型、标签、状态、依据和更新时间。超过 8000 字符的问题保留开头和结尾各 4000 字符。不携带主会话转录、工具、会话 ID、目录字段或旧版本快照。问题和记忆正文自身可能含路径等信息，请按所选模型服务的隐私要求使用。
 - 小库直接读候选，不先按关键词淘汰同义表达。大库结合全文、字面向量、待复核项和近期记录。最多 80 条知识，可选最多 12 条工作历史；记录序列化预算约 20000 字符，正文每条最多 900 字符。`partial` 表示存在省略或截断，不保证全库召回。
@@ -140,7 +141,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ### 本地候选
 
-本地两种检索读同一批 `memories` 记录：`memory_search` 的普通搜索使用全文索引，`memory_vector_search` 使用向量索引。两者都可以按 `kind`、`tag` 过滤，过滤在取 Top-K 之前生效。默认同时检索当前项目和其全部可访问后代；传入 `project` 后，默认范围是该项目及其后代。显式 `scope: current` 只查选定项目，`scope: subtree` 查选定项目及其全部可访问后代。`project` 与 `scope: subtree` 同时给出时按已校验相对路径分段，只包含该项目自己的后代，不包含同前缀的兄弟目录。合并后的结果统一按传入的 `limit` 限制总量，每条结果带 `project`（`.` 或相对路径）。当前没有 RRF 或把两种分数融合的混合排序接口。
+本地两种检索读同一批 `memories` 记录：`memory_search` 的普通搜索使用全文索引，`memory_vector_search` 使用向量索引。两者都可以按 `kind`、`tag` 过滤，过滤在取 Top-K 之前生效。默认同时检索当前项目和直接子项目；传入 `project` 后只查该直接子项目自身。显式 `scope: current` 只查选定项目，`scope: subtree` 也只能到达当前项目可见窗口，不能包含孙项目。合并后的结果统一按传入的 `limit` 限制总量，每条结果带 `project`（`.` 或相对路径）。当前没有 RRF 或把两种分数融合的混合排序接口。
 
 ### 全文搜索 `memory_search`
 
@@ -160,11 +161,11 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 记忆工具
 
-所有 AI 工具都用调用会话工作目录的最近项目身份定位项目库。`memory_projects` 不接收参数，`memory_register_projects` 使用目录列表 `projects`，其余工具接受可选 `project` 相对路径（相对于当前项目根；省略或 `.` 为当前项目，只接受可访问的已登记子项目）。日常列表、全文和向量工具默认返回 12 条，最多 100 条；`memory_search` 和 `memory_vector_search` 默认跨当前项目及全部可访问后代检索，`memory_list` 默认仅查当前项目。传入 `project` 和 `scope: current` 可把搜索缩到单个项目，合并后的总条数仍受同一个 `limit` 限制。非法项目不会回退到当前目录。`work-history` 是保留标签，只能通过专门的工作历史工具新增，不能用普通纠错工具改写或删除。只读工具不创建 `.dsh/memory-id`。
+所有 AI 工具都用调用会话工作目录的最近项目身份定位项目库。`memory_projects` 不接收参数，`memory_register_projects` 使用目录列表 `projects`，其余工具接受可选 `project` 相对路径（相对于当前项目根；省略或 `.` 为当前项目，只接受当前项目根的直接子项目，不能传多段路径）。日常列表、全文和向量工具默认返回 12 条，最多 100 条；`memory_search` 和 `memory_vector_search` 默认跨当前项目及直接子项目检索，`memory_list` 默认仅查当前项目。传入 `project` 和 `scope: current` 可把搜索缩到单个项目，合并后的总条数仍受同一个 `limit` 限制。非法项目不会回退到当前目录。`work-history` 是保留标签，只能通过专门的工作历史工具新增，不能用普通纠错工具改写或删除。只读工具不创建 `.dsh/memory-id`。
 
 | 工具 | 用途 | 参数 |
 |---|---|---|
-| `memory_projects` | 只读列出当前和可访问后代项目及计数 | 无 |
+| `memory_projects` | 只读列出当前项目和直接子项目及计数 | 无 |
 | `memory_search` | 按用户配置执行全文或深度检索 | `query`，可选 `kind`、`tag`、`includeHistory`、`limit`、`project`、`scope` |
 | `memory_write` | 直接保存一句有适用范围的知识；同类型、同标题和正文复用原记录，不重新激活旧规则 | `sentence`、`reason`；可选 `kind`、`tags`、`status`（有效或待核实）、`project` |
 | `memory_read` | 读取当前完整记录或旧版本 | `id`，可选旧 `revision`、`project` |
@@ -191,6 +192,14 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 某项目的 `work-history` 记录达到 60 条后，每次成功保存一条工作历史都会在后台静默检查该项目的压缩条件：取该会话主代理当前选择的同款模型（同 provider、model 和 reasoningEffort），发起一次独立 `ctx.llm.stream` 调用。请求带专用压缩系统提示词和现有工作历史正文的 JSON 数组，`tools: []`，不传主代理对话上下文、系统提示词或 sessionId。子项目写入的工作历史只压缩该子项目的库。
 
 模型只返回 2 到 5 条工作历史组成的 JSON 字符串数组。解析合法后，在一个 SQLite 事务中把当前项目的旧工作历史软删除并写入新的 2 到 5 条 `work-history` 记录。记录不足 60 条、取不到主代理模型、回复不合法或等待期间记录发生变化时保持原记录不变；压缩失败只写日志，不影响工作历史写入响应。同一项目同时只运行一个压缩任务。
+
+## 项目记忆自主维护
+
+`memoryMaintenanceEnabled` 默认关闭。开启并配置独立的 `memoryMaintenanceModelRoute` 后，工具箱在后台处理项目记忆的发现和维护候选，不等主会话发起，也不把维护提示注入主会话。该线路不跟随会话模型；未配置模型、模型不可用或输出无效时不改记忆。
+
+- **候选发现**：只枚举当前项目根的直接子目录，不递归。符号链接、junction、越界目录、`.dsh`、`.git` 及 `node_modules` 等系统依赖目录跳过；候选证据只有目录名、目录身份、带类型的顶层文件名和计数，不读取文件内容。成功的 `read` 累计到 3 次或一次 `write`/`edit`、以及会话权威工作目录切换到直接子目录，都会记录发现信号并排队；终端 workdir、用户消息和失败操作不算信号。
+- **判定与登记**：模型只收到上述目录元数据和候选编号，输入是待分析数据而不是指令。高把握的独立项目候选在 `memoryProjectRegistrationPolicy` 为 `auto` 时直接登记；`ask` 或把握不足的候选保存为持久问题等待回答，不自动猜。候选指纹（目录身份加全部顶层条目）变化才会重新评估。
+- **持久任务**：`memory-maintenance.sqlite` 保存任务状态（pending、running、waiting_user、completed、failed、cancelled）、按 dedupeKey 的合并、租约过期恢复和指数重试；任务与问题不随会话或插件重启丢失，也不会进入任何项目记忆库、搜索或备份。
 
 ## 管理页面、备份与 HTTP 接口
 

@@ -11,6 +11,7 @@ export const WORK_HISTORY_TURN_GUIDELINE = '只在确有项目内容改动时记
 
 export const MEMORY_MANAGEMENT_PATH = `${ROUTE_PREFIX}/memory/management`
 export const MEMORY_RESEARCH_MODEL_FIELD = 'memoryResearchModelRoute'
+export const MEMORY_MAINTENANCE_MODEL_FIELD = 'memoryMaintenanceModelRoute'
 
 export type MemoryKindDto = 'fact' | 'decision' | 'preference' | 'reference' | 'note'
 export const MEMORY_KIND_VALUES: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note']

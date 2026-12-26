@@ -21,6 +21,8 @@ export interface Config {
   memoryResearchOnStart?: Volatile<boolean>
   memoryResearchModelRoute?: Volatile<OptimizerModel>
   memoryProjectRegistrationPolicy?: Volatile<MemoryProjectRegistrationPolicy>
+  memoryMaintenanceEnabled?: Volatile<boolean>
+  memoryMaintenanceModelRoute?: Volatile<OptimizerModel>
   reasoningSeed?: Volatile<boolean>
   autoCompaction?: Volatile<boolean>
   windowNotifications?: Volatile<'off' | 'unfocused' | 'always'>
@@ -46,6 +48,8 @@ export interface ConfigInput {
   memoryResearchOnStart?: boolean
   memoryResearchModelRoute?: OptimizerModel
   memoryProjectRegistrationPolicy?: MemoryProjectRegistrationPolicy
+  memoryMaintenanceEnabled?: boolean
+  memoryMaintenanceModelRoute?: OptimizerModel
   reasoningSeed?: boolean
   autoCompaction?: boolean
   windowNotifications?: 'off' | 'unfocused' | 'always'
@@ -79,6 +83,11 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('Deep Research 专用供应商、模型和思考强度；不跟随当前会话。指定模型不可用时退回本地搜索。'),
   memoryProjectRegistrationPolicy: z.union([z.const('ask'), z.const('auto'), z.const('disabled')]).default('ask').volatile()
     .description('AI 登记子项目时，默认在铃铛中询问（ask）。也可自动登记（auto）或禁止新增（disabled），不影响已有项目。'),
+  memoryMaintenanceEnabled: z.boolean().default(false).volatile()
+    .description('启用项目记忆自主维护：后台判断直接子目录是否为独立项目，并安排记忆维护。默认关闭。'),
+  memoryMaintenanceModelRoute: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
+    .default({ provider: '', model: '' }).volatile()
+    .description('项目记忆自主维护专用供应商、模型和思考强度；不跟随当前会话，未选择时不调用模型。'),
   reasoningSeed: z.boolean().default(false).volatile()
     .description('新 Session 默认开启精简思考；每个 Session 可在模型菜单覆盖。默认关闭。'),
   autoCompaction: z.boolean().default(false).volatile()

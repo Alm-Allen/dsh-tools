@@ -6,6 +6,7 @@
 - **精简思考**：在带工具的对话请求前插入固定的思考示范，按 Session 开关，并可在插件管理页按模型 ID 过滤，不写会话记录。默认关闭，可在插件管理页设为新 Session 默认开启。
 - **顾问**：只有主代理可以使用 `consult_advisor` 工具，把当前对话投影后交给独立的「顾问」子代理评审；在模型菜单中开关「顾问」，在工具箱配置页选择模型和推理等级。每个 Session 可单独开关，默认关闭；插件管理页可设为新 Session 默认开启。顾问有独立子会话和固定专用预设，可用文件、搜索、网络与终端工具核实事实，也可用 `apply_patch` 为主代理写方案或审阅文档。
 - **项目记忆**：按项目保存知识和工作历史。父项目可以访问子项目，反向不允许。登记子项目默认通过铃铛确认，日常记忆读写无需逐条确认。支持 Deep Research、口令加密备份与恢复。
+- **项目记忆自主维护**：可选独立模型线路，在后台根据直接子目录的有限元数据判断是否为独立项目；可自动登记或交由持久问题等待确认。默认关闭。
 - **Git Bash 接管**：Windows 上检测到 Git for Windows 时，主 Agent 和专用顾问各自的 `danger-full-access` 会话使用 `bash` 工具，实际由 Git Bash 执行并隐藏内置 `pwsh`；其他模式、普通子代理和未检测到 Git Bash 的环境仍用 `pwsh`。
 - **通知中心**：侧边栏铃铛提醒其他会话的任务结果和待办，以及插件更新和 DSH 新版本。可在气泡中跳转会话、回答问题或更新插件。Windows 系统弹窗可单独设置。
 - **DSH 自动压缩上下文**：默认关闭，覆盖各预设原有的自动压缩设置。可在工具箱配置页开启，手动 `/compact` 不受影响。
@@ -48,6 +49,8 @@
 | `memoryResearchOnStart` | `false` | 新会话自动检索。需先启用深度检索并选择模型，只在主会话首轮运行 |
 | `memoryResearchModelRoute` | 未选择 | Deep Research 专用线路 `{ provider, model, reasoningEffort? }`，不跟随会话。省略思考强度时使用所选模型的默认值 |
 | `memoryProjectRegistrationPolicy` | `ask` | 显式子项目记忆登记策略：`ask` 在通知铃铛中勾选确认，`auto` 直接登记，`disabled` 禁止登记 |
+| `memoryMaintenanceEnabled` | `false` | 启用项目记忆自主维护；后台按直接子目录证据判断，是否登记仍受 `memoryProjectRegistrationPolicy` 约束 |
+| `memoryMaintenanceModelRoute` | 未选择 | 项目记忆自主维护专用线路 `{ provider, model, reasoningEffort? }`，不跟随会话；未选择时不调用模型 |
 | `reasoningSeed` | `false` | 新 Session 是否默认插入思考示范；模型菜单可按 Session 覆盖 |
 | `autoCompaction` | `false` | 统一开关 DSH 原生自动压缩，包括顾问；覆盖预设的 `auto`，不改写预设 |
 | `turnNotifications` | `true` | 会话任务提醒：前后台会话完成、出错或中断 |
@@ -105,7 +108,7 @@
 | 从哪里打开会话 | 默认读写 | 还可以做什么 |
 | --- | --- | --- |
 | `workspace` | 工作区的记忆 | 指定 `app` 查询或修正它的记忆，也可同时检索两边 |
-| `workspace/app` 或 `workspace/app/src` | `app` 的记忆 | 访问 `app` 自己已登记的下级，不能回到工作区读写 |
+| `workspace/app` 或 `workspace/app/src` | `app` 的记忆 | 访问 `app` 自己的直接子项目，不能回到工作区读写 |
 | `workspace/docs` | 工作区的记忆 | `docs` 没有单独登记，仍是工作区的普通目录 |
 
 首轮记忆概览会以 JSON 展开当前项目和已登记子项目的路径、总数、各标签计数、无标签数量与待核实数量；概览缺失或过期时，再让 AI 调用 `memory_projects` 查看范围。首次写入当前项目或成功登记子项目时，工具箱才在相应项目根写入 `.dsh/memory-id`。它只保存项目身份，不含记忆正文。记忆库留在本机，复制代码目录不会自动复制记忆。
@@ -114,7 +117,7 @@
 
 ### 查找和维护知识
 
-- **全文和向量搜索默认覆盖当前项目及其全部可访问子项目。** 需要只查当前项目时传 `scope: "current"`；需要只查某个子项目时，再传它的 `project` 路径；要查该子项目及其后代时传 `project` 和 `scope: "subtree"`。`memory_list` 仍默认只列当前项目，传 `scope: "subtree"` 才合并后代。结果会标出来源项目。
+- **全文和向量搜索默认覆盖当前项目及其直接子项目。** 需要只查当前项目时传 `scope: "current"`；需要只查某个直接子项目时，再传它的 `project` 路径。`scope: "subtree"` 只是兼容名称，不会越过一层的可见窗口；`memory_list` 仍默认只列当前项目，传 `scope: "subtree"` 才合并直接子项目。结果会标出来源项目。
 - **区分当前规则与历史。** 修正知识时保留旧版本，证据不足的结论先标为待核实。已被取代的说法和工作历史默认不参与当前知识检索。`work_history_write` 只记录确实改动过的项目内容。单个项目的工作历史达到 60 条后，后台可调用主会话同款模型，将该项目的历史正文压缩为 2–5 条；不携带会话转录或工具。
 - **管理页搜索在本地完成。** 可按项目浏览、搜索、编辑、删除或清空记录，也可重建向量索引。管理页列出本机项目，不会扩大会话的读写范围。
 

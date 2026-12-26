@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import {
   Button, Modal, SegmentedControl, SegmentedTabs, Switch, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { MEMORY_RESEARCH_MODEL_FIELD } from '../../shared/memory-contracts.ts'
+import { MEMORY_MAINTENANCE_MODEL_FIELD, MEMORY_RESEARCH_MODEL_FIELD } from '../../shared/memory-contracts.ts'
 import { OPTIMIZER_FIELD, OPTIMIZER_PATH, optimizerModelOf, type OptimizerEfforts, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import {
   isExcludedSeedModel, REASONING_SEED_MODELS_PATH,
@@ -168,7 +168,7 @@ export function matchingGroups(groups: readonly ReasoningSeedProviderGroupDto[],
 /** 思考强度行：独立导出供单元测试覆盖档位选择、不可用与重试 */
 export function ModelEffortRow({ t, feature, selected, levels, disabled, saving, failed, save, retry }: {
   t: Translate
-  feature: 'optimizer' | 'research'
+  feature: 'optimizer' | 'research' | 'maintenance'
   selected: OptimizerModel
   levels: OptimizerEfforts | null | undefined
   disabled: boolean
@@ -191,7 +191,7 @@ export function ModelEffortRow({ t, feature, selected, levels, disabled, saving,
 }
 
 function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, loadFailed }: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
-  modelField: typeof OPTIMIZER_FIELD | typeof MEMORY_RESEARCH_MODEL_FIELD
+  modelField: typeof OPTIMIZER_FIELD | typeof MEMORY_RESEARCH_MODEL_FIELD | typeof MEMORY_MAINTENANCE_MODEL_FIELD
   snapshot: SettingsSnapshot
   groups: readonly ReasoningSeedProviderGroupDto[]
   loading: boolean
@@ -200,7 +200,7 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
   const [saving, setSaving] = useState<'model' | 'effort'>()
   const [failed, setFailed] = useState<'model' | 'effort'>()
   const [retry, setRetry] = useState(0)
-  const feature = modelField === OPTIMIZER_FIELD ? 'optimizer' : 'research'
+  const feature = modelField === OPTIMIZER_FIELD ? 'optimizer' : modelField === MEMORY_RESEARCH_MODEL_FIELD ? 'research' : 'maintenance'
   const configured = snapshot?.value?.[modelField]
   const selected = optimizerModelOf(configured)
   const provider = groups.find(group => group.id === selected?.provider)
@@ -613,6 +613,11 @@ function SettingsPage({ t, configForm, archivedT, memoryT, memoryPickDirectory }
         <ConfigControlRow {...rowProps} field="memoryResearchOnStart" fallback={false}
           label={t('researchOnStartLabel')} hint={t('researchOnStartHint')} />
         <ModelRouteRows modelField={MEMORY_RESEARCH_MODEL_FIELD} {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
+      </SettingsGroup>
+      <SettingsGroup title={t('groupMaintenance')}>
+        <ConfigControlRow {...rowProps} field="memoryMaintenanceEnabled" fallback={false}
+          label={t('maintenanceEnabledLabel')} hint={t('maintenanceEnabledHint')} />
+        <ModelRouteRows modelField={MEMORY_MAINTENANCE_MODEL_FIELD} {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
       </SettingsGroup>
       {memoryT !== undefined && <MemoryManager t={memoryT} onSuccess={showSuccess} pickDirectory={memoryPickDirectory} />}
     </section>

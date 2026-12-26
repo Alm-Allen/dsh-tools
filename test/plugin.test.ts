@@ -80,6 +80,9 @@ describe('dsh-tools host entry', () => {
     expect(Config({}).memoryResearchEnabled?.get()).toBe(false)
     expect(Config({}).memoryResearchOnStart?.get()).toBe(false)
     expect(Config({}).memoryResearchModelRoute?.get()).toEqual({ provider: '', model: '' })
+    expect(Config({}).memoryMaintenanceEnabled?.get()).toBe(false)
+    expect(Config({}).memoryMaintenanceModelRoute?.get()).toEqual({ provider: '', model: '' })
+    expect(Config({ memoryMaintenanceEnabled: true, memoryMaintenanceModelRoute: { provider: 'care', model: 'keeper' } }).memoryMaintenanceEnabled?.get()).toBe(true)
     const memoryResearchModelRoute = { provider: 'review', model: 'reader', reasoningEffort: 'low' }
     const config = Config({ memoryRuntimeContextEnabled: false, memoryResearchEnabled: true, memoryResearchOnStart: true, memoryResearchModelRoute })
     expect(config.memoryRuntimeContextEnabled?.get()).toBe(false)

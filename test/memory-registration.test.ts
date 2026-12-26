@@ -100,7 +100,9 @@ describe('memory_register_projects host registration', () => {
   it('ask 策略先校验快照，只登记用户勾选的原请求子集', async () => {
     const projectRoot = await tempDir('project')
     await setup(projectRoot)
-    const ask = vi.fn(async (_request: unknown) => answer(['packages/a']))
+    await fs.mkdir(path.join(projectRoot, 'a'))
+    await fs.mkdir(path.join(projectRoot, 'b'))
+    const ask = vi.fn(async (_request: unknown) => answer(['a']))
     const { ctx, tools } = createContext(projectRoot, { ask })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
@@ -108,16 +110,16 @@ describe('memory_register_projects host registration', () => {
     const stop = registerMemoryProjectRegistration(ctx, service, () => 'ask')
     const tool = tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!
     expect(tool.description).toContain('registeredProjects')
-    const result = await tool.execute({ projects: ['packages/a', 'packages/b'] }, { agent })
-    expect(result).toMatchObject({ status: 'registered', registeredProjects: ['packages/a'] })
+    const result = await tool.execute({ projects: ['a', 'b'] }, { agent })
+    expect(result).toMatchObject({ status: 'registered', registeredProjects: ['a'] })
     expect(ask).toHaveBeenCalledTimes(1)
     const request = ask.mock.calls[0]![0] as { timeoutMs: number; questions: Array<{ id: string; multiSelect: boolean; options: Array<{ label: string }> }> }
     expect(request.timeoutMs).toBe(MEMORY_PROJECT_REGISTRATION_TIMEOUT_MS)
     expect(request.questions[0]).toMatchObject({ id: MEMORY_PROJECT_REGISTRATION_QUESTION_ID, multiSelect: true })
-    expect(request.questions[0]!.options.map(option => option.label)).toEqual(['packages/a', 'packages/b'])
+    expect(request.questions[0]!.options.map(option => option.label)).toEqual(['a', 'b'])
     const accessible = await service.accessibleProjects(agent)
-    expect(accessible.map(item => item.project)).toContain('packages/a')
-    expect(accessible.map(item => item.project)).not.toContain('packages/b')
+    expect(accessible.map(item => item.project)).toContain('a')
+    expect(accessible.map(item => item.project)).not.toContain('b')
     stop(); service.close()
   })
 

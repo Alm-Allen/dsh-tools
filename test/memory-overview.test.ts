@@ -30,7 +30,7 @@ async function tempDir(label: string): Promise<string> {
 const route = { provider: 'review', model: 'reader' }
 const user = { source: { kind: 'user' }, content: [{ type: 'text', text: '界面用什么框架？' }] }
 const runtime = { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: '宿主提醒' }] }
-const OVERVIEW_HEADER = '项目记忆结构：memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代'
+const OVERVIEW_HEADER = '项目记忆结构：memory_search 和 memory_vector_search 默认检索本项目及直接子项目'
 
 function parseMemoryProjectOverview(text: string) {
   const split = text.indexOf('\n')
@@ -142,7 +142,7 @@ describe('session-start memory overview', () => {
     service.close()
   })
 
-  it('shows accessible subproject relative names and counts without content or creating an identity', async () => {
+  it('shows direct subproject relative names and counts without content or creating an identity', async () => {
     process.env.DSH_HOME = await tempDir('home-subprojects')
     const project = await tempDir('project-subprojects')
     const h = createHarness()
@@ -164,14 +164,18 @@ describe('session-start memory overview', () => {
     const structure = parseMemoryProjectOverview(text)
     expect(text.split('\n')[0]).toBe(OVERVIEW_HEADER)
     expect(structure.current).toMatchObject({ project: '.', total: 1 })
-    expect(structure.subprojects).toHaveLength(2)
+    expect(structure.subprojects).toHaveLength(1)
     expect(structure.subprojects).toMatchObject([
       { project: 'docs', total: 1, reviewCount: 0, untaggedCount: 1, tagCounts: [] },
-      { project: 'docs/nested', total: 1, reviewCount: 0, untaggedCount: 1, tagCounts: [] },
     ])
     expect(text).not.toContain('子正文秘密')
     expect(text).not.toContain('深层正文秘密')
+    expect(text).not.toContain('docs/nested')
     expect(text).not.toContain(project)
+    const docsText = (await h.enter(docsAgent)).messages[1]!.content[0]!.text
+    expect(parseMemoryProjectOverview(docsText).subprojects).toMatchObject([
+      { project: 'nested', total: 1, reviewCount: 0, untaggedCount: 1, tagCounts: [] },
+    ])
     const overviewFor = (total: number) => ({ total, tagCounts: [], untaggedCount: 0 })
     const formatted = formatMemoryProjectOverview({ current: overviewFor(0), projects: [{ project: '.', overview: overviewFor(0) }, { project: 'docs', overview: overviewFor(2) }, { project: 'docs-other', overview: overviewFor(4) }, { project: 'docs/nested', overview: overviewFor(3) }] })
     expect(parseMemoryProjectOverview(formatted).subprojects.map(item => item.project)).toEqual(['docs', 'docs/nested', 'docs-other'])

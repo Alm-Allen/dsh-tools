@@ -82,6 +82,11 @@ function relativeInside(rootPath: string, targetPath: string): string | undefine
   return relative.split(path.sep).join('/')
 }
 
+/** Agent 只能访问当前项目和直接子项目：相对当前项目根的路径只能有一个路径段。 */
+function isDirectChildRelative(relative: string): boolean {
+  return relative !== '' && !relative.includes('/')
+}
+
 /** 仅当登记路径消失时查找同级改名线索，不递归扫描，也不跟随链接跳出原目录。 */
 async function siblingDirectories(parent: string): Promise<Map<string, string>> {
   const result = new Map<string, string>()
@@ -187,6 +192,7 @@ export class MemoryService {
   }
 
   private async resolveAccessibleRecord(rootPath: string, relative: string): Promise<StoredProjectIdentity | undefined> {
+    if (!isDirectChildRelative(relative)) return undefined
     const candidate = path.join(rootPath, ...relative.split('/'))
     let real: string
     try { real = await realpath(candidate) } catch { return undefined }
@@ -350,13 +356,13 @@ export class MemoryService {
       const entry = registry.identities[original.id]
       if (!entry) continue
       let relative = relativeInside(rootPath, entry.rootPath)
-      if (!relative) continue
+      if (!relative || !isDirectChildRelative(relative)) continue
       if (!existsSync(entry.rootPath)) {
         const parent = path.dirname(entry.rootPath)
         if (!siblings.has(parent)) siblings.set(parent, await siblingDirectories(parent))
         const renamed = siblings.get(parent)?.get(entry.directoryIdentity)
         relative = renamed && relativeInside(rootPath, renamed)
-        if (!relative) continue
+        if (!relative || !isDirectChildRelative(relative)) continue
       }
       try {
         const found = await this.resolveAccessibleRecord(rootPath, normalizeProjectRelativePath(relative))

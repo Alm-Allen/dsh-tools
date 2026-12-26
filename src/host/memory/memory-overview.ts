@@ -51,7 +51,7 @@ export function formatMemoryProjectOverview(overview: MemoryProjectOverview): st
     current: { project: '.', ...toJson(overview.current) },
     subprojects: childList.map(item => ({ project: item.project, ...toJson(item.overview) })),
   }
-  return ['项目记忆结构：memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代', JSON.stringify(structure, null, 2)].join('\n')
+  return ['项目记忆结构：memory_search 和 memory_vector_search 默认检索本项目及直接子项目', JSON.stringify(structure, null, 2)].join('\n')
 }
 
 export async function collectMemoryOverview(service: MemoryService, agent: unknown): Promise<MemoryProjectOverview> {

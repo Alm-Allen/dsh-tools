@@ -9,6 +9,7 @@ import { installMemoryOverview } from './memory-overview.ts'
 import { WorkHistoryCompressor } from './work-history-compression.ts'
 import { registerMemoryProjectRegistration } from './registration.ts'
 import type { MemoryProjectRegistrationPolicy } from '../../shared/memory-registration.ts'
+import { installMemoryMaintenance } from './memory-maintenance.ts'
 
 interface MemoryHostConfig {
   memoryRuntimeContextEnabled?: { get(): boolean }
@@ -16,6 +17,8 @@ interface MemoryHostConfig {
   memoryResearchOnStart?: { get(): boolean }
   memoryResearchModelRoute?: { get(): OptimizerModel }
   memoryProjectRegistrationPolicy?: { get(): MemoryProjectRegistrationPolicy }
+  memoryMaintenanceEnabled?: { get(): boolean }
+  memoryMaintenanceModelRoute?: { get(): OptimizerModel }
 }
 
 export function installMemory(ctx: Context, config: MemoryHostConfig = {}): () => void {
@@ -36,7 +39,13 @@ export function installMemory(ctx: Context, config: MemoryHostConfig = {}): () =
   const stopMemoryReminder = installMemoryReminder(ctx, periodicReminderEnabled)
   const stopMemoryOverview = installMemoryOverview(ctx, service, () => config.memoryResearchOnStart?.get() === true ? researchModel() : undefined)
   const stopRegistration = registerMemoryProjectRegistration(ctx, service, () => config.memoryProjectRegistrationPolicy?.get())
+  const stopMaintenance = installMemoryMaintenance(ctx, service, {
+    enabled: () => config.memoryMaintenanceEnabled?.get() === true,
+    model: () => config.memoryMaintenanceModelRoute?.get(),
+    policy: () => config.memoryProjectRegistrationPolicy?.get(),
+  })
   return () => {
+    stopMaintenance()
     workHistoryCompressor.dispose()
     stopRegistration()
     stopMemoryOverview()
