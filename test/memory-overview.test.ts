@@ -30,6 +30,19 @@ async function tempDir(label: string): Promise<string> {
 const route = { provider: 'review', model: 'reader' }
 const user = { source: { kind: 'user' }, content: [{ type: 'text', text: '界面用什么框架？' }] }
 const runtime = { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: '宿主提醒' }] }
+const OVERVIEW_HEADER = '项目记忆结构：memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代'
+
+function parseMemoryProjectOverview(text: string) {
+  const split = text.indexOf('\n')
+  expect(split).toBeGreaterThan(-1)
+  const rest = text.slice(split + 1)
+  const end = rest.indexOf('\n\n')
+  return JSON.parse(end === -1 ? rest : rest.slice(0, end)) as {
+    current: { project: string; total: number; reviewCount: number; untaggedCount: number; tagCounts: { tag: string; count: number }[] }
+    subprojects: { project: string; total: number; reviewCount: number; untaggedCount: number; tagCounts: { tag: string; count: number }[] }[]
+  }
+}
+
 interface StepDecision {
   kind: 'enter' | 'reject'
   messages: typeof user[]
@@ -95,14 +108,14 @@ describe('session-start memory overview', () => {
     expect(h.stream).not.toHaveBeenCalled()
     expect(messages).toHaveLength(2)
     const message = messages[1]!
-    expect(message.content[0].text.split('\n')[1]).toBe('- 当前项目 \".\"：4 条')
-    expect(message.content[0].text).toContain('- "前端"：2 条')
-    expect(message.content[0].text).toContain('- "共享"：1 条')
-    expect(message.content[0].text).toContain('- "work-history"：1 条')
-    expect(message.content[0].text).toContain('- 无标签：1 条')
-    expect(message.content[0].text).not.toContain('当前项目共有')
-    expect(message.content[0].text).not.toContain('含工作历史')
-    expect(message.content[0].text).not.toContain('同一条记忆')
+    const text = message.content[0].text
+    expect(text.split('\n')[0]).toBe(OVERVIEW_HEADER)
+    const structure = parseMemoryProjectOverview(text)
+    expect(structure.current).toMatchObject({ project: '.', total: 4, reviewCount: 0, untaggedCount: 1 })
+    expect(Object.fromEntries(structure.current.tagCounts.map(({ tag, count }) => [tag, count]))).toEqual({ '前端': 2, '共享': 1, 'work-history': 1 })
+    expect(text).not.toContain('当前项目共有')
+    expect(text).not.toContain('含工作历史')
+    expect(text).not.toContain('同一条记忆')
     expect(message.source).toMatchObject({ kind: MEMORY_OVERVIEW_SOURCE_KIND, form: 'notice', summary: MEMORY_OVERVIEW_SUMMARY })
     stop()
     service.close()
@@ -116,7 +129,9 @@ describe('session-start memory overview', () => {
     const stop = installMemoryOverview(h.ctx, service, () => route)
     const { messages } = await h.enter(agentFor(project))
     expect(messages).toHaveLength(2)
-    expect(messages[1]!.content[0]!.text).toBe('项目记忆结构（memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代）：\n- 当前项目 \".\"：0 条')
+    const text = messages[1]!.content[0]!.text
+    expect(text.split('\n')[0]).toBe(OVERVIEW_HEADER)
+    expect(parseMemoryProjectOverview(text)).toEqual({ current: { project: '.', total: 0, reviewCount: 0, tagCounts: [], untaggedCount: 0 }, subprojects: [] })
     for (const header of [{ origin: 'subagent' }, { delegationDepth: 1 }, { agentPreset: 'dsh-tools-advisor' }]) {
       expect((await h.enter(agentFor(project, header))).messages).toEqual([user])
     }
@@ -134,7 +149,7 @@ describe('session-start memory overview', () => {
     const service = new MemoryService(h.ctx)
     const stop = installMemoryOverview(h.ctx, service)
     const agent = agentFor(project)
-    expect((await h.enter(agent)).messages[1]!.content[0]!.text).toContain('当前项目 "."：0 条')
+    expect(parseMemoryProjectOverview((await h.enter(agent)).messages[1]!.content[0]!.text).current.total).toBe(0)
     await expect(fs.stat(path.join(project, '.dsh', 'memory-id'))).rejects.toMatchObject({ code: 'ENOENT' })
 
     await service.write(agent, { kind: 'fact', title: '根记录', content: '根正文秘密' })
@@ -146,20 +161,20 @@ describe('session-start memory overview', () => {
     await service.registerProjects(docsAgent, ['nested'])
     await service.write(agentFor(path.join(project, 'docs', 'nested')), { kind: 'fact', title: '深层记录', content: '深层正文秘密' })
     const text = (await h.enter(agentFor(project))).messages[1]!.content[0]!.text
-    expect(text).toContain('- 当前项目 \".\"：1 条')
-    expect(text).toContain('项目记忆结构（memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代）')
-    expect(text).toContain('  - 子项目 "docs"：1 条')
-    expect(text).toContain('    - 子项目 "docs/nested"：1 条')
+    const structure = parseMemoryProjectOverview(text)
+    expect(text.split('\n')[0]).toBe(OVERVIEW_HEADER)
+    expect(structure.current).toMatchObject({ project: '.', total: 1 })
+    expect(structure.subprojects).toHaveLength(2)
+    expect(structure.subprojects).toMatchObject([
+      { project: 'docs', total: 1, reviewCount: 0, untaggedCount: 1, tagCounts: [] },
+      { project: 'docs/nested', total: 1, reviewCount: 0, untaggedCount: 1, tagCounts: [] },
+    ])
     expect(text).not.toContain('子正文秘密')
     expect(text).not.toContain('深层正文秘密')
     expect(text).not.toContain(project)
-    const formatted = formatMemoryProjectOverview({ current: { total: 0, tagCounts: [], untaggedCount: 0 }, projects: [{ project: '.', count: 0 }, { project: 'docs', count: 2 }, { project: 'docs-other', count: 4 }, { project: 'docs/nested', count: 3 }] })
-    const docsIndex = formatted.indexOf('  - 子项目 "docs"：2 条')
-    const nestedIndex = formatted.indexOf('    - 子项目 "docs/nested"：3 条')
-    const siblingIndex = formatted.indexOf('  - 子项目 "docs-other"：4 条')
-    expect(docsIndex).toBeGreaterThan(-1)
-    expect(docsIndex).toBeLessThan(nestedIndex)
-    expect(nestedIndex).toBeLessThan(siblingIndex)
+    const overviewFor = (total: number) => ({ total, tagCounts: [], untaggedCount: 0 })
+    const formatted = formatMemoryProjectOverview({ current: overviewFor(0), projects: [{ project: '.', overview: overviewFor(0) }, { project: 'docs', overview: overviewFor(2) }, { project: 'docs-other', overview: overviewFor(4) }, { project: 'docs/nested', overview: overviewFor(3) }] })
+    expect(parseMemoryProjectOverview(formatted).subprojects.map(item => item.project)).toEqual(['docs', 'docs/nested', 'docs-other'])
     stop()
     service.close()
   })
@@ -175,8 +190,9 @@ describe('session-start memory overview', () => {
     await fs.mkdir(child)
     await service.write(agentFor(child), { kind: 'fact', title: '子', content: '子正文' })
     const text = (await h.enter(agent)).messages[1]!.content[0]!.text
-    expect(text).toContain('当前项目 "."：0 条')
-    expect(text).toContain('  - 子项目 "docs"：1 条')
+    const structure = parseMemoryProjectOverview(text)
+    expect(structure.current.total).toBe(0)
+    expect(structure.subprojects).toMatchObject([{ project: 'docs', total: 1, untaggedCount: 1 }])
     expect(text).not.toContain('子正文')
     await expect(fs.stat(path.join(project, '.dsh', 'memory-id'))).rejects.toMatchObject({ code: 'ENOENT' })
     stop()
@@ -198,7 +214,7 @@ describe('session-start memory overview', () => {
     })
     const result = await h.enter(agentFor(project))
     expect(result.messages).toHaveLength(2)
-    expect(result.messages[1]!.content[0]!.text).toContain('当前项目 "."：1 条')
+    expect(parseMemoryProjectOverview(result.messages[1]!.content[0]!.text).current.total).toBe(1)
     expect(h.stream).toHaveBeenCalledTimes(1)
     expect(h.systemPromptSections).toHaveLength(2)
     for (const section of h.systemPromptSections) {
@@ -243,7 +259,7 @@ describe('session-start memory overview', () => {
     const overview = result.messages.at(-1)!
     expect(overview.source.kind).toBe(MEMORY_OVERVIEW_SOURCE_KIND)
     const text = overview.content[0]!.text
-    expect(text).toContain('- "前端"：1 条')
+    expect(parseMemoryProjectOverview(text).current.tagCounts).toContainEqual({ tag: '前端', count: 1 })
     expect(text).toContain('前端框架是 React" [1]')
     expect(text).toContain(`[1] fact · active · id=${fact.id} · revision=1`)
     expect(h.stream).toHaveBeenCalledTimes(1)
@@ -283,7 +299,9 @@ describe('session-start memory overview', () => {
     await service.write(agent, { kind: 'note', title: 'UI', content: 'React' })
     const stop = installMemoryOverview(h.ctx, service, () => route)
     h.stream.mockImplementationOnce(async function* () { throw new Error('private upstream text') })
-    expect((await h.enter(agent)).messages[1]!.content[0]!.text).toBe('项目记忆结构（memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代）：\n- 当前项目 \".\"：1 条\n  - 无标签：1 条')
+    const text = (await h.enter(agent)).messages[1]!.content[0]!.text
+    expect(text.split('\n')[0]).toBe(OVERVIEW_HEADER)
+    expect(parseMemoryProjectOverview(text).current).toEqual({ project: '.', total: 1, reviewCount: 0, tagCounts: [], untaggedCount: 1 })
     const controller = new AbortController()
     h.stream.mockImplementationOnce(async function* () {
       controller.abort()

@@ -19,7 +19,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 export interface MemoryProjectOverview {
   readonly current: MemoryOverview
-  readonly projects: readonly { readonly project: string; readonly count: number }[]
+  readonly projects: readonly { readonly project: string; readonly overview: MemoryOverview }[]
 }
 
 export function formatMemoryOverview(overview: MemoryOverview): string {
@@ -31,12 +31,6 @@ export function formatMemoryOverview(overview: MemoryOverview): string {
 }
 
 export function formatMemoryProjectOverview(overview: MemoryProjectOverview): string {
-  const lines = ['项目记忆结构（memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代）：', `- 当前项目 "."：${overview.current.total} 条`]
-  const currentSummary = overview.current.total > 0 ? formatMemoryOverview(overview.current) : ''
-  if (currentSummary !== '') {
-    for (const line of currentSummary.split('\n')) lines.push(`  ${line}`)
-  }
-  const projectPathSet = new Set(overview.projects.map(item => item.project))
   const childList = overview.projects.filter(item => item.project !== '.').sort((left, right) => {
     const leftParts = left.project.split('/')
     const rightParts = right.project.split('/')
@@ -47,21 +41,27 @@ export function formatMemoryProjectOverview(overview: MemoryProjectOverview): st
     }
     return leftParts.length - rightParts.length
   })
-  for (const item of childList) {
-    const projectPathParts = item.project.split('/')
-    let depth = 1
-    for (let index = 1; index < projectPathParts.length; index += 1) {
-      if (projectPathSet.has(projectPathParts.slice(0, index).join('/'))) depth += 1
-    }
-    lines.push(`${'  '.repeat(depth)}- 子项目 ${JSON.stringify(item.project)}：${item.count} 条`)
+  const toJson = (item: MemoryOverview) => ({
+    total: item.total,
+    reviewCount: item.reviewCount ?? 0,
+    tagCounts: item.tagCounts,
+    untaggedCount: item.untaggedCount,
+  })
+  const structure = {
+    current: { project: '.', ...toJson(overview.current) },
+    subprojects: childList.map(item => ({ project: item.project, ...toJson(item.overview) })),
   }
-  return lines.join('\n')
+  return ['项目记忆结构：memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代', JSON.stringify(structure, null, 2)].join('\n')
 }
 
 export async function collectMemoryOverview(service: MemoryService, agent: unknown): Promise<MemoryProjectOverview> {
-  const projects = await service.accessibleProjects(agent)
-  const context = await service.findContext(agent)
-  const current: MemoryOverview = context?.store.getOverview() ?? { total: 0, tagCounts: [], untaggedCount: 0 }
+  const current = await service.getOverview(agent)
+  const accessible = await service.accessibleProjects(agent)
+  const projects: Array<{ project: string; overview: MemoryOverview }> = []
+  for (const item of accessible) {
+    if (item.project === '.') continue
+    projects.push({ project: item.project, overview: await service.getOverview(agent, item.project) })
+  }
   return { current, projects }
 }
 
