@@ -1,11 +1,7 @@
-import { useRef, useState, type ChangeEvent, type CSSProperties } from 'react'
-import { Button, Checkbox, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import {
-  MEMORY_TRANSFER_FILE_SUFFIX, MEMORY_TRANSFER_MAX_ENVELOPE_CHARS,
-  type MemoryTransferImportStatus,
-  type MemoryTransferPreviewDto,
-} from '../../shared/memory-transfer.ts'
-import { importMemoryTransfer, previewMemoryTransfer } from './management-api.ts'
+import { useState, type CSSProperties } from 'react'
+import { Button, Checkbox, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { MemoryTransferImportStatus, MemoryTransferPreviewDto } from '../../shared/memory-transfer.ts'
+import { importMemoryTransfer } from './management-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import { MemoryImportProjectCard } from './MemoryImportProjectCard.tsx'
 import {
@@ -17,6 +13,10 @@ type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => stri
 
 export interface MemoryImportDialogProps {
   readonly t: Translate
+  readonly preview: MemoryTransferPreviewDto
+  readonly fileName: string
+  readonly envelope: string
+  readonly password: string
   readonly onClose: () => void
   readonly onSuccess: (text: string) => void
   readonly onChanged: () => void
@@ -24,14 +24,10 @@ export interface MemoryImportDialogProps {
 }
 
 const sectionStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 12 }
-const fieldStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4 }
-const labelStyle: CSSProperties = { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px' }
 const metaStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '18px', margin: 0 }
 const errorStyle: CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, lineHeight: '18px', margin: 0 }
 const cardStyle: CSSProperties = { border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)', display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px' }
-const pathRowStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }
 const footerNoteStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
-const hiddenFileInputStyle: CSSProperties = { display: 'none' }
 
 const IMPORT_STATUS_KEYS: Record<MemoryTransferImportStatus, MemoryLocaleKey> = {
   imported: 'transferImportStatusImported', partial: 'transferImportStatusPartial', unchanged: 'transferImportStatusUnchanged',
@@ -49,17 +45,12 @@ function buildErrorText(t: Translate, error: 'noProjects' | 'rootPathRequired' |
   return t('transferImportExistingRequired')
 }
 
-export function MemoryImportDialog({ t, onClose, onSuccess, onChanged, pickDirectory }: MemoryImportDialogProps): React.JSX.Element {
-  const [fileName, setFileName] = useState('')
-  const [fileText, setFileText] = useState('')
-  const [password, setPassword] = useState('')
+export function MemoryImportDialog({ t, preview, fileName, envelope, password, onClose, onSuccess, onChanged, pickDirectory }: MemoryImportDialogProps): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [preview, setPreview] = useState<MemoryTransferPreviewDto | null>(null)
-  const [drafts, setDrafts] = useState<MemoryTransferImportDraftMap>({})
+  const [drafts, setDrafts] = useState<MemoryTransferImportDraftMap>(() => createMemoryTransferImportDrafts(preview))
   const [confirmed, setConfirmed] = useState(false)
   const [result, setResult] = useState<Awaited<ReturnType<typeof importMemoryTransfer>> | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const updateDraft = (sourceProjectId: string, patch: Partial<MemoryTransferImportDraft>): void => {
     setConfirmed(false)
@@ -68,49 +59,6 @@ export function MemoryImportDialog({ t, onClose, onSuccess, onChanged, pickDirec
       if (previous === undefined) return current
       return { ...current, [sourceProjectId]: { ...previous, ...patch } }
     })
-  }
-
-  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const file = event.target.files?.[0]
-    setPreview(null)
-    setResult(null)
-    setError(null)
-    setConfirmed(false)
-    setFileText('')
-    setFileName(file?.name ?? '')
-    if (file === undefined) return
-    if (file.size > MEMORY_TRANSFER_MAX_ENVELOPE_CHARS) { setError(t('transferFileTooLarge')); return }
-    setBusy(true)
-    try {
-      const text = await file.text()
-      if (text.length > MEMORY_TRANSFER_MAX_ENVELOPE_CHARS) {
-        setError(t('transferFileTooLarge'))
-        return
-      }
-      setFileText(text)
-    } catch (caught) {
-      setError(t('transferFileReadFailed', { message: errorText(caught) }))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handlePreview = async (): Promise<void> => {
-    if (busy) return
-    if (fileText === '') { setError(t('transferFileRequired')); return }
-    if (password === '') { setError(t('transferPasswordRequired')); return }
-    setBusy(true)
-    setError(null)
-    try {
-      const value = await previewMemoryTransfer(fileText, password)
-      setPreview(value)
-      setDrafts(createMemoryTransferImportDrafts(value))
-      setConfirmed(false)
-    } catch (caught) {
-      setError(t('transferActionFailed', { message: errorText(caught) }))
-    } finally {
-      setBusy(false)
-    }
   }
 
   const handlePickDirectory = async (sourceProjectId: string): Promise<void> => {
@@ -128,19 +76,15 @@ export function MemoryImportDialog({ t, onClose, onSuccess, onChanged, pickDirec
   }
 
   const handleImport = async (): Promise<void> => {
-    if (busy || preview === null) return
+    if (busy) return
     if (!confirmed) { setError(t('transferImportConfirmRequired')); return }
     const built = buildMemoryTransferImportTargets(preview, drafts)
     if (!built.ok) { setError(buildErrorText(t, built.error)); return }
     setBusy(true)
     setError(null)
     try {
-      const value = await importMemoryTransfer({ action: 'import', envelope: fileText, password, confirmed: true, targets: built.targets })
+      const value = await importMemoryTransfer({ action: 'import', envelope, password, confirmed: true, targets: built.targets })
       setResult(value)
-      setPreview(null)
-      setConfirmed(false)
-      setPassword('')
-      setFileText('')
       onChanged()
       if (value.results.every(item => item.status === 'imported' || item.status === 'unchanged')) onSuccess(t('transferImportResultSummary', { added: String(value.added), skipped: String(value.skippedDuplicates), conflicts: String(value.conflicts) }))
     } catch (caught) {
@@ -166,49 +110,23 @@ export function MemoryImportDialog({ t, onClose, onSuccess, onChanged, pickDirec
     </Modal>
   }
 
-  if (preview !== null) {
-    return <Modal open onClose={() => { if (!busy) onClose() }} title={t('transferPreviewTitle')} closeLabel={t('close')}
-      footer={<>
-        <Button variant="outline" size="md" disabled={busy} onClick={() => { setPreview(null); setDrafts({}); setConfirmed(false); setError(null) }}>{t('transferImportBack')}</Button>
-        <Button variant="primary" size="md" disabled={busy || !confirmed} onClick={() => { void handleImport() }}>{busy ? t('transferImporting') : t('transferImportAction')}</Button>
-      </>}>
-      <div style={sectionStyle}>
-        <p style={metaStyle}>{t('transferPreviewSummary', { projects: String(preview.projectCount), records: String(preview.recordCount), revisions: String(preview.revisionCount) })}</p>
-        <p style={metaStyle}>{preview.includeWorkHistory ? t('transferPreviewWorkHistory') : t('transferPreviewNoWorkHistory')}</p>
-        {preview.projects.map((project, index) => <MemoryImportProjectCard key={project.sourceProjectId} t={t} project={project} index={index}
-          draft={drafts[project.sourceProjectId]} disabled={busy} onDraft={updateDraft} onPickDirectory={id => { void handlePickDirectory(id) }}
-          canPickDirectory={pickDirectory !== undefined} />)}
-        <div style={footerNoteStyle}>
-          <p style={metaStyle}>{t('transferImportSkipDuplicates')}</p>
-          <Checkbox checked={confirmed} disabled={busy} label={t('transferImportConfirm')} onChange={setConfirmed} />
-          {error !== null && <p style={errorStyle} role="alert">{error}</p>}
-        </div>
-      </div>
-    </Modal>
-  }
-
-  return <Modal open onClose={() => { if (!busy) onClose() }} title={t('transferImportTitle')}
-    description={t('transferImportDescription')} closeLabel={t('close')}
+  return <Modal open onClose={() => { if (!busy) onClose() }} title={t('transferPreviewTitle')} closeLabel={t('close')}
     footer={<>
       <Button variant="outline" size="md" disabled={busy} onClick={onClose}>{t('cancel')}</Button>
-      <Button variant="primary" size="md" disabled={busy} onClick={() => { void handlePreview() }}>{busy ? t('transferPreviewing') : t('transferDecryptPreview')}</Button>
+      <Button variant="primary" size="md" disabled={busy || !confirmed} onClick={() => { void handleImport() }}>{busy ? t('transferImporting') : t('transferImportAction')}</Button>
     </>}>
     <div style={sectionStyle}>
-      <div style={fieldStyle}>
-        <label style={labelStyle}>{t('transferChooseFile')}</label>
-        <div style={pathRowStyle}>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (fileInputRef.current !== null) { fileInputRef.current.value = ''; fileInputRef.current.click() } }}>{t('transferChooseFile')}</Button>
-          <span style={metaStyle}>{fileName === '' ? t('transferFileNotChosen') : fileName}</span>
-        </div>
-        <input ref={fileInputRef} type="file" style={hiddenFileInputStyle} accept={MEMORY_TRANSFER_FILE_SUFFIX} aria-label={t('transferChooseFile')} disabled={busy}
-          onChange={event => { void handleFileChange(event) }} />
+      <p style={{ ...metaStyle, overflowWrap: 'anywhere' }}>{fileName}</p>
+      <p style={metaStyle}>{t('transferPreviewSummary', { projects: String(preview.projectCount), records: String(preview.recordCount), revisions: String(preview.revisionCount) })}</p>
+      <p style={metaStyle}>{preview.includeWorkHistory ? t('transferPreviewWorkHistory') : t('transferPreviewNoWorkHistory')}</p>
+      {preview.projects.map((project, index) => <MemoryImportProjectCard key={project.sourceProjectId} t={t} project={project} index={index}
+        draft={drafts[project.sourceProjectId]} disabled={busy} onDraft={updateDraft} onPickDirectory={id => { void handlePickDirectory(id) }}
+        canPickDirectory={pickDirectory !== undefined} />)}
+      <div style={footerNoteStyle}>
+        <p style={metaStyle}>{t('transferImportSkipDuplicates')}</p>
+        <Checkbox checked={confirmed} disabled={busy} label={t('transferImportConfirm')} onChange={setConfirmed} />
+        {error !== null && <p style={errorStyle} role="alert">{error}</p>}
       </div>
-      <div style={fieldStyle}>
-        <label style={labelStyle}>{t('transferPassword')}</label>
-        <Input type="password" autoComplete="off" spellCheck={false} value={password} disabled={busy} aria-label={t('transferPassword')}
-          onChange={event => { setPassword(event.target.value) }} />
-      </div>
-      {error !== null && <p style={errorStyle} role="alert">{error}</p>}
     </div>
   </Modal>
 }

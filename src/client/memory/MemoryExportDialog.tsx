@@ -13,6 +13,7 @@ type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => stri
 export interface MemoryExportDialogProps {
   readonly t: Translate
   readonly projects: readonly MemoryProjectSummaryDto[]
+  readonly password: string
   readonly onClose: () => void
   readonly onSuccess: (text: string) => void
 }
@@ -47,11 +48,10 @@ function validationText(t: Translate, validation: Exclude<ReturnType<typeof vali
   return t('transferPasswordMismatch')
 }
 
-export function MemoryExportDialog({ t, projects, onClose, onSuccess }: MemoryExportDialogProps): React.JSX.Element {
+export function MemoryExportDialog({ t, projects, password, onClose, onSuccess }: MemoryExportDialogProps): React.JSX.Element {
   const allKeys = projects.map(project => project.projectKey)
   const [selectedKeys, setSelectedKeys] = useState<readonly string[]>(() => allKeys)
   const [includeWorkHistory, setIncludeWorkHistory] = useState(true)
-  const [password, setPassword] = useState('')
   const [passwordConfirm, setPasswordConfirm] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -106,12 +106,6 @@ export function MemoryExportDialog({ t, projects, onClose, onSuccess }: MemoryEx
         <Checkbox checked={includeWorkHistory} disabled={busy} label={t('transferIncludeWorkHistory')}
           onChange={setIncludeWorkHistory} />
         <p style={metaStyle}>{t('transferIncludeWorkHistoryHint')}</p>
-      </div>
-      <div style={fieldStyle}>
-        <label style={labelStyle}>{t('transferPassword')}</label>
-        <Input type="password" autoComplete="new-password" spellCheck={false} value={password} disabled={busy}
-          aria-label={t('transferPassword')} placeholder={t('transferPasswordPlaceholder', { count: String(MEMORY_TRANSFER_MIN_PASSWORD_LENGTH) })}
-          onChange={event => { setPassword(event.target.value) }} />
       </div>
       <div style={fieldStyle}>
         <label style={labelStyle}>{t('transferPasswordConfirm')}</label>

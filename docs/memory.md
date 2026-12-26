@@ -191,6 +191,8 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ### 加密备份与迁移
 
+导出和导入卡片并排显示，窄屏自动换行。标题旁的提示图标可查看说明。先在卡片中输入口令：点「导出」选择项目、工作历史范围并确认口令；点「导入」选择文件，自动解密预览，确认目标后才写入。「目录关联与副本」在标题行右侧。
+
 管理页的「备份与迁移」通过同源 `POST /api/dsh-tools/memory/backup` 处理，所有请求都先经 Host 校验。备份文件是后缀 `.dshmem` 的加密信封：`format` 为 `dsh-tools-memory-transfer`、`version` 为 1，口令经 scrypt 派生密钥后使用 AES-256-GCM 加密；口令长度 8–1024 个字符。导出包含所选项目的完整记录和全部版本快照，`includeWorkHistory` 可选是否包含 `work-history` 记录。导出结果含 `fileName`、`envelope`、`projectCount`、`recordCount`、`revisionCount`。加解密在 DSH 宿主执行，不向模型发送备份或口令。备份包含项目名称（不含关联目录的完整路径）、身份、修订及软删除状态。单个加密文件最多 32 MiB。请保管口令，遗失无法恢复。
 
 - `action: 'export'`：`projectKeys`、`includeWorkHistory`、`password`。
