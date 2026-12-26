@@ -1,6 +1,6 @@
 {
   "name": "@alm-allen/dsh-tools",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Toolbox for DeepSeek Harness: project memory with Deep Research, prompt optimization, condensed reasoning, an independent advisor, notifications and archived session management.",
   "type": "module",
   "engines": {
