@@ -16,6 +16,7 @@ interface Volatile<T> { get(): T }
 
 export interface Config {
   promptOptimizer?: Volatile<OptimizerModel>
+  memoryRuntimeContextEnabled?: Volatile<boolean>
   memoryResearchEnabled?: Volatile<boolean>
   memoryResearchOnStart?: Volatile<boolean>
   memoryResearchModelRoute?: Volatile<OptimizerModel>
@@ -40,6 +41,7 @@ export interface Config {
 
 export interface ConfigInput {
   promptOptimizer?: OptimizerModel
+  memoryRuntimeContextEnabled?: boolean
   memoryResearchEnabled?: boolean
   memoryResearchOnStart?: boolean
   memoryResearchModelRoute?: OptimizerModel
@@ -66,6 +68,8 @@ export const Config: z<ConfigInput, Config> = z.object({
   promptOptimizer: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
     .default({ provider: '', model: '' }).volatile()
     .description('提示词优化专用供应商、模型和思考强度；未选择模型时不调用，未指定强度时使用模型默认值。'),
+  memoryRuntimeContextEnabled: z.boolean().default(true).volatile()
+    .description('启用每 50 步的项目记忆回顾和每 30 步的工作历史提醒。关闭只停止这两类周期提示，不影响系统指引、首轮概览或新会话自动检索。默认开启。'),
   memoryResearchEnabled: z.boolean().default(false).volatile()
     .description('启用 Deep Research 后，记忆搜索使用指定模型。未指定模型时仍在本地搜索。'),
   memoryResearchOnStart: z.boolean().default(false).volatile()

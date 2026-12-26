@@ -31,12 +31,29 @@ export function formatMemoryOverview(overview: MemoryOverview): string {
 }
 
 export function formatMemoryProjectOverview(overview: MemoryProjectOverview): string {
-  const lines = [`当前项目（.）：${overview.current.total} 条`]
-  if (overview.current.total > 0) lines.push(formatMemoryOverview(overview.current))
-  const childList = overview.projects.filter(item => item.project !== '.')
-  if (childList.length > 0) {
-    lines.push('可访问的子项目：')
-    for (const item of childList) lines.push(`- ${JSON.stringify(item.project)}：${item.count} 条`)
+  const lines = ['项目记忆结构（memory_search 和 memory_vector_search 默认检索本项目及所有可访问后代）：', `- 当前项目 "."：${overview.current.total} 条`]
+  const currentSummary = overview.current.total > 0 ? formatMemoryOverview(overview.current) : ''
+  if (currentSummary !== '') {
+    for (const line of currentSummary.split('\n')) lines.push(`  ${line}`)
+  }
+  const projectPathSet = new Set(overview.projects.map(item => item.project))
+  const childList = overview.projects.filter(item => item.project !== '.').sort((left, right) => {
+    const leftParts = left.project.split('/')
+    const rightParts = right.project.split('/')
+    const sharedLength = Math.min(leftParts.length, rightParts.length)
+    for (let index = 0; index < sharedLength; index += 1) {
+      const order = leftParts[index]!.localeCompare(rightParts[index]!)
+      if (order !== 0) return order
+    }
+    return leftParts.length - rightParts.length
+  })
+  for (const item of childList) {
+    const projectPathParts = item.project.split('/')
+    let depth = 1
+    for (let index = 1; index < projectPathParts.length; index += 1) {
+      if (projectPathSet.has(projectPathParts.slice(0, index).join('/'))) depth += 1
+    }
+    lines.push(`${'  '.repeat(depth)}- 子项目 ${JSON.stringify(item.project)}：${item.count} 条`)
   }
   return lines.join('\n')
 }

@@ -105,6 +105,21 @@ describe('seed model filter page', () => {
     }
   })
 
+  it('周期性记忆与工作历史提示默认开启，关闭状态通过工具箱表单写回', () => {
+    for (const enabled of [undefined, false]) {
+      vi.mocked(Switch).mockClear()
+      const configForm = {
+        getSnapshot: () => ({ status: 'ready' as const, writable: true, value: { memoryRuntimeContextEnabled: enabled } }),
+        subscribe: () => () => {}, set: vi.fn().mockResolvedValue(true), unset: vi.fn(),
+      }
+      renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
+      const toggle = vi.mocked(Switch).mock.calls.find(([props]) => props.label === zh.runtimeContextLabel)![0]
+      expect(toggle.checked).toBe(enabled ?? true)
+      toggle.onChange!(!toggle.checked)
+      expect(configForm.set).toHaveBeenCalledWith('memoryRuntimeContextEnabled', !toggle.checked)
+    }
+  })
+
   it('自动压缩默认关闭，读取已保存的开关并通过工具箱表单写回', () => {
     const set = vi.fn().mockResolvedValue(true)
     for (const autoCompaction of [undefined, true]) {
@@ -192,6 +207,8 @@ describe('seed model filter page', () => {
     expect(page).toContain('sectionMemory')
     expect(page).toContain('groupPage')
     expect(page).toContain('groupResearch')
+    expect(page).toContain('runtimeContextLabel')
+    expect(page).toContain('runtimeContextHint')
     expect(page).toContain('groupOptimize')
     expect(page).toContain('groupSeed')
     expect(page).toContain('groupAdvisor')

@@ -25,7 +25,7 @@ function mainAgent(count: number): { session: { header: object; snapshotEvents: 
   return { session: { header: {}, snapshotEvents: () => stepEvents(count) }, options: {} }
 }
 
-function createHarness() {
+function createHarness(periodicReminderEnabled: () => boolean = () => true) {
   let section: { name: string; order: number; text: unknown } | undefined
   let preStep: PreStepHandler | undefined
   let sessionEvent: ((session: object, event: { type: string }) => void) | undefined
@@ -39,7 +39,7 @@ function createHarness() {
       return () => {}
     },
   } as never
-  const stop = installWorkHistoryGuidance(ctx)
+  const stop = installWorkHistoryGuidance(ctx, periodicReminderEnabled)
   return {
     get section() { return section }, get preStep() { return preStep }, get sessionEvent() { return sessionEvent },
     eventNames, stop,
@@ -89,6 +89,15 @@ describe('work-history guidance', () => {
     for (let index = 0; index < 29; index++) h.sessionEvent!(agent.session, { type: 'step/start' })
     decision = await h.preStep!({ agent }, next)
     expect(decision.messages).toHaveLength(1)
+    h.stop()
+  })
+
+  it('keeps work-history guidance but does not inject the reminder when periodic reminders are disabled', async () => {
+    const h = createHarness(() => false)
+    const sectionText = (h.section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: {} } })
+    expect(sectionText).toBe(WORK_HISTORY_PROMPT)
+    const decision = await h.preStep!({ agent: mainAgent(30) }, async () => ({ kind: 'enter' as const, messages: [] }))
+    expect(decision.messages).toHaveLength(0)
     h.stop()
   })
 

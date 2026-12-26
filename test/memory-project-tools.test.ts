@@ -88,8 +88,8 @@ describe('project-scoped memory tools', () => {
 
     expect(await h.call('memory_list', { project: 'docs' })).toMatchObject({ memories: [{ id: docsId, project: 'docs' }] })
     expect(await h.call('memory_list')).toMatchObject({ memories: [{ id: rootRecord.memory.id, project: '.' }] })
-    expect(await h.call('memory_search', { query: 'alpha', project: 'docs' })).toMatchObject({ hits: [{ id: docsId, project: 'docs' }] })
-    expect(await h.call('memory_vector_search', { query: 'alpha', project: 'docs' })).toMatchObject({ hits: [{ id: docsId, project: 'docs' }] })
+    expect(await h.call('memory_search', { query: 'alpha', project: 'docs', scope: 'current' })).toMatchObject({ hits: [{ id: docsId, project: 'docs' }] })
+    expect(await h.call('memory_vector_search', { query: 'alpha', project: 'docs', scope: 'current' })).toMatchObject({ hits: [{ id: docsId, project: 'docs' }] })
     expect(await h.call('memory_read', { id: docsId })).toEqual({ found: false, project: '.' })
     expect(await h.call('memory_read', { id: docsId, project: 'docs' })).toMatchObject({ found: true, project: 'docs', memory: { id: docsId, project: 'docs' } })
     expect(await h.call('memory_update', { id: docsId, revision: 1, reason: 'verified', sentence: 'docs alpha updated', project: 'docs' })).toMatchObject({ project: 'docs', memory: { id: docsId, content: 'docs alpha updated', revision: 2 } })
@@ -121,6 +121,12 @@ describe('project-scoped memory tools', () => {
     expect(new Set(all.memories.map(item => item.id))).toEqual(new Set([rootRecord.memory.id, docsRecord.memory.id, nestedRecord.memory.id, otherRecord.memory.id]))
     expect(await h.call('memory_list', {})).toMatchObject({ memories: [{ id: rootRecord.memory.id }] })
 
+    const defaultSearch = await h.call('memory_search', { query: 'apple', limit: 100 }) as { hits: Array<{ project: string }> }
+    expect(new Set(defaultSearch.hits.map(hit => hit.project))).toEqual(new Set(['.', 'docs', 'docs/nested', 'docs-other']))
+    const defaultVector = await h.call('memory_vector_search', { query: 'apple', limit: 100 }) as { hits: Array<{ project: string }> }
+    expect(new Set(defaultVector.hits.map(hit => hit.project))).toEqual(new Set(['.', 'docs', 'docs/nested', 'docs-other']))
+    const docsOnly = await h.call('memory_search', { query: 'apple', project: 'docs', scope: 'current' }) as { hits: Array<{ project: string }> }
+    expect(docsOnly.hits.map(hit => hit.project)).toEqual(['docs'])
     const docsTree = await h.call('memory_list', { project: 'docs', scope: 'subtree', limit: 100 }) as { memories: Array<{ id: string; project: string }> }
     expect(new Set(docsTree.memories.map(item => item.project))).toEqual(new Set(['docs', 'docs/nested']))
     expect(new Set(docsTree.memories.map(item => item.id))).toEqual(new Set([docsRecord.memory.id, nestedRecord.memory.id]))
@@ -132,6 +138,8 @@ describe('project-scoped memory tools', () => {
     await expect(h.call('memory_list', { project: '../outside' })).rejects.toThrow()
     await expect(h.call('memory_list', { project: 'missing' })).rejects.toThrow()
     expect(await h.call('memory_list', {}, childAgent)).toMatchObject({ memories: [{ id: docsRecord.memory.id }] })
+    const childSearch = await h.call('memory_search', { query: 'apple', limit: 100 }, childAgent) as { hits: Array<{ project: string }> }
+    expect(new Set(childSearch.hits.map(hit => hit.project))).toEqual(new Set(['.', 'nested']))
     const childTree = await h.call('memory_list', { scope: 'subtree', limit: 100 }, childAgent) as { memories: Array<{ project: string }> }
     expect(new Set(childTree.memories.map(item => item.project))).toEqual(new Set(['.', 'nested']))
     await expect(h.call('memory_list', { project: 'docs-other' }, childAgent)).rejects.toThrow()
@@ -144,7 +152,7 @@ describe('project-scoped memory tools', () => {
     await fs.mkdir(path.join(h.root, 'docs'))
     await h.service.registerProjects(h.agent, ['docs'])
     const docsRecord = await h.call('memory_write', { sentence: 'docs apple', reason: 'docs evidence', kind: 'fact', project: 'docs' }) as { memory: { id: string } }
-    const result = await h.call('memory_search', { query: 'fruit', project: 'docs' })
+    const result = await h.call('memory_search', { query: 'fruit', project: 'docs', scope: 'current' })
     expect(result).toEqual({
       hits: [expect.objectContaining({ id: docsRecord.memory.id, project: 'docs', ref: 1 })],
       reviews: [{ project: 'docs', mode: 'research', partial: false, findings: [{ text: '相关结论', refs: [1] }], conflicts: [] }],
@@ -180,6 +188,8 @@ describe('project-scoped memory tools', () => {
     expect(MEMORY_GUIDANCE).toContain('memory_projects')
     expect(MEMORY_GUIDANCE).toContain('memory_register_projects')
     expect(MEMORY_GUIDANCE).toContain('Follow up with the project from each result')
+    expect(MEMORY_GUIDANCE).toContain('all accessible registered descendants')
+    expect(MEMORY_GUIDANCE).toContain('nested project tree in the session memory overview')
     expect(MEMORY_GUIDANCE).toContain('if declined, do not retry')
     expect(WORK_HISTORY_PROMPT).toContain('按实际改动分别记录')
     const { MEMORY_TOOL_VIEW_NAMES } = await import('../src/client/memory/MemoryToolRow.tsx')

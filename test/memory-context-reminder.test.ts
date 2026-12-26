@@ -25,7 +25,7 @@ function mainAgent(count: number): { session: { header: object; snapshotEvents: 
   return { session: { header: {}, snapshotEvents: () => stepEvents(count) }, options: {} }
 }
 
-function createHarness() {
+function createHarness(periodicReminderEnabled: () => boolean = () => true) {
   let preStep: PreStepHandler | undefined
   let sessionEvent: ((session: object, event: { type: string }) => void) | undefined
   let contextRegistrations = 0
@@ -37,7 +37,7 @@ function createHarness() {
       return () => {}
     },
   } as never
-  const stop = installMemoryReminder(ctx)
+  const stop = installMemoryReminder(ctx, periodicReminderEnabled)
   return { get preStep() { return preStep }, get sessionEvent() { return sessionEvent }, get contextRegistrations() { return contextRegistrations }, stop }
 }
 
@@ -63,6 +63,13 @@ describe('memory runtime context reminder', () => {
     expect(message.source).toMatchObject({ kind: MEMORY_REMINDER_SOURCE_KIND, form: 'notice' })
     h.sessionEvent!(agent.session, { type: 'step/start' })
     decision = await h.preStep!({ agent }, next)
+    expect(decision.messages).toHaveLength(0)
+    h.stop()
+  })
+
+  it('does not inject the periodic memory reminder when periodic reminders are disabled', async () => {
+    const h = createHarness(() => false)
+    const decision = await h.preStep!({ agent: mainAgent(50) }, async () => ({ kind: 'enter' as const, messages: [] }))
     expect(decision.messages).toHaveLength(0)
     h.stop()
   })

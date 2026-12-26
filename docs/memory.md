@@ -13,11 +13,11 @@ AI 会直接保存值得复用的项目知识，无需用户确认。当前实�
 
 ## 运行时提醒
 
-主会话第一轮第一步进入模型前，工具箱通过 `agent/pre-step` 等待宿主组装本步消息，再把一条记忆概览追加到返回列表的末尾。拒绝执行或消息为空时不追加。概览列出当前项目（`.`）未被取代的记忆总数、各标签计数、无标签数量和非零的待核实数量，以及可访问子项目的相对名和未删除条数。同一记忆可有多个标签。读取不创建项目身份。
+主会话第一轮第一步进入模型前，工具箱通过 `agent/pre-step` 等待宿主组装本步消息，再把一条记忆概览追加到返回列表的末尾。拒绝执行或消息为空时不追加。概览列出当前项目（`.`）未被取代的记忆总数、各标签计数、无标签数量和非零的待核实数量，并按项目层级嵌套列出所有可访问子项目的相对路径和未删除条数。同一记忆可有多个标签。读取不创建项目身份。
 
-默认只有计数。打开 `memoryResearchOnStart` 后，若深度检索已启用并选好模型，就取首条直接用户消息（`source.kind: user`）中的文本检索当前项目，排除附件、宿主提示、工作历史和子项目正文。有效结论、疑似冲突和编号来源附在同一条概览中。没有可用文本、候选、相关结果或模型调用失败时，保留计数。后续轮次和恢复已有会话不会重复检索。
+“周期性记忆与工作历史提示”默认开启，只控制每 50 步记忆回顾和每 30 步工作历史提醒，可在工具箱配置页关闭。关闭后只停止这两个周期提示，系统指引、首轮记忆概览和 `memoryResearchOnStart` 不受影响。默认只有计数。再打开 `memoryResearchOnStart` 后，若深度检索已启用并选好模型，就取首条直接用户消息（`source.kind: user`）中的文本检索当前项目，排除附件、宿主提示、工作历史和子项目正文。有效结论、疑似冲突和编号来源附在同一条概览中。没有可用文本、候选、相关结果或模型调用失败时，保留计数。后续轮次和恢复已有会话不会重复检索。
 
-每 50 个模型步，`agent/pre-step` 单独提醒主会话回顾自己的理解发生了什么变化，有新证据时才核实、纠错。提醒不读写记忆，也不自动调用模型。主会话指引、概览和提醒不注入子代理或顾问。指引还要求按具体项目记录，不混记不同项目，并告知用 `memory_projects` 查看范围、用 `memory_register_projects` 提议子项目登记。
+每 50 个模型步，`agent/pre-step` 单独提醒主会话回顾自己的理解发生了什么变化，有新证据时才核实、纠错。提醒不读写记忆，也不自动调用模型。主会话指引、概览和提醒不注入子代理或顾问。指引要求按具体项目记录，不混记不同项目；优先使用概览中的嵌套项目路径，概览缺失或过期时再用 `memory_projects` 查看范围，并用 `memory_register_projects` 提议子项目登记。
 
 ## 项目身份与访问范围
 
@@ -126,11 +126,11 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 | 已启用并选定模型 | Deep Research | 仅概览 |
 | 同时打开新会话自动检索 | Deep Research | 用首条用户消息检索，结果随概览注入 |
 
-`memoryResearchEnabled` 与 `memoryResearchOnStart` 默认均为 `false`。`memoryResearchModelRoute` 必须同时提供 `provider` 和 `model`，省略 `reasoningEffort` 时使用所选模型的默认强度。重置模型不会改用当前会话的线路。管理页搜索、`memory_vector_search` 和工作历史压缩不使用这项配置。
+`memoryRuntimeContextEnabled` 默认是 `true`，只控制每 50 步记忆回顾和每 30 步工作历史提醒；关闭后只停止这两个周期提示，系统指引、首轮概览及新会话自动检索不受影响。`memoryResearchEnabled` 与 `memoryResearchOnStart` 默认均为 `false`。`memoryResearchModelRoute` 必须同时提供 `provider` 和 `model`，省略 `reasoningEffort` 时使用所选模型的默认强度。重置模型不会改用当前会话的线路。管理页搜索、`memory_vector_search` 和工作历史压缩不使用这项配置。
 
 **从旧版迁移**：原有脚本或提示里的 `memory_research` 改用 `memory_search`，例如 `await tools.memory_search({ query: "撤单后库存如何回补？", project: "app", includeHistory: true })`。从 `hits` 读取来源；只有实际尝试深度检索时才会附带 `reviews`。旧会话中的研究记录仍可展开查看。
 
-默认只检索当前项目，`project` 可指定一个可访问的下级项目。请求 `scope: subtree` 时，各项目分别检索、分别标记冲突，**不同项目的候选不会发进同一请求**。`kind` 和 `tag` 在选取候选前生效。`includeHistory: true` 同时搜索工作历史；显式 `tag` 优先，`tag: work-history` 只查历史。
+`memory_search` 和 `memory_vector_search` 默认检索当前项目及所有可访问的已登记后代。用 `scope: current` 可只查当前项目；指定 `project` 并用 `scope: current` 可只查该子项目；指定 `project` 并用 `scope: subtree` 可查该子项目及其后代。各项目分别检索、分别标记冲突，**不同项目的候选不会发进同一请求**。`kind` 和 `tag` 在选取候选前生效。`includeHistory: true` 同时搜索工作历史；显式 `tag` 优先，`tag: work-history` 只查历史。
 
 - 输入是问题及带临时编号的候选文本、类型、标签、状态、依据和更新时间。超过 8000 字符的问题保留开头和结尾各 4000 字符。不携带主会话转录、工具、会话 ID、目录字段或旧版本快照。问题和记忆正文自身可能含路径等信息，请按所选模型服务的隐私要求使用。
 - 小库直接读候选，不先按关键词淘汰同义表达。大库结合全文、字面向量、待复核项和近期记录。最多 80 条知识，可选最多 12 条工作历史；记录序列化预算约 20000 字符，正文每条最多 900 字符。`partial` 表示存在省略或截断，不保证全库召回。
@@ -140,7 +140,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ### 本地候选
 
-本地两种检索读同一批 `memories` 记录：`memory_search` 的普通搜索使用全文索引，`memory_vector_search` 使用向量索引。两者都可以按 `kind`、`tag` 过滤，过滤在取 Top-K 之前生效。默认只查当前项目（或显式指定 `project` 的单个项目）；显式 `scope: subtree` 才同时检索该项目及其全部可访问后代。`project` 与 `scope: subtree` 同时给出时按已校验相对路径分段，只包含该项目自己的后代，不包含同前缀的兄弟目录。合并后的结果统一按传入的 `limit` 限制总量，每条结果带 `project`（`.` 或相对路径）。当前没有 RRF 或把两种分数融合的混合排序接口。
+本地两种检索读同一批 `memories` 记录：`memory_search` 的普通搜索使用全文索引，`memory_vector_search` 使用向量索引。两者都可以按 `kind`、`tag` 过滤，过滤在取 Top-K 之前生效。默认同时检索当前项目和其全部可访问后代；传入 `project` 后，默认范围是该项目及其后代。显式 `scope: current` 只查选定项目，`scope: subtree` 查选定项目及其全部可访问后代。`project` 与 `scope: subtree` 同时给出时按已校验相对路径分段，只包含该项目自己的后代，不包含同前缀的兄弟目录。合并后的结果统一按传入的 `limit` 限制总量，每条结果带 `project`（`.` 或相对路径）。当前没有 RRF 或把两种分数融合的混合排序接口。
 
 ### 全文搜索 `memory_search`
 
@@ -160,7 +160,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 记忆工具
 
-所有 AI 工具都用调用会话工作目录的最近项目身份定位项目库。`memory_projects` 不接收参数，`memory_register_projects` 使用目录列表 `projects`，其余工具接受可选 `project` 相对路径（相对于当前项目根；省略或 `.` 为当前项目，只接受可访问的已登记子项目）。日常列表、全文和向量工具默认返回 12 条，最多 100 条；显式 `scope: subtree` 才跨项目检索，合并后的总条数仍受同一个 `limit` 限制。非法项目不会回退到当前目录。`work-history` 是保留标签，只能通过专门的工作历史工具新增，不能用普通纠错工具改写或删除。只读工具不创建 `.dsh/memory-id`。
+所有 AI 工具都用调用会话工作目录的最近项目身份定位项目库。`memory_projects` 不接收参数，`memory_register_projects` 使用目录列表 `projects`，其余工具接受可选 `project` 相对路径（相对于当前项目根；省略或 `.` 为当前项目，只接受可访问的已登记子项目）。日常列表、全文和向量工具默认返回 12 条，最多 100 条；`memory_search` 和 `memory_vector_search` 默认跨当前项目及全部可访问后代检索，`memory_list` 默认仅查当前项目。传入 `project` 和 `scope: current` 可把搜索缩到单个项目，合并后的总条数仍受同一个 `limit` 限制。非法项目不会回退到当前目录。`work-history` 是保留标签，只能通过专门的工作历史工具新增，不能用普通纠错工具改写或删除。只读工具不创建 `.dsh/memory-id`。
 
 | 工具 | 用途 | 参数 |
 |---|---|---|

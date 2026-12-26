@@ -48,7 +48,7 @@ function countStepStarts(session: object): number {
   return count
 }
 
-export function installWorkHistoryGuidance(ctx: Context): () => void {
+export function installWorkHistoryGuidance(ctx: Context, periodicReminderEnabled: () => boolean = () => true): () => void {
   const stopSection = ctx.systemPrompt.section({
     name: WORK_HISTORY_PROMPT_SECTION,
     order: 10050,
@@ -73,7 +73,7 @@ export function installWorkHistoryGuidance(ctx: Context): () => void {
 
   const stopPreStep = ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
-    if (decision.kind !== 'enter' || !isWorkHistoryAgent(payload.agent as unknown as WorkHistoryAgent)) return decision
+    if (decision.kind !== 'enter' || !periodicReminderEnabled() || !isWorkHistoryAgent(payload.agent as unknown as WorkHistoryAgent)) return decision
     const count = stepCountFor(payload.agent.session)
     if (count <= 0 || count % WORK_HISTORY_REMINDER_INTERVAL !== 0) return decision
     return {

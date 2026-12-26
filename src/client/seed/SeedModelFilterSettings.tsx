@@ -596,6 +596,10 @@ function SettingsPage({ t, configForm, archivedT, memoryT, memoryPickDirectory }
     </section>
 
     <section {...panelProps('memory')}>
+      <SettingsGroup title={t('runtimeContextGroup')}>
+        <ConfigControlRow {...rowProps} field="memoryRuntimeContextEnabled" fallback={true}
+          label={t('runtimeContextLabel')} hint={t('runtimeContextHint')} last />
+      </SettingsGroup>
       <SettingsGroup title={t('groupMemoryProjects')}>
         <ConfigControlRow {...rowProps} field="memoryProjectRegistrationPolicy" fallback="ask"
           label={t('registrationLabel')} hint={t('registrationHint')} last />

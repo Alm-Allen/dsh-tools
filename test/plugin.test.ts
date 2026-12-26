@@ -75,12 +75,14 @@ describe('dsh-tools host entry', () => {
     expect(Config({ promptOptimizer: withEffort }).promptOptimizer?.get()).toEqual(withEffort)
   })
 
-  it('requires explicit opt-in for both Deep Research and session start', () => {
+  it('keeps periodic memory reminders enabled and requires explicit opt-in for Deep Research', () => {
+    expect(Config({}).memoryRuntimeContextEnabled?.get()).toBe(true)
     expect(Config({}).memoryResearchEnabled?.get()).toBe(false)
     expect(Config({}).memoryResearchOnStart?.get()).toBe(false)
     expect(Config({}).memoryResearchModelRoute?.get()).toEqual({ provider: '', model: '' })
     const memoryResearchModelRoute = { provider: 'review', model: 'reader', reasoningEffort: 'low' }
-    const config = Config({ memoryResearchEnabled: true, memoryResearchOnStart: true, memoryResearchModelRoute })
+    const config = Config({ memoryRuntimeContextEnabled: false, memoryResearchEnabled: true, memoryResearchOnStart: true, memoryResearchModelRoute })
+    expect(config.memoryRuntimeContextEnabled?.get()).toBe(false)
     expect(config.memoryResearchEnabled?.get()).toBe(true)
     expect(config.memoryResearchOnStart?.get()).toBe(true)
     expect(config.memoryResearchModelRoute?.get()).toEqual(memoryResearchModelRoute)

@@ -33,8 +33,9 @@ const identity = {
   revision: { type: 'number' as const, required: true, description: 'Current revision. On mismatch, re-read in the same project and reconsider the edit.' },
 } as const
 const tags = { type: 'array' as const, items: { type: 'string' as const }, description: 'Reuse project tags. Never add work-history.' }
-const project = { type: 'string' as const, description: 'Use the project path from memory_projects or a search result. Omit for the current project (".").' }
-const scope = { type: 'string' as const, enum: ['current', 'subtree'], description: 'current (default): this project only. subtree: include its registered descendants.' }
+const project = { type: 'string' as const, description: 'Use the project path from memory_projects, the session overview or a search result. Omit for the current project ("."). Search tools use it as the subtree root by default.' }
+const listScope = { type: 'string' as const, enum: ['current', 'subtree'], description: 'current (default): this project only. subtree: include its registered descendants.' }
+const searchScope = { type: 'string' as const, enum: ['current', 'subtree'], description: 'subtree (default): selected project and its registered descendants; current when project is omitted. current: selected project only; current project when project is omitted.' }
 type MemoryScope = 'current' | 'subtree'
 type ScopedMemoryRecord = { readonly project: string; readonly record: MemoryRecord }
 type ScopedMemoryHit = { readonly project: string; readonly hit: MemoryHit }
@@ -94,9 +95,9 @@ function statusArg(args: Record<string, unknown>): MemoryStatus | undefined {
   return args.status as MemoryStatus
 }
 
-function scopeArg(args: Record<string, unknown>): MemoryScope {
+function scopeArg(args: Record<string, unknown>, defaultScope: MemoryScope = 'current'): MemoryScope {
   const value = args.scope
-  if (value === undefined) return 'current'
+  if (value === undefined) return defaultScope
   if (value !== 'current' && value !== 'subtree') throw new Error('scope 只能是 current 或 subtree。')
   return value
 }
@@ -146,7 +147,7 @@ async function scopedSearch(
 ) {
   const query = stringArg(args, 'query')
   const project = await resolveProjectArg(service, agent, args)
-  const scope = scopeArg(args)
+  const scope = scopeArg(args, 'subtree')
   const options = searchOptions(args)
   const limit = options.limit ?? 12
   const includeHistory = kind === 'fulltext' && args.includeHistory === true && !options.tag
@@ -319,7 +320,7 @@ export function registerMemoryTools(
     defineTool({
       name: MEMORY_TOOL_NAMES.list,
       description: 'List memories by most recent change. Specify status=superseded for retired claims or tag=work-history for past changes.',
-      parameters: { ...filters, status: { type: 'string', enum: [...MEMORY_STATUSES] }, project, scope },
+      parameters: { ...filters, status: { type: 'string', enum: [...MEMORY_STATUSES] }, project, scope: listScope },
       output: MEMORY_OUTPUT,
       execute: async (args, exec) => {
         const records = await scopedRecords(service, exec.agent, args as Record<string, unknown>)
@@ -328,11 +329,11 @@ export function registerMemoryTools(
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.search,
-      description: 'Search project memory. Returns hits and, when enabled by the user, reviews citing hits by project and ref. The selected model can flag conflicts. Falls back to local search.',
+      description: 'Search the current project and all accessible registered descendants by default. Set scope="current" (with project when targeting a subproject) to search one project, or set project and scope="subtree" to search that project and its descendants. Returns project-labelled hits and optional reviews; falls back to local search.',
       parameters: {
         query: { type: 'string', required: true, description: 'Keyword, identifier or focused question. No sensitive details.' },
         includeHistory: { type: 'boolean', description: 'Also search past changes. An explicit tag takes precedence.' },
-        ...filters, project, scope,
+        ...filters, project, scope: searchScope,
       },
       output: MEMORY_OUTPUT,
       execute: async (args, exec) => {
@@ -344,8 +345,8 @@ export function registerMemoryTools(
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.vectorSearch,
-      description: 'Find similar wording locally. Scores reflect spelling, not meaning or reliability.',
-      parameters: { query: { type: 'string', required: true }, ...filters, project, scope },
+      description: 'Find similar wording locally in the current project and all accessible registered descendants by default. Set scope="current" (with project when targeting a subproject) to search one project, or set project and scope="subtree" to search that project and its descendants. Scores reflect spelling, not meaning or reliability.',
+      parameters: { query: { type: 'string', required: true }, ...filters, project, scope: searchScope },
       output: MEMORY_OUTPUT,
       execute: async (args, exec) => {
         const a = args as Record<string, unknown>

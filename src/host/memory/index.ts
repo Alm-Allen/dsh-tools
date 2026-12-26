@@ -11,6 +11,7 @@ import { registerMemoryProjectRegistration } from './registration.ts'
 import type { MemoryProjectRegistrationPolicy } from '../../shared/memory-registration.ts'
 
 interface MemoryHostConfig {
+  memoryRuntimeContextEnabled?: { get(): boolean }
   memoryResearchEnabled?: { get(): boolean }
   memoryResearchOnStart?: { get(): boolean }
   memoryResearchModelRoute?: { get(): OptimizerModel }
@@ -18,6 +19,7 @@ interface MemoryHostConfig {
 }
 
 export function installMemory(ctx: Context, config: MemoryHostConfig = {}): () => void {
+  const periodicReminderEnabled = () => config.memoryRuntimeContextEnabled?.get() !== false
   const researchModel = () => config.memoryResearchEnabled?.get() === true
     ? optimizerModelOf(config.memoryResearchModelRoute?.get()) : undefined
   const service = new MemoryService(ctx)
@@ -30,8 +32,8 @@ export function installMemory(ctx: Context, config: MemoryHostConfig = {}): () =
     workHistoryCompressor.queue(projectKey, sessionId)
   }, researchModel)
   const stopManagementRoute = registerMemoryManagementRoute(ctx, service)
-  const stopWorkHistoryGuidance = installWorkHistoryGuidance(ctx)
-  const stopMemoryReminder = installMemoryReminder(ctx)
+  const stopWorkHistoryGuidance = installWorkHistoryGuidance(ctx, periodicReminderEnabled)
+  const stopMemoryReminder = installMemoryReminder(ctx, periodicReminderEnabled)
   const stopMemoryOverview = installMemoryOverview(ctx, service, () => config.memoryResearchOnStart?.get() === true ? researchModel() : undefined)
   const stopRegistration = registerMemoryProjectRegistration(ctx, service, () => config.memoryProjectRegistrationPolicy?.get())
   return () => {
