@@ -91,7 +91,7 @@ describe('memory management API contract', () => {
 })
 
 describe('memory manager view model', () => {
-  const record = (id: string, kind: MemoryRecordDto['kind']): MemoryRecordDto => ({ id, kind, title: id, summary: '', content: '', tags: [], createdAt: 1, updatedAt: 1 })
+  const record = (id: string, kind: MemoryRecordDto['kind']): MemoryRecordDto => ({ id, kind, title: id, summary: '', content: '', tags: [], status: 'active', revision: 1, reason: '', createdAt: 1, updatedAt: 1 })
   it('groups records by kind in stable display order', () => {
     const groups = groupMemoryRecordsByKind([record('n', 'note'), record('f', 'fact'), record('f2', 'fact')])
     expect(groups.map(group => [group.kind, group.records.map(item => item.id)])).toEqual([['fact', ['f', 'f2']], ['note', ['n']]])

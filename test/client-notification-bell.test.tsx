@@ -9,8 +9,6 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   IconCheckOutlineRegular: () => createElement('span', { 'data-mock-check': '' }),
   IconDownloadOutlineRegular: () => null,
   IconCloseOutlineRegular: () => null,
-  IconInfoOutlineRegular: () => createElement('span', { 'data-mock-info': '' }),
-  InlineEditor: ({ value, label }: { value?: string; label?: string }) => createElement('textarea', { 'data-mock-inline-editor': '', 'aria-label': label, value: value ?? '', onChange: () => undefined }),
   Input: 'input',
   Menu: ({ anchor, children }: { anchor: ReactNode; children?: ReactNode }) =>
     createElement('div', { 'data-mock-menu': '' }, anchor, children),
@@ -25,8 +23,6 @@ import { NOTIFICATION_BELL_FOOTER_SEAT_SIZE, notificationBellWidePlacement } fro
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
-import { memoryProposalRecord } from '../src/client/memory/proposal-notifications.ts'
-import { MEMORY_PROPOSAL_DETAIL, MEMORY_PROPOSAL_OPTIONS, MEMORY_PROPOSAL_QUESTION } from '../src/shared/memory-contracts.ts'
 
 const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
   Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), zh[key]) as never
@@ -363,8 +359,6 @@ describe('notification bell', () => {
         const html = renderToStaticMarkup(createElement(ArrivalBubble, { ...props, record, maxWidth }))
         expect(html).toContain(`max-width:${maxWidth}px`)
       }
-      const memory = memoryProposalRecord({ id: 'p1', sessionId: 'b', sentence: '测试记忆', kind: 'note', tags: [], createdAt: 10, question: MEMORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS })
-      expect(renderToStaticMarkup(createElement(ArrivalBubble, { ...props, record: memory, maxWidth }))).toContain(`max-width:${maxWidth}px`)
     } finally {
       vi.unstubAllGlobals()
     }
@@ -482,44 +476,6 @@ describe('notification bell', () => {
     }
   })
 
-  it('记忆提案气泡以可编辑记忆内容为主，只提供确认和拒绝两个直接操作', () => {
-    const record = memoryProposalRecord({ id: 'p1', sessionId: 'b', sentence: '用户正在测试项目记忆功能，', kind: 'note', tags: [], createdAt: 10, question: MEMORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS })
-    vi.stubGlobal('document', { body: {} })
-    try {
-      const html = renderToStaticMarkup(createElement(ArrivalBubble, {
-        anchor: {} as HTMLButtonElement, record, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
-        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
-      }))
-      expect(html).toContain('data-memory-proposal-editor=""')
-      expect(html).toContain('data-mock-inline-editor=""')
-      expect(html).toContain('width:100%')
-      expect(html).toContain('>用户正在测试项目记忆功能，</textarea>')
-      expect(html).toContain('data-memory-proposal-help=""')
-      expect(html).toContain(`data-mock-tooltip="${MEMORY_PROPOSAL_DETAIL}"`)
-      expect(html).not.toContain(`>${MEMORY_PROPOSAL_DETAIL}</span>`)
-      expect(html).not.toContain('data-question-reply-input')
-      expect(html).not.toContain('>回复</button>')
-      expect(html).not.toContain('data-question-option-description')
-      expect(html).not.toContain('data-question-option-marker')
-      expect(html).toContain('data-memory-proposal-action="accept"')
-      expect(html).toContain('data-memory-proposal-action="skip"')
-      expect(html).toContain('>确认</button>')
-      expect(html).toContain('>拒绝</button>')
-      const acceptStart = html.indexOf('data-memory-proposal-action="accept"')
-      const acceptButton = html.slice(html.lastIndexOf('<button', acceptStart), html.indexOf('</button>', acceptStart))
-      const skipStart = html.indexOf('data-memory-proposal-action="skip"')
-      const skipButton = html.slice(html.lastIndexOf('<button', skipStart), html.indexOf('</button>', skipStart))
-      expect(acceptButton).toContain('variant="primary"')
-      expect(skipButton).toContain('variant="primary"')
-      expect(skipButton).not.toContain('variant="outline"')
-      expect(skipButton).toContain('--dsw-alias-button-primary-fill')
-      expect(skipButton).toContain('--dsw-alias-button-primary-hover')
-      expect(skipButton).toContain('--dsw-alias-state-error-primary')
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-
   it('提问气泡的多选选项使用复选框标记', () => {
     const record = { id: 'pending:b:k', source: 'pending', title: '等待你回答', message: '会话 B', createdAt: 10,
       action: { type: 'open-session' as const, sessionId: 'b' },
@@ -552,18 +508,5 @@ describe('notification bell', () => {
     expect(html).not.toContain('data-plugin-notification-dot')
     expect(html).not.toContain('data-plugin-notification-center')
     expect(html).not.toContain('共 1 条通知')
-  })
-
-  it('记忆确认只作为铃铛气泡展示，不进入通知中心消息卡片', () => {
-    const center = createNotificationCenter()
-    center.publishBubble(memoryProposalRecord({ id: 'p1', sessionId: 'b', sentence: '用户正在测试项目记忆功能，', kind: 'note', tags: [], createdAt: 10, question: MEMORY_PROPOSAL_QUESTION, options: MEMORY_PROPOSAL_OPTIONS }))
-    expect(center.getBubbleSnapshot()).toHaveLength(1)
-    expect(center.getSnapshot()).toEqual([])
-    const html = renderToStaticMarkup(createElement(NotificationBell, {
-      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), t: translate,
-    }))
-    expect(html).toContain('data-notifications="false"')
-    expect(html).not.toContain('data-plugin-notification-dot')
-    expect(html).not.toContain('data-plugin-notification-center')
   })
 })

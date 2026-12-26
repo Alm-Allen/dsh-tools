@@ -3,9 +3,9 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import * as sqliteVec from 'sqlite-vec'
-import { WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
+import { MEMORY_STATUSES, WORK_HISTORY_TAG, type MemoryStatus } from '../../shared/memory-contracts.ts'
 
-export const MEMORY_SCHEMA_VERSION = 4
+export const MEMORY_SCHEMA_VERSION = 5
 export const MEMORY_EMBEDDING_MODEL = 'dsh-tools-hash-embedding-v1'
 export const MEMORY_EMBEDDING_DIMENSION = 256
 export const MEMORY_EMBEDDING_VERSION = 1
@@ -31,10 +31,15 @@ export interface MemoryRecord {
   readonly sourceSessionId?: string
   readonly createdAt: number
   readonly updatedAt: number
+  readonly status: MemoryStatus
+  readonly reason: string
+  readonly revision: number
   readonly deletedAt?: number
 }
 
 export interface MemoryWriteInput {
+  readonly status?: 'active' | 'needs_review'
+  readonly reason?: string
   readonly id?: string
   readonly kind: MemoryKind
   readonly title: string
@@ -45,6 +50,9 @@ export interface MemoryWriteInput {
 }
 
 export interface MemoryUpdateInput {
+  readonly revision?: number
+  readonly status?: MemoryStatus
+  readonly reason?: string
   readonly kind?: MemoryKind
   readonly title?: string
   readonly summary?: string
@@ -52,12 +60,18 @@ export interface MemoryUpdateInput {
   readonly tags?: readonly string[]
 }
 
-export interface MemoryListOptions { readonly kind?: MemoryKind; readonly tag?: string; readonly limit?: number }
+export interface MemoryListOptions {
+  readonly kind?: MemoryKind
+  readonly tag?: string
+  readonly limit?: number
+  readonly status?: MemoryStatus
+  readonly knowledgeOnly?: boolean
+}
 export interface MemoryHit { readonly record: MemoryRecord; readonly score: number }
 export interface MemorySearchOptions extends MemoryListOptions { readonly query: string }
-export interface MemoryVectorSearchOptions { readonly limit?: number; readonly kind?: MemoryKind; readonly tag?: string }
+export type MemoryVectorSearchOptions = MemoryListOptions
 export interface MemoryTagCount { readonly tag: string; readonly count: number }
-export interface MemoryOverview { readonly total: number; readonly tagCounts: readonly MemoryTagCount[]; readonly untaggedCount: number }
+export interface MemoryOverview { readonly reviewCount?: number; readonly total: number; readonly tagCounts: readonly MemoryTagCount[]; readonly untaggedCount: number }
 
 export interface MemoryExport {
   readonly schemaVersion: number
@@ -104,6 +118,7 @@ export function hashEmbedding(text: string, dimension: number = MEMORY_EMBEDDING
 interface MemoryRow extends Record<string, unknown> {
   id: string; project_key: string; kind: string; title: string; summary: string; content: string; tags: string
   source_session_id: string | null; created_at: number; updated_at: number; deleted_at: number | null
+  status: MemoryStatus; reason: string; revision: number
 }
 
 function recordOf(row: MemoryRow): MemoryRecord {
@@ -111,8 +126,21 @@ function recordOf(row: MemoryRow): MemoryRecord {
   try { const parsed = JSON.parse(row.tags) as unknown; if (Array.isArray(parsed)) tags = parsed.filter((item): item is string => typeof item === 'string') } catch { tags = [] }
   return {
     id: row.id, projectKey: row.project_key, kind: row.kind as MemoryKind, title: row.title, summary: row.summary,
+    status: row.status, revision: row.revision, reason: row.reason,
     content: row.content, tags, ...(row.source_session_id === null ? {} : { sourceSessionId: row.source_session_id }),
     createdAt: row.created_at, updatedAt: row.updated_at, ...(row.deleted_at === null ? {} : { deletedAt: row.deleted_at }),
+  }
+}
+
+function filterKnowledge(where: string[], params: (string | number | Uint8Array)[], options: MemoryListOptions): void {
+  if (options.knowledgeOnly) {
+    where.push('NOT EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)')
+    params.push(WORK_HISTORY_TAG)
+    if (!options.status) where.push("m.status <> 'superseded'")
+  }
+  if (options.status) {
+    where.push('m.status = ?')
+    params.push(options.status)
   }
 }
 
@@ -172,6 +200,15 @@ export class SqliteMemoryStore {
         id TEXT PRIMARY KEY, project_key TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
         summary TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]',
         source_session_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)`)
+      const columns = this.db.prepare('PRAGMA table_info(memories)').all()
+      if (!columns.some(column => column.name === 'status')) {
+        this.db.exec(`ALTER TABLE memories ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+          ALTER TABLE memories ADD COLUMN reason TEXT NOT NULL DEFAULT '';
+          ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`)
+      }
+      this.db.exec(`CREATE TABLE IF NOT EXISTS memory_revisions (
+        memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE, revision INTEGER NOT NULL,
+        snapshot TEXT NOT NULL, PRIMARY KEY (memory_id, revision))`)
       this.db.exec('CREATE INDEX IF NOT EXISTS memories_project_idx ON memories(project_key, deleted_at, updated_at DESC)')
       this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
         memory_id UNINDEXED, title, summary, content, tags)`)
@@ -180,9 +217,11 @@ export class SqliteMemoryStore {
       this.db.exec(`CREATE TABLE IF NOT EXISTS memory_vector_config (
         id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL, dimension INTEGER NOT NULL,
         version INTEGER NOT NULL, generated_at INTEGER NOT NULL)`)
-      this.writeVectorConfig()
-      const rows = this.db.prepare('SELECT * FROM memories WHERE project_key = ? AND deleted_at IS NULL').all(this.projectKey) as unknown as MemoryRow[]
-      for (const record of rows.map(recordOf)) this.writeEmbedding(record)
+      if (current < 4) {
+        this.writeVectorConfig()
+        const rows = this.db.prepare('SELECT * FROM memories WHERE project_key = ? AND deleted_at IS NULL').all(this.projectKey) as unknown as MemoryRow[]
+        for (const record of rows.map(recordOf)) this.writeEmbedding(record)
+      }
       this.db.exec(`PRAGMA user_version = ${MEMORY_SCHEMA_VERSION}`)
     })
     return MEMORY_SCHEMA_VERSION
@@ -210,12 +249,18 @@ export class SqliteMemoryStore {
   }
 
   private row(id: string): MemoryRow | undefined {
-    return this.db.prepare('SELECT * FROM memories WHERE id = ? AND deleted_at IS NULL').get(id) as MemoryRow | undefined
+    return this.db.prepare('SELECT * FROM memories WHERE id = ? AND project_key = ? AND deleted_at IS NULL').get(id, this.projectKey) as MemoryRow | undefined
   }
 
   get(id: string): MemoryRecord | undefined {
     const row = this.row(id)
     return row === undefined ? undefined : recordOf(row)
+  }
+
+  previousRevision(id: string, revision: number): MemoryRecord | undefined {
+    const row = this.db.prepare(`SELECT r.snapshot FROM memory_revisions r JOIN memories m ON m.id = r.memory_id
+      WHERE m.project_key = ? AND m.deleted_at IS NULL AND r.memory_id = ? AND r.revision = ?`).get(this.projectKey, id, revision)
+    return row ? JSON.parse(String(row.snapshot)) as MemoryRecord : undefined
   }
 
   count(): number {
@@ -224,10 +269,11 @@ export class SqliteMemoryStore {
   }
 
   getOverview(): MemoryOverview {
-    const tagRows = this.db.prepare("SELECT json_each.value AS tag, COUNT(DISTINCT memories.id) AS tag_count FROM memories, json_each(memories.tags) WHERE memories.project_key = ? AND memories.deleted_at IS NULL AND typeof(json_each.value) = 'text' AND trim(json_each.value) <> '' GROUP BY json_each.value ORDER BY tag_count DESC, json_each.value COLLATE NOCASE ASC").all(this.projectKey) as Array<{ tag: string; tag_count: number }>
-    const untaggedRow = this.db.prepare("SELECT COUNT(*) AS count FROM memories WHERE project_key = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(memories.tags) WHERE typeof(json_each.value) = 'text' AND trim(json_each.value) <> '')").get(this.projectKey) as { count: number }
+    const tagRows = this.db.prepare("SELECT json_each.value AS tag, COUNT(DISTINCT memories.id) AS tag_count FROM memories, json_each(memories.tags) WHERE memories.project_key = ? AND memories.deleted_at IS NULL AND memories.status <> 'superseded' AND typeof(json_each.value) = 'text' AND trim(json_each.value) <> '' GROUP BY json_each.value ORDER BY tag_count DESC, json_each.value COLLATE NOCASE ASC").all(this.projectKey) as Array<{ tag: string; tag_count: number }>
+    const untaggedRow = this.db.prepare("SELECT COUNT(*) AS count FROM memories WHERE project_key = ? AND deleted_at IS NULL AND status <> 'superseded' AND NOT EXISTS (SELECT 1 FROM json_each(memories.tags) WHERE typeof(json_each.value) = 'text' AND trim(json_each.value) <> '')").get(this.projectKey) as { count: number }
     return {
-      total: this.count(),
+      total: Number(this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE project_key = ? AND deleted_at IS NULL AND status <> 'superseded'").get(this.projectKey)?.n),
+      reviewCount: Number(this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE project_key = ? AND deleted_at IS NULL AND status IN ('needs_review', 'conflicted')").get(this.projectKey)?.n),
       tagCounts: tagRows.map(row => ({ tag: row.tag, count: Number(row.tag_count) })),
       untaggedCount: Number(untaggedRow.count),
     }
@@ -237,9 +283,10 @@ export class SqliteMemoryStore {
     const where = ['deleted_at IS NULL', 'project_key = ?']
     const params: (string | number)[] = [this.projectKey]
     if (options.kind !== undefined) { where.push('kind = ?'); params.push(options.kind) }
-    if (options.tag !== undefined) { where.push('EXISTS (SELECT 1 FROM json_each(memories.tags) WHERE json_each.value = ?)'); params.push(options.tag) }
+    if (options.tag !== undefined) { where.push('EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)'); params.push(options.tag) }
+    filterKnowledge(where, params, options)
     params.push(Math.max(1, Math.min(options.limit ?? 100, 500)))
-    const rows = this.db.prepare(`SELECT * FROM memories WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, created_at DESC, id ASC LIMIT ?`).all(...params) as unknown as MemoryRow[]
+    const rows = this.db.prepare(`SELECT * FROM memories m WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, created_at DESC, id ASC LIMIT ?`).all(...params) as unknown as MemoryRow[]
     return rows.map(recordOf)
   }
 
@@ -282,15 +329,30 @@ export class SqliteMemoryStore {
     const id = input.id ?? randomUUID()
     if (this.row(id) !== undefined) throw new MemoryStoreError(`项目记忆 ${id} 已存在。`)
     const timestamp = this.now()
-    const record: MemoryRecord = { id, projectKey: this.projectKey, kind: input.kind, title, summary, content, tags, ...(input.sourceSessionId === undefined ? {} : { sourceSessionId: input.sourceSessionId }), createdAt: timestamp, updatedAt: timestamp }
-    this.db.prepare('INSERT INTO memories(id, project_key, kind, title, summary, content, tags, source_session_id, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(record.id, record.projectKey, record.kind, record.title, record.summary, record.content, JSON.stringify(record.tags), record.sourceSessionId ?? null, record.createdAt, record.updatedAt)
+    const status = input.status ?? 'active'
+    const reason = input.reason?.trim() ?? ''
+    if (status !== 'active' && !reason) throw new MemoryStoreError('待复核记忆必须写明疑点。')
+    const record: MemoryRecord = {
+      id, projectKey: this.projectKey, kind: input.kind, title, summary, content, tags, status, reason, revision: 1,
+      ...(input.sourceSessionId === undefined ? {} : { sourceSessionId: input.sourceSessionId }), createdAt: timestamp, updatedAt: timestamp,
+    }
+    this.db.prepare(`INSERT INTO memories(id, project_key, kind, title, summary, content, tags, source_session_id, created_at, updated_at, status, reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, this.projectKey, input.kind, title, summary, content, JSON.stringify(tags), record.sourceSessionId ?? null, timestamp, timestamp, status, reason)
     this.writeFts(record)
     this.writeEmbedding(record)
     return record
   }
 
   write(input: MemoryWriteInput): MemoryRecord {
-    return this.transaction(() => this.writeRecord(input))
+    return this.transaction(() => {
+      if (!input.id && !input.tags?.includes(WORK_HISTORY_TAG)) {
+        const row = this.db.prepare(`SELECT * FROM memories m WHERE project_key = ? AND deleted_at IS NULL AND kind = ? AND content = ? AND title = ?
+          AND NOT EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?) ORDER BY updated_at DESC LIMIT 1`)
+          .get(this.projectKey, input.kind, input.content.trim(), input.title.trim(), WORK_HISTORY_TAG) as MemoryRow | undefined
+        if (row) return recordOf(row)
+      }
+      return this.writeRecord(input)
+    })
   }
 
   replaceWorkHistories(inputs: readonly MemoryWriteInput[]): MemoryRecord[] {
@@ -307,33 +369,71 @@ export class SqliteMemoryStore {
   }
 
   update(id: string, patch: MemoryUpdateInput): MemoryRecord {
+    return this.transaction(() => this.updateRecord(id, patch))
+  }
+
+  private updateRecord(id: string, patch: MemoryUpdateInput): MemoryRecord {
     const previous = this.get(id)
-    if (previous === undefined) throw new MemoryStoreError(`项目记忆 ${id} 不存在。`)
+    if (!previous) throw new MemoryStoreError(`项目记忆 ${id} 不存在。`)
+    if (patch.revision !== undefined && patch.revision !== previous.revision) throw new MemoryStoreError(`项目记忆 ${id} 已变化，请重新读取。`)
     const kind = patch.kind ?? previous.kind
-    if (!(MEMORY_KINDS as readonly string[]).includes(kind)) throw new MemoryStoreError('项目记忆类型无效。')
-    const title = patch.title === undefined ? previous.title : this.validateText(patch.title, 'title')
-    const content = patch.content === undefined ? previous.content : this.validateText(patch.content, 'content')
-    const summary = patch.summary === undefined ? previous.summary : patch.summary.trim()
+    if (!MEMORY_KINDS.includes(kind)) throw new MemoryStoreError('项目记忆类型无效。')
+    const status = patch.status ?? previous.status
+    if (!MEMORY_STATUSES.includes(status)) throw new MemoryStoreError('项目记忆状态无效。')
+    const reason = patch.reason?.trim() ?? previous.reason
+    if (status !== previous.status && !patch.reason?.trim()) throw new MemoryStoreError('变更状态必须说明依据。')
     const tags = patch.tags === undefined ? previous.tags : [...new Set(patch.tags.map(tag => tag.trim()).filter(Boolean))]
-    const record: MemoryRecord = { ...previous, kind, title, summary, content, tags, updatedAt: this.now() }
-    return this.transaction(() => {
-      this.db.prepare('UPDATE memories SET kind = ?, title = ?, summary = ?, content = ?, tags = ?, updated_at = ? WHERE id = ?').run(record.kind, record.title, record.summary, record.content, JSON.stringify(record.tags), record.updatedAt, id)
+    const history = previous.tags.includes(WORK_HISTORY_TAG)
+    if (history !== tags.includes(WORK_HISTORY_TAG) || (history && status !== 'active')) throw new MemoryStoreError('工作历史和项目知识不能互相转换。')
+    const content = patch.content === undefined ? previous.content : this.validateText(patch.content, 'content')
+    let title = patch.title === undefined ? previous.title : this.validateText(patch.title, 'title')
+    let summary = patch.summary?.trim() ?? previous.summary
+    if (content !== previous.content) {
+      if (previous.title === previous.content && title === previous.title) title = content
+      if (summary === previous.summary) summary = ''
+    }
+    const revision = previous.revision + 1
+    const record = { ...previous, kind, title, summary, content, tags, status, reason, revision, updatedAt: this.now() }
+    if (!history) {
+      this.db.prepare('INSERT INTO memory_revisions (memory_id, revision, snapshot) VALUES (?, ?, ?)').run(id, previous.revision, JSON.stringify(previous))
+    }
+    this.db.prepare(`UPDATE memories SET kind = ?, title = ?, summary = ?, content = ?, tags = ?, status = ?, reason = ?, revision = ?, updated_at = ?
+      WHERE id = ?`).run(kind, title, summary, content, JSON.stringify(tags), status, reason, revision, record.updatedAt, id)
+    if (patch.content !== undefined || patch.kind !== undefined || patch.tags !== undefined || patch.title !== undefined || patch.summary !== undefined) {
       this.writeFts(record)
       this.writeEmbedding(record)
-      return record
+    }
+    return record
+  }
+
+  // 研究期间任何一条依据有变化都放弃整批结论，不能只标记冲突的一方
+  applyResearch(snapshot: readonly MemoryRecord[], conflicts: ReadonlyMap<string, string>): MemoryRecord[] | undefined {
+    return this.transaction(() => {
+      const current: MemoryRecord[] = []
+      for (const original of snapshot) {
+        const record = this.get(original.id)
+        if (!record || record.revision !== original.revision || record.projectKey !== original.projectKey) return undefined
+        current.push(record)
+      }
+      return current.map(record => {
+        const reason = conflicts.get(record.id)
+        if (!reason || record.status === 'conflicted' || record.status === 'superseded' || record.tags.includes(WORK_HISTORY_TAG)) return record
+        return this.updateRecord(record.id, { status: 'conflicted', reason })
+      })
     })
   }
 
-  delete(id: string): boolean {
-    const previous = this.get(id)
-    if (previous === undefined) return false
-    const timestamp = this.now()
-    this.transaction(() => {
+  delete(id: string, revision?: number): boolean {
+    return this.transaction(() => {
+      const previous = this.get(id)
+      if (!previous) return false
+      if (revision !== undefined && revision !== previous.revision) throw new MemoryStoreError(`项目记忆 ${id} 已变化，请重新读取。`)
+      const timestamp = this.now()
       this.db.prepare('UPDATE memories SET deleted_at = ?, updated_at = ? WHERE id = ?').run(timestamp, timestamp, id)
       this.db.prepare('DELETE FROM memory_fts WHERE memory_id = ?').run(id)
       this.db.prepare('DELETE FROM memory_vec WHERE memory_id = ?').run(id)
+      return true
     })
-    return true
   }
 
   clear(): number {
@@ -358,6 +458,7 @@ export class SqliteMemoryStore {
     const params: (string | number)[] = [match, this.projectKey]
     if (options.kind !== undefined) { where.push('m.kind = ?'); params.push(options.kind) }
     if (options.tag !== undefined) { where.push("EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)"); params.push(options.tag) }
+    filterKnowledge(where, params, options)
     const limit = Math.max(1, Math.min(options.limit ?? 20, 100))
     params.push(limit)
     const rows = this.db.prepare(`SELECT m.*, bm25(memory_fts) AS rank FROM memory_fts JOIN memories m ON m.id = memory_fts.memory_id WHERE ${where.join(' AND ')} ORDER BY rank, m.updated_at DESC, m.id ASC LIMIT ?`).all(...params) as unknown as Array<MemoryRow & { rank: number }>
@@ -366,7 +467,7 @@ export class SqliteMemoryStore {
     if (hits.length >= limit) return hits
     const seen = new Set(hits.map(hit => hit.record.id))
     const needles = tokens.map(token => token.toLocaleLowerCase())
-    for (const record of this.list({ ...(options.kind === undefined ? {} : { kind: options.kind }), ...(options.tag === undefined ? {} : { tag: options.tag }), limit: 500 })) {
+    for (const record of this.list({ ...options, limit: 500 })) {
       if (seen.has(record.id)) continue
       const haystack = [record.title, record.summary, record.content, record.tags.join(' ')].join('\n').toLocaleLowerCase()
       if (!needles.every(needle => haystack.includes(needle))) continue
@@ -382,7 +483,7 @@ export class SqliteMemoryStore {
     if (queryVector.every(value => value === 0)) return []
     const limit = Math.max(1, Math.min(options.limit ?? 10, 100))
     const queryBytes = vectorBuffer(queryVector)
-    if (options.tag === undefined) {
+    if (options.tag === undefined && !options.knowledgeOnly && !options.status) {
       const where = ['embedding MATCH ?', 'k = CAST(? AS INTEGER)', 'project_key = ?', 'model = ?', 'version = CAST(? AS INTEGER)']
       const params: (string | number | Uint8Array)[] = [queryBytes, limit, this.projectKey, this.embeddingModel, MEMORY_EMBEDDING_VERSION]
       if (options.kind !== undefined) { where.push('kind = ?'); params.push(options.kind) }
@@ -396,8 +497,8 @@ export class SqliteMemoryStore {
     const where = ['v.project_key = ?', 'v.model = ?', 'v.version = CAST(? AS INTEGER)', 'm.project_key = ?', 'm.deleted_at IS NULL']
     const params: (string | number | Uint8Array)[] = [queryBytes, this.projectKey, this.embeddingModel, MEMORY_EMBEDDING_VERSION, this.projectKey]
     if (options.kind !== undefined) { where.push('v.kind = ?'); params.push(options.kind) }
-    where.push('EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)')
-    params.push(options.tag)
+    if (options.tag !== undefined) { where.push('EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)'); params.push(options.tag) }
+    filterKnowledge(where, params, options)
     params.push(limit)
     const rows = this.db.prepare(`SELECT m.*, vec_distance_cosine(v.embedding, ?) AS distance
       FROM memory_vec v JOIN memories m ON m.id = v.memory_id

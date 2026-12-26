@@ -48,10 +48,6 @@ export function memoryDatabasePath(projectKey: string, home: string = dshHomeDir
   return path.join(memoryStorageDir(home), `${projectKey}.sqlite`)
 }
 
-export function memoryProposalPath(home: string = dshHomeDir()): string {
-  return path.join(memoryStorageDir(home), 'proposals.json')
-}
-
 export function memoryProjectMetadataDir(home: string = dshHomeDir()): string {
   return path.join(memoryStorageDir(home), 'projects')
 }

@@ -3,7 +3,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryService } from '../src/host/memory/service.ts'
-import { MemoryProposalService } from '../src/host/memory/proposals.ts'
 import { registerMemoryTools } from '../src/host/memory/tools.ts'
 import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
 import { WORK_HISTORY_COMPRESSION_MAX_ITEMS, WORK_HISTORY_COMPRESSION_MIN_ITEMS, WORK_HISTORY_COMPRESSION_SYSTEM, WORK_HISTORY_COMPRESSION_THRESHOLD, WorkHistoryCompressor, parseWorkHistoryCompressionOutput } from '../src/host/memory/work-history-compression.ts'
@@ -108,7 +107,7 @@ describe('work history compression', () => {
     service.close()
   })
 
-  it('work_history_write saves directly and notifies the compressor without a proposal', async () => {
+  it('work_history_write saves directly and notifies the compressor', async () => {
     const home = await tempDir('home-3')
     process.env.DSH_HOME = home
     const project = await tempDir('project-3')
@@ -117,13 +116,11 @@ describe('work history compression', () => {
     const registered = new Map<string, { execute(args: unknown, exec: unknown): Promise<unknown> }>()
     const ctx = contextFor(project, streamFor('[]')) as unknown as { tools: { register: (tool: { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }) => () => void } }
     ctx.tools = { register: tool => { registered.set(tool.name, tool); return () => undefined } }
-    const proposals = new MemoryProposalService(service, path.join(home, 'proposals.json'), () => 1)
-    const stop = registerMemoryTools(ctx as never, service, proposals, (projectKey, sessionId) => { calls.push([projectKey, sessionId]) })
+    const stop = registerMemoryTools(ctx as never, service, (projectKey, sessionId) => { calls.push([projectKey, sessionId]) })
     const agent = { session: { id: 'main-session', header: { cwd: project } } }
     const result = await registered.get('work_history_write')!.execute({ content: '- 一条工作历史。' }, { agent }) as { status: string; message: string; memory: { content: string } }
     expect(result).toMatchObject({ status: 'saved', message: '已保存这条工作历史。', memory: { content: '- 一条工作历史。' } })
     expect(await service.list(agent, { tag: WORK_HISTORY_TAG })).toHaveLength(1)
-    expect(await proposals.listProposals()).toEqual({ proposals: [] })
     expect(calls).toHaveLength(1)
     expect(calls[0]![1]).toBe('main-session')
     expect(calls[0]![0]).toMatch(/^[0-9a-f]{64}$/)

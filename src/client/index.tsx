@@ -26,7 +26,6 @@ import { replyToPendingQuestion, type PendingQuestionSource, type QuestionReplyD
 import { createPluginUpdateMonitor } from './plugin-updates/monitor.ts'
 import { createPluginUpdater, installPluginUpdateNotifications, type PluginManagerRemote } from './plugin-updates/notifications.ts'
 import { installSessionNotifications, type SessionNotificationSources } from './notifications/session-notifications.ts'
-import { decideMemoryProposal, dismissMemoryProposal, installMemoryProposalNotifications, isMemoryProposalRecord } from './memory/proposal-notifications.ts'
 import { dictionaries as memoryDicts, NS_MEMORY, type MemoryLocaleKey } from './memory/locales.ts'
 import { MEMORY_TOOL_VIEW_NAMES, MemoryToolRow } from './memory/MemoryToolRow.tsx'
 import { PACKAGE_ID } from '../compat.ts'
@@ -82,9 +81,6 @@ export function apply(ctx: ClientContext): void {
   const desktopUpdateBridge = getDesktopUpdateBridge()
   const openDesktopUpdate = (): void => { void desktopUpdateBridge?.open().catch(() => undefined) }
   const answerQuestion = (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]): Promise<void> => {
-    if (isMemoryProposalRecord(record)) {
-      return decideMemoryProposal(record, reply).then(() => { notificationCenter.dismiss(record.id) })
-    }
     const uiSession = ctx.get('uiSession')
     if (uiSession === undefined) return Promise.reject(new Error('会话界面尚未就绪'))
     return replyToPendingQuestion(uiSession.pendingInteractions as unknown as PendingQuestionSource, record, reply)
@@ -101,7 +97,6 @@ export function apply(ctx: ClientContext): void {
     remote: ctx.get('remote') as SessionNotificationSources['remote'],
     center: notificationCenter, form: configForm, openSession, t: notificationText,
   }))
-  ctx.effect(() => installMemoryProposalNotifications({ center: notificationCenter, t: notificationText }), 'dsh-tools: memory proposal notifications')
   ctx.effect(() => {
     const stopPublishing = installPluginUpdateNotifications(pluginUpdates, notificationCenter, notificationText)
     const stopDesktopUpdates = installDesktopUpdateNotifications(notificationCenter, notificationText, desktopUpdateBridge)
@@ -169,7 +164,7 @@ export function apply(ctx: ClientContext): void {
         name: 'sidebar.footer.action', id: 'dsh-tools-notification-bell', order: 100, locale: NS_NOTIFICATIONS,
         inject: () => ({
           center: notificationCenter,
-          openSession, updatePlugin, openDesktopUpdate, answerQuestion, dismissMemoryProposal,
+          openSession, updatePlugin, openDesktopUpdate, answerQuestion,
           openBundle: (packageName: string) => { ctx.get('pluginNavigation')?.openBundle(packageName) },
         }),
       }, NotificationBell)

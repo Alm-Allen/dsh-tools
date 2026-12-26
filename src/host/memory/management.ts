@@ -16,6 +16,7 @@ export function memoryRecordDto(record: MemoryRecord): MemoryRecordDto {
   return {
     id: record.id, kind: record.kind, title: record.title, summary: record.summary, content: record.content,
     tags: record.tags, ...(record.sourceSessionId === undefined ? {} : { sourceSessionId: record.sourceSessionId }),
+    status: record.status, revision: record.revision, reason: record.reason,
     createdAt: record.createdAt, updatedAt: record.updatedAt,
   }
 }
@@ -82,10 +83,15 @@ export function registerMemoryManagementRoute(ctx: Context, service: MemoryServi
     if (!/^[0-9a-f]{64}$/.test(projectKey)) { sendJson(response, 400, { ok: false, error: '项目键无效。' }); return }
     try {
       const action = body.action
+      const revision = body.revision
+      if ((action === 'update' || action === 'delete') && (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1)) {
+        throw new MemoryManagementError('缺少有效的记忆版本，请刷新后重试。')
+      }
       if (action === 'update') {
         const id = typeof body.id === 'string' ? body.id : ''
         if (id === '') throw new MemoryManagementError('缺少记忆 id。')
         const record = service.getStore(projectKey).update(id, {
+          revision: revision as number,
           ...(body.kind === undefined ? {} : { kind: readKind(body.kind)! }),
           ...(typeof body.title === 'string' ? { title: body.title } : {}),
           ...(typeof body.summary === 'string' ? { summary: body.summary } : {}),
@@ -98,7 +104,7 @@ export function registerMemoryManagementRoute(ctx: Context, service: MemoryServi
       if (action === 'delete') {
         const id = typeof body.id === 'string' ? body.id : ''
         if (id === '') throw new MemoryManagementError('缺少记忆 id。')
-        sendJson(response, 200, { ok: true, value: { action: 'delete', deleted: service.getStore(projectKey).delete(id) } })
+        sendJson(response, 200, { ok: true, value: { action: 'delete', deleted: service.getStore(projectKey).delete(id, revision as number) } })
         return
       }
       if (action === 'clear') { sendJson(response, 200, { ok: true, value: { action: 'clear', cleared: service.getStore(projectKey).clear() } }); return }

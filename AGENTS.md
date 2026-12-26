@@ -7,6 +7,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - **顾问**：注册 `consult_advisor` 工具，把当前对话投影后交给独立的「顾问」子代理评审；模型菜单里按 Session 开关，模型和推理等级在插件配置页统一配置，顾问对话显示在 DSH 原生子智能体界面。
 - **Git Bash 接管**：Windows 上仅为完全权限的主 Agent 和专用顾问提供 `bash`，仅主 Agent 有原生任务服务和控制器时支持后台执行。
 - **通知中心**：侧边栏底部账号行右侧的铃铛汇总跨会话任务结果、待办、插件更新和 DSH 新版本。窗口通知独立于铃铛，插件更新可在卡片或更新气泡中确认。
+- **项目记忆**：AI 在当前项目内直接保存和修正知识，按需用 `memory_research` 整理来源、标记冲突。工作历史单独召回，管理页可查看依据和版本。
 - **DSH 自动压缩上下文**：工具箱配置项 `autoCompaction` 默认关闭，在运行时覆盖各预设的原生 `auto`，包括顾问。保留 `/compact`，不改写预设，停用工具箱时恢复。
 - **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍，开关在工具箱配置页。
 
@@ -18,6 +19,9 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | --- | --- |
 | Host 配置、注册入口 | `src/index.ts` |
 | DSH 自动压缩配置覆盖与热重载 | `src/host/auto-compaction.ts`、`test/auto-compaction.test.ts` |
+| 项目记忆、工具提示与版本管理 | `docs/memory.md`、`src/host/memory/tools.ts`、`src/host/memory/memory-reminder.ts`、`src/host/memory/store.ts` |
+| 记忆语义检索与冲突复核 | `src/host/memory/memory-research.ts`、`src/host/memory/memory-model.ts`、`test/memory-research.test.ts` |
+| 记忆管理页与工具展示 | `src/client/memory/MemoryManager.tsx`、`src/client/memory/MemoryToolRow.tsx`、`src/shared/memory-contracts.ts` |
 | Git Bash 检测、权限与工具切换 | `src/host/git-bash-detect.ts`、`src/host/git-bash-takeover.ts` |
 | Git Bash 工具契约、后台任务和 Windows 进程树 | `src/host/git-bash-tool.ts`、`src/host/git-bash-jobs.ts`、`src/host/git-bash-process.ts`、`src/host/git-bash-launcher.js` |
 | 提示词优化请求、上下文引用与草稿回填 | `src/host/prompt-optimizer.ts`、`src/host/quoted-message.ts`、`src/shared/prompt-optimizer.ts` |
@@ -41,7 +45,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 | 通知存储与更新投递 | `src/client/notifications/center.ts`、`src/client/notifications/desktop-updates.ts`、`src/client/notifications/question-replies.ts`、`src/client/plugin-updates/monitor.ts`、`src/client/plugin-updates/notifications.ts` |
 | 会话事件与系统窗口通知 | `src/client/notifications/session-notifications.ts`、`src/client/notifications/window-notices.ts` |
 | 铃铛、卡片与离线演示 | `src/client/notifications/NotificationBell.tsx`、`src/client/notifications/BellIcon.tsx`、`src/client/notifications/NotificationItem.tsx`、`demo/notification-bell.html` |
-| 客户端文案 | `locale/*.json`、`src/client/seed/locales.ts`、`src/client/advisor/locales.ts`、`src/client/notifications/locales.ts` |
+| 客户端文案 | `locale/*.json`、`src/client/seed/locales.ts`、`src/client/advisor/locales.ts`、`src/client/notifications/locales.ts`、`src/client/memory/locales.ts` |
 
 ## 不可破坏的约束
 
@@ -69,6 +73,12 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 - 通知是独立、通用的记录流（`src/client/notifications/center.ts`）：按 id 去重、时间倒序、最多 50 条。待办只在内存保留，处理后移除；窗口预览的回复、问题和审批正文不写入 localStorage。
 - 周期检查只调用 DSH PluginManager 的 `listBundles` / `listVersions`，只通知 `update: 'registry'` 的已安装插件。仅在用户确认后重新校验版本与兼容性并调用 `updateBundle`，不自行访问注册表，不代为批准构建脚本。
 - 只取已声明 bundle、兼容当前 DSH、未弃用且非预发布的版本；检查失败保留通知流中的已有记录，用户可清空记录，已读或替换卡片不重复摇铃。
+
+### 项目记忆
+
+- 按会话项目根隔离，无法确认项目根时不读写，不回退到全局库。普通记忆直接保存，不再走铃铛确认。当前知识默认排除工作历史和已被取代的记录。
+- Deep Research 只接收检索问题与当前项目候选记忆，不传主会话转录或工具。研究结果只能标记冲突，不能改写正文。主会话核对证据后按版本修正。
+- 测试使用临时 `DSH_HOME` 或注入临时存储目录，研究请求使用模拟模型，避免读写真实项目记忆。
 
 ### Git Bash 接管
 
@@ -105,7 +115,7 @@ DeepSeek Harness 的轻量插件，显示名为 **工具箱**，包名仍为 `@a
 ### 文案与标识
 
 - 插件显示名是 `工具箱`（英文 `Toolbox`），包名保持 `@alm-allen/dsh-tools`。改名只动显示名、描述和文档，不要改包标识。
-- 客户端文案必须走 locale 命名空间：`dsh-tools-advisor`、`dsh-tools-seed`、`dsh-tools-notifications`。新增文案同时补 `zh` 与 `en`。
+- 客户端文案必须走 locale 命名空间：`dsh-tools-advisor`、`dsh-tools-seed`、`dsh-tools-notifications`、`dsh-tools-memory`。新增文案同时补 `zh` 与 `en`。
 - 源文件、配置和文档使用 UTF-8，不带 BOM。
 
 ## 兼容性

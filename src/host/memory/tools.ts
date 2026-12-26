@@ -2,27 +2,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { MemoryHit, MemoryKind, MemoryRecord } from './store.ts'
+import { MEMORY_KIND_VALUES, MEMORY_STATUSES, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME, type MemoryStatus } from '../../shared/memory-contracts.ts'
+import { researchMemory } from './memory-research.ts'
 import type { MemoryService } from './service.ts'
-import type { MemoryProposalService } from './proposals.ts'
-import { MEMORY_KIND_VALUES, MEMORY_PROPOSAL_PENDING_MESSAGE, MEMORY_SENTENCE_GUIDELINE, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME } from '../../shared/memory-contracts.ts'
+import type { MemoryHit, MemoryKind, MemoryListOptions, MemoryRecord } from './store.ts'
 import { normalizeWorkHistoryContent, workHistoryMemoryTitle } from './work-history.ts'
-
-const MEMORY_WRITE_DESCRIPTION = [
-  'Leave a note for your future self, who will not have this conversation in context.',
-  '',
-  "When you learn something about this project that will still be useful later, call memory_write proactively to submit a memory proposal; do not wait for the user to ask you to remember it. Worth remembering: the user's long-lived preferences, habits, and constraints; things the user has repeatedly corrected you on; confirmed project decisions and conventions; verified root causes and reliable practices. Ask yourself: could reading this spare your future self a question or prevent a mistake? Do not record temporary task details, guesses, secrets or credentials, verbatim transcripts, raw tool output, or facts that are obvious from the code or documentation.",
-  '',
-  'When the user is vague or only stating a wish, first work out what they actually want, then turn it into a concrete, checkable statement; do not copy their wording verbatim or widen their request. A one-off request is not a long-term preference: record it as one only when the user explicitly says it applies from now on or corrects you repeatedly. If unsure, state the conditions in which it applies, or leave it out.',
-  '',
-  'Before writing, search relevant memories with memory_search or memory_list. If a record on the same topic exists, read it with memory_read first: use memory_update to add to or correct it, and memory_delete when it is no longer valid. When statements conflict, take the latest explicit one as authoritative and update the old record; do not leave two contradictory memories.',
-  '',
-  'This tool only submits a proposal for the user to confirm; it does not save the memory directly. The user may accept, edit, or reject it. Continue working after submitting: do not wait for the result, ask about it, or check whether it was accepted or saved, and do not assume the memory was saved.',
-].join('\n')
 
 export const MEMORY_TOOL_NAMES = {
   write: 'memory_write', read: 'memory_read', update: 'memory_update', delete: 'memory_delete',
   list: 'memory_list', search: 'memory_search', vectorSearch: 'memory_vector_search',
+  research: 'memory_research',
 } as const
 
 function jsonOutput(render: (value: unknown) => string) {
@@ -34,8 +23,20 @@ function jsonOutput(render: (value: unknown) => string) {
 
 const MEMORY_OUTPUT = jsonOutput(value => JSON.stringify(value))
 
+const filters = {
+  kind: { type: 'string' as const, enum: [...MEMORY_KIND_VALUES] },
+  tag: { type: 'string' as const },
+  limit: { type: 'number' as const },
+}
+const identity = {
+  id: { type: 'string' as const, required: true },
+  revision: { type: 'number' as const, required: true, description: 'Current revision; re-read on mismatch.' },
+} as const
+const tags = { type: 'array' as const, items: { type: 'string' as const }, description: 'Reuse project tags. Never add work-history.' }
+
 function oneLineRecord(record: MemoryRecord): Record<string, unknown> {
-  return { id: record.id, kind: record.kind, title: record.title, summary: record.summary, content: record.content, tags: record.tags, ...(record.sourceSessionId === undefined ? {} : { sourceSessionId: record.sourceSessionId }), createdAt: record.createdAt, updatedAt: record.updatedAt }
+  const { projectKey, ...memory } = record
+  return memory
 }
 
 function oneLineHit(hit: MemoryHit): Record<string, unknown> { return { ...oneLineRecord(hit.record), score: Number(hit.score.toFixed(6)) } }
@@ -71,29 +72,74 @@ function tagListArg(args: Record<string, unknown>): string[] | undefined {
   const value = args.tags
   if (value === undefined) return undefined
   if (!Array.isArray(value) || !value.every(item => typeof item === 'string')) throw new Error('tags 必须是字符串数组。')
-  return value as string[]
+  const normalized = value.map(tag => tag.trim()).filter(Boolean)
+  if (normalized.includes(WORK_HISTORY_TAG)) throw new Error('work-history 只用于工作历史。')
+  return normalized
 }
 
-export function registerMemoryTools(ctx: Context, service: MemoryService, proposals: MemoryProposalService, onWorkHistoryWritten?: (projectKey: string, sessionId: string) => void): () => void {
+function revisionArg(args: Record<string, unknown>): number {
+  const revision = args.revision
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) throw new Error('revision 必须是正整数。')
+  return revision
+}
+
+function statusArg(args: Record<string, unknown>): MemoryStatus | undefined {
+  if (args.status === undefined) return undefined
+  if (!MEMORY_STATUSES.includes(args.status as MemoryStatus)) throw new Error('记忆状态无效。')
+  return args.status as MemoryStatus
+}
+
+function searchOptions(args: Record<string, unknown>): MemoryListOptions {
+  const kind = kindArg(args)
+  const tag = optionalStringArg(args, 'tag')
+  const status = statusArg(args)
+  return {
+    knowledgeOnly: tag !== WORK_HISTORY_TAG, limit: numberArg(args, 'limit') ?? 12,
+    ...(kind && { kind }), ...(tag && { tag }), ...(status && { status }),
+  }
+}
+
+export function registerMemoryTools(ctx: Context, service: MemoryService, onWorkHistoryWritten?: (projectKey: string, sessionId: string) => void): () => void {
+  const lifetime = new AbortController()
   const definitions = [
     defineTool({
-      name: MEMORY_TOOL_NAMES.write,
-      description: MEMORY_WRITE_DESCRIPTION + '\n\n' + MEMORY_SENTENCE_GUIDELINE,
+      name: MEMORY_TOOL_NAMES.research,
+      description: 'Deep Research: the current model groups project memories by meaning, cites sources and flags contradictions without rewriting them. Local fallback returns candidates only.',
       parameters: {
-        sentence: { type: 'string', required: true, description: `The memory text, written in the user's language. Submitting does not guarantee acceptance: the user may accept, edit, or reject it. Do not follow up on the outcome. ${MEMORY_SENTENCE_GUIDELINE}` },
-        kind: { type: 'string', enum: [...MEMORY_KIND_VALUES], description: 'Optional memory type.' },
-        tags: { type: 'array', items: { type: 'string' }, description: 'Optional tags.' },
+        query: { type: 'string', required: true, description: 'One focused question. No sensitive details.' },
+        includeHistory: { type: 'boolean', description: 'Trace past changes.' },
       },
       output: MEMORY_OUTPUT,
       execute: async (args, exec) => {
         const a = args as Record<string, unknown>
-        const proposal = await proposals.submit(exec.agent, { sentence: stringArg(a, 'sentence'), ...(kindArg(a) === undefined ? {} : { kind: kindArg(a)! }), ...(tagListArg(a) === undefined ? {} : { tags: tagListArg(a)! }) })
-        return { status: 'awaiting_user_confirmation', proposalId: proposal.id, message: MEMORY_PROPOSAL_PENDING_MESSAGE } as unknown as JsonValue
+        const signal = exec.signal ? AbortSignal.any([lifetime.signal, exec.signal]) : lifetime.signal
+        return await researchMemory(ctx, service, exec.agent, stringArg(a, 'query'), a.includeHistory === true, signal) as unknown as JsonValue
+      },
+    }),
+    defineTool({
+      name: MEMORY_TOOL_NAMES.write,
+      description: 'Save new project knowledge immediately. Revise existing claims instead. Exact repeats return the original record.',
+      parameters: {
+        sentence: { type: 'string', required: true, description: "One scoped statement in the user's language. For open questions describe the gap, not a guessed answer." },
+        reason: { type: 'string', required: true, description: 'Brief evidence or open question.' },
+        kind: filters.kind, tags,
+        status: { type: 'string', enum: ['active', 'needs_review'], description: 'Use needs_review for uncertainty. Default active.' },
+      },
+      output: MEMORY_OUTPUT,
+      execute: async (args, exec) => {
+        const a = args as Record<string, unknown>
+        const content = stringArg(a, 'sentence').replace(/\s+/g, ' ')
+        const status = statusArg(a) ?? 'active'
+        if (status !== 'active' && status !== 'needs_review') throw new Error('新记忆只能是有效或待复核状态。')
+        const record = await service.write(exec.agent, {
+          kind: kindArg(a) ?? 'note', title: content, summary: '', content, tags: tagListArg(a) ?? [], status, reason: stringArg(a, 'reason'),
+        })
+        return { status: 'saved', memory: oneLineRecord(record) } as unknown as JsonValue
       },
     }),
     defineTool({
       name: WORK_HISTORY_TOOL_NAME,
-      description: 'Save a work-history entry for the current project. The entry is written immediately without asking the user for confirmation.',
+      description: 'Log this turn’s project changes, not standing rules.',
       parameters: {
         content: { type: 'string', required: true, description: "The work-history text, written in the user's language." },
       },
@@ -107,47 +153,94 @@ export function registerMemoryTools(ctx: Context, service: MemoryService, propos
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.read,
-      description: 'Read one project memory record by id.',
-      parameters: { id: { type: 'string', required: true, description: 'Memory id.' } },
+      description: 'Read a full record and its evidence.',
+      parameters: { id: identity.id, revision: { type: 'number', description: 'Omit for current; specify a prior version to trace changes.' } },
       output: MEMORY_OUTPUT,
-      execute: async (args, exec) => { const record = await service.get(exec.agent, stringArg(args as Record<string, unknown>, 'id')); return (record === undefined ? { found: false } : { found: true, memory: oneLineRecord(record) }) as unknown as JsonValue },
+      execute: async (args, exec) => {
+        const a = args as Record<string, unknown>
+        const id = stringArg(a, 'id')
+        const { store } = await service.contextFor(exec.agent)
+        const record = a.revision === undefined ? store.get(id) : store.previousRevision(id, revisionArg(a))
+        return (record ? { found: true, memory: oneLineRecord(record) } : { found: false }) as unknown as JsonValue
+      },
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.update,
-      description: 'Update one existing project memory record. Only change fields that need correction.',
-      parameters: { id: { type: 'string', required: true }, kind: { type: 'string', enum: [...MEMORY_KIND_VALUES] }, title: { type: 'string' }, summary: { type: 'string' }, content: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } },
+      description: 'Revise in place. Flag doubts as needs_review and contradictions as conflicted. Restore active after verification. Retire obsolete rules as superseded.',
+      parameters: {
+        ...identity,
+        reason: { type: 'string', required: true, description: 'Evidence, conflict with related IDs, or replacement.' },
+        sentence: { type: 'string', description: 'Full corrected statement if changed.' },
+        kind: filters.kind, tags, status: { type: 'string', enum: [...MEMORY_STATUSES] },
+      },
       output: MEMORY_OUTPUT,
-      execute: async (args, exec) => { const a = args as Record<string, unknown>; const record = await service.update(exec.agent, stringArg(a, 'id'), { ...(kindArg(a) === undefined ? {} : { kind: kindArg(a) }), ...(optionalStringArg(a, 'title') === undefined ? {} : { title: optionalStringArg(a, 'title') }), ...(a.summary === undefined ? {} : { summary: String(a.summary) }), ...(optionalStringArg(a, 'content') === undefined ? {} : { content: optionalStringArg(a, 'content') }), ...(tagListArg(a) === undefined ? {} : { tags: tagListArg(a) }) }); return { memory: oneLineRecord(record) } as unknown as JsonValue },
+      execute: async (args, exec) => {
+        const a = args as Record<string, unknown>
+        const id = stringArg(a, 'id')
+        const { store } = await service.contextFor(exec.agent)
+        if (store.get(id)?.tags.includes(WORK_HISTORY_TAG)) throw new Error('不能将工作历史改写为当前知识。')
+        const content = optionalStringArg(a, 'sentence')?.replace(/\s+/g, ' ')
+        const kind = kindArg(a)
+        const status = statusArg(a)
+        const nextTags = tagListArg(a)
+        const record = store.update(id, {
+          revision: revisionArg(a), reason: stringArg(a, 'reason'),
+          ...(content && { title: content, summary: '', content }), ...(kind && { kind }),
+          ...(status && { status }), ...(nextTags && { tags: nextTags }),
+        })
+        return { memory: oneLineRecord(record) } as unknown as JsonValue
+      },
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.delete,
-      description: 'Soft-delete one project memory record by id.',
-      parameters: { id: { type: 'string', required: true } },
+      description: 'Soft-delete duplicates or explicitly unwanted knowledge, not unresolved claims.',
+      parameters: identity,
       output: MEMORY_OUTPUT,
-      execute: async (args, exec) => ({ deleted: await service.delete(exec.agent, stringArg(args as Record<string, unknown>, 'id')) }) as unknown as JsonValue,
+      execute: async (args, exec) => {
+        const a = args as Record<string, unknown>
+        const id = stringArg(a, 'id')
+        const { store } = await service.contextFor(exec.agent)
+        if (store.get(id)?.tags.includes(WORK_HISTORY_TAG)) throw new Error('不能通过记忆纠错移除工作历史。')
+        return { deleted: store.delete(id, revisionArg(a)) }
+      },
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.list,
-      description: 'List structured project memories, optionally filtered by kind or tag.',
-      parameters: { kind: { type: 'string', enum: [...MEMORY_KIND_VALUES] }, tag: { type: 'string' }, limit: { type: 'number' } },
+      description: 'Browse knowledge. Request superseded explicitly for retired rules.',
+      parameters: { ...filters, status: { type: 'string', enum: [...MEMORY_STATUSES] } },
       output: MEMORY_OUTPUT,
-      execute: async (args, exec) => { const a = args as Record<string, unknown>; const records = await service.list(exec.agent, { ...(kindArg(a) === undefined ? {} : { kind: kindArg(a) }), ...(optionalStringArg(a, 'tag') === undefined ? {} : { tag: optionalStringArg(a, 'tag') }), ...(numberArg(a, 'limit') === undefined ? {} : { limit: numberArg(a, 'limit') }) }); return { memories: records.map(oneLineRecord) } as unknown as JsonValue },
+      execute: async (args, exec) => {
+        const a = args as Record<string, unknown>
+        const records = await service.list(exec.agent, searchOptions(a))
+        return { memories: records.map(oneLineRecord) } as unknown as JsonValue
+      },
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.search,
-      description: 'Full-text search of project memories using SQLite FTS5. Returns ranked hits with ids and summaries.',
-      parameters: { query: { type: 'string', required: true }, kind: { type: 'string', enum: [...MEMORY_KIND_VALUES] }, tag: { type: 'string' }, limit: { type: 'number' } },
+      description: 'Look up project terms or identifiers locally.',
+      parameters: { query: { type: 'string', required: true }, ...filters },
       output: MEMORY_OUTPUT,
-      execute: async (args, exec) => { const a = args as Record<string, unknown>; const hits = await service.searchFullText(exec.agent, stringArg(a, 'query'), { ...(kindArg(a) === undefined ? {} : { kind: kindArg(a) }), ...(optionalStringArg(a, 'tag') === undefined ? {} : { tag: optionalStringArg(a, 'tag') }), ...(numberArg(a, 'limit') === undefined ? {} : { limit: numberArg(a, 'limit') }) }); return { hits: hits.map(oneLineHit) } as unknown as JsonValue },
+      execute: async (args, exec) => {
+        const a = args as Record<string, unknown>
+        const hits = await service.searchFullText(exec.agent, stringArg(a, 'query'), searchOptions(a))
+        return { hits: hits.map(oneLineHit) } as unknown as JsonValue
+      },
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.vectorSearch,
-      description: 'Vector similarity search over project memory embeddings using sqlite-vec cosine distance. Returns ranked hits.',
-      parameters: { query: { type: 'string', required: true }, kind: { type: 'string', enum: [...MEMORY_KIND_VALUES] }, tag: { type: 'string' }, limit: { type: 'number' } },
+      description: 'Find similar text fragments locally. Scores measure spelling, not meaning or truth.',
+      parameters: { query: { type: 'string', required: true }, ...filters },
       output: MEMORY_OUTPUT,
-      execute: async (args, exec) => { const a = args as Record<string, unknown>; const hits = await service.searchVector(exec.agent, stringArg(a, 'query'), { ...(kindArg(a) === undefined ? {} : { kind: kindArg(a) }), ...(optionalStringArg(a, 'tag') === undefined ? {} : { tag: optionalStringArg(a, 'tag') }), ...(numberArg(a, 'limit') === undefined ? {} : { limit: numberArg(a, 'limit') }) }); return { hits: hits.map(oneLineHit) } as unknown as JsonValue },
+      execute: async (args, exec) => {
+        const a = args as Record<string, unknown>
+        const hits = await service.searchVector(exec.agent, stringArg(a, 'query'), searchOptions(a))
+        return { hits: hits.map(oneLineHit) } as unknown as JsonValue
+      },
     }),
   ]
   const disposers = definitions.map(tool => ctx.tools.register(tool))
-  return () => { for (const dispose of disposers.splice(0)) dispose() }
+  return () => {
+    lifetime.abort()
+    for (const dispose of disposers.splice(0)) dispose()
+  }
 }

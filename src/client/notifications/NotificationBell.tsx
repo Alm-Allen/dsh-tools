@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, IconCheckOutlineRegular, IconCloseOutlineRegular, IconInfoOutlineRegular, InlineEditor, Input, Menu, Toast, Tooltip, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckOutlineRegular, IconCloseOutlineRegular, Input, Menu, Toast, Tooltip, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives'
 import { observeUnreadCards } from './read-visibility.ts'
 import { isPendingUpdateNotification, isPinnedNotificationRecord, type NotificationCenter, type NotificationRecord } from './center.ts'
 import { DesktopUpdateProgress } from './DesktopUpdateProgress.tsx'
@@ -9,7 +9,6 @@ import { NotificationItem } from './NotificationItem.tsx'
 import { desktopUpdateBubbleAction } from './desktop-updates.ts'
 import type { NotificationLocaleKey } from './locales.ts'
 import { questionReplyDraft, toggleQuestionOption, type QuestionReplyDraft } from './question-replies.ts'
-import { isMemoryProposalRecord } from '../memory/proposal-notifications.ts'
 import { notificationActionButtonStyle, notificationBodyTextStyle, notificationMetaTextStyle, notificationMessageTextStyle, notificationPrimaryButtonProps, notificationSecondaryButtonProps, notificationTitleTextStyle } from './notification-styles.ts'
 import { pluginRestartReasonKey } from './notification-restart.ts'
 
@@ -23,7 +22,6 @@ export interface NotificationBellProps {
   readonly updatePlugin: (record: NotificationRecord, onBubbleUpdated?: (message: string) => void) => Promise<void>
   readonly openDesktopUpdate?: () => void
   readonly answerQuestion?: (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]) => Promise<void>
-  readonly dismissMemoryProposal?: (record: NotificationRecord) => Promise<void>
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
@@ -84,16 +82,6 @@ const bubbleUpdateActionStyle: React.CSSProperties = { display: 'flex', flex: 'n
 const bubbleReplyFormStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, marginTop: 8, width: '100%' }
 const bubbleReplyInputWrapStyle: React.CSSProperties = { display: 'grid', flex: '1 1 0%', minWidth: 0 }
 const bubbleReplyButtonStyle: React.CSSProperties = { flex: 'none' }
-const bubbleMemoryQuestionRowStyle: React.CSSProperties = { alignItems: 'center', display: 'flex', gap: 4, marginTop: 6, paddingRight: 18 }
-const bubbleMemoryQuestionStyle: React.CSSProperties = { ...bubbleQuestionStyle, marginTop: 0, paddingRight: 0 }
-const bubbleMemoryHelpStyle: React.CSSProperties = { alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)', cursor: 'help', display: 'inline-flex', flex: 'none', height: 20, justifyContent: 'center', padding: 0, width: 20 }
-const bubbleMemoryEditorStyle: React.CSSProperties = { display: 'flex', marginTop: 8, width: '100%' }
-const bubbleMemoryActionsStyle: React.CSSProperties = { display: 'flex', flexDirection: 'row-reverse', gap: 6, marginTop: 8, width: '100%' }
-const bubbleMemoryRejectButtonStyle = {
-  ...notificationActionButtonStyle,
-  '--dsw-alias-button-primary-fill': 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 74%, var(--dsw-alias-label-primary))',
-  '--dsw-alias-button-primary-hover': 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 86%, var(--dsw-alias-label-primary))',
-} as React.CSSProperties
 const bubbleCloseStyle: React.CSSProperties = {
   alignItems: 'center', background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-sm)', color: 'var(--dsw-alias-label-tertiary)',
   cursor: 'pointer', display: 'flex', height: 22, justifyContent: 'center', padding: 0, position: 'absolute', right: 8, top: 6,
@@ -287,7 +275,6 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   const bubble = useRef<HTMLDivElement>(null)
   const question = record.bubble?.question
   const firstQuestion = question?.questions[0]
-  const isProposal = record.source === 'memory-proposal'
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const [closeHovered, setCloseHovered] = useState(false)
@@ -331,21 +318,6 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
       setReplying(false)
     }
   }
-  const submitMemoryDecision = async (optionIndex: number): Promise<void> => {
-    if (replying || answerQuestion === undefined || question === undefined || firstQuestion === undefined) return
-    const option = questionOptions[optionIndex]
-    if (option === undefined || (optionIndex === 0 && reply.trim() === '')) return
-    setReplying(true)
-    setReplyFailed(false)
-    try {
-      await answerQuestion(record, [questionReplyDraft(firstQuestion, [option.label], reply)])
-      onClose()
-    } catch {
-      setReplyFailed(true)
-    } finally {
-      setReplying(false)
-    }
-  }
   return createPortal(<div ref={bubble} role={hasRichContent ? 'dialog' : 'button'} tabIndex={hasRichContent ? -1 : 0} data-notification-arrival-bubble=""
     aria-label={hasRichContent ? record.title : `${t('notificationBubbleSummary', { title: record.title, message: record.message })} ${hint}`}
     aria-haspopup={hasRichContent || sessionLink ? undefined : 'menu'} onClick={hasRichContent ? undefined : onOpen}
@@ -362,7 +334,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     style={{
       background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-xl)', color: 'inherit', cursor: hasRichContent ? 'default' : 'pointer',
       font: 'inherit', padding: 0, pointerEvents: 'auto', position: 'fixed', textAlign: 'start',
-      width: isProposal ? '100%' : 'max-content', maxWidth: maxWidth ?? 'min(560px, calc(100vw - 16px))', zIndex: 1100,
+      width: 'max-content', maxWidth: maxWidth ?? 'min(560px, calc(100vw - 16px))', zIndex: 1100,
     }}>
     <UserMessageBubble style={{ position: 'relative', ...bubbleTextStyle }}>
       {showClose && <button type="button" aria-label={t('notificationBubbleClose')} data-notification-bubble-close=""
@@ -400,35 +372,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
         </div>}
         </div>
       </>}
-      {question !== undefined && firstQuestion !== undefined && isProposal && <>
-        <div style={{ ...bubbleUpdateRowStyle, paddingRight: 20, boxSizing: 'border-box' }}>
-          <span style={{ ...bubbleMetaStyle, flex: 1, overflowWrap: 'anywhere' }}>{firstQuestion.header ?? record.title} · {t('questionBubbleOrigin', { name: record.message })}</span>
-        </div>
-        <div style={bubbleMemoryQuestionRowStyle}>
-          <span style={bubbleMemoryQuestionStyle}>{firstQuestion.question}</span>
-          {firstQuestion.detail !== undefined && <Tooltip label={firstQuestion.detail} side="top" delayMs={300} maxWidth={300} portal openOnClick>
-            <button type="button" style={bubbleMemoryHelpStyle} aria-label={firstQuestion.detail} data-memory-proposal-help="">
-              <IconInfoOutlineRegular size={13} aria-hidden="true" />
-            </button>
-          </Tooltip>}
-        </div>
-        <div style={bubbleMemoryEditorStyle} data-memory-proposal-editor="">
-          <InlineEditor value={reply} label={t('memoryProposalEditPlaceholder')} onChange={value => { setReply(value); setReplyFailed(false) }}
-            onSave={() => { void submitMemoryDecision(0) }} onCancel={() => { setReply(firstQuestion.draft ?? '') }} />
-        </div>
-        <div role="group" aria-label={t('questionBubbleOptions')} style={bubbleMemoryActionsStyle}>
-          {questionOptions.map((option, optionIndex) => (
-            <Button key={option.label} {...notificationPrimaryButtonProps} style={optionIndex === 1 ? bubbleMemoryRejectButtonStyle : notificationActionButtonStyle}
-              type="button" disabled={replying || (optionIndex === 0 && reply.trim() === '')}
-              data-memory-proposal-action={optionIndex === 0 ? 'accept' : 'skip'}
-              onClick={event => { event.stopPropagation(); setReplyFailed(false); void submitMemoryDecision(optionIndex) }}>
-              {option.label}
-            </Button>
-          ))}
-        </div>
-        {replyFailed && <span role="alert" style={bubbleErrorStyle}>{t('questionBubbleFailed')}</span>}
-      </>}
-      {question !== undefined && firstQuestion !== undefined && !isProposal && <>
+      {question !== undefined && firstQuestion !== undefined && <>
         <div style={{ ...bubbleUpdateRowStyle, paddingRight: 20, boxSizing: 'border-box' }}>
           <span style={{ ...bubbleMetaStyle, flex: 1, overflowWrap: 'anywhere' }}>{t('questionBubbleOrigin', { name: record.message })}</span>
           {sessionLink && <Button {...notificationSecondaryButtonProps} disabled={replying} onClick={onOpen}>{hint}</Button>}
@@ -471,7 +415,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
               setReply(value)
               if (firstQuestion.multiSelect !== true && value.trim() !== '') setSelectedOptions([])
             }} disabled={replying}
-              placeholder={t(firstQuestion.draft === undefined ? 'questionBubblePlaceholder' : 'memoryProposalEditPlaceholder')} aria-label={t(firstQuestion.draft === undefined ? 'questionBubblePlaceholder' : 'memoryProposalEditPlaceholder')} />
+              placeholder={t('questionBubblePlaceholder')} aria-label={t('questionBubblePlaceholder')} />
           </span>
           <Button {...notificationPrimaryButtonProps} type="submit" style={{ ...notificationPrimaryButtonProps.style, ...bubbleReplyButtonStyle }} disabled={replying || (reply.trim() === '' && selectedOptions.length === 0)}>
             {t(replying ? 'questionBubbleSending' : 'questionBubbleSend')}
@@ -484,7 +428,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   </div>, document.body)
 }
 
-export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, dismissMemoryProposal, t }: NotificationBellProps): React.JSX.Element | null {
+export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, t }: NotificationBellProps): React.JSX.Element | null {
   const notifications = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getSnapshot)
   const bubbleNotifications = useSyncExternalStore(center.subscribe, center.getBubbleSnapshot, center.getBubbleSnapshot)
   const allNotifications = useMemo(() => [...notifications, ...bubbleNotifications].sort((left, right) => right.createdAt - left.createdAt), [notifications, bubbleNotifications])
@@ -547,9 +491,8 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     setBubbleActive(false)
     if (isQuestionNotificationBubble(record)) {
       center.dismiss(record.id)
-      if (isMemoryProposalRecord(record) && dismissMemoryProposal !== undefined) void dismissMemoryProposal(record).catch(() => undefined)
     } else if (record.bubble?.persistent && !isPinnedNotificationRecord(record)) center.replace({ ...record, bubbleDismissed: true })
-  }, [center, dismissMemoryProposal])
+  }, [center])
   const onBellClick = () => {
     if (hasNotifications) {
       center.archiveBubbles()

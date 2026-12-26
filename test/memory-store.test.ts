@@ -47,7 +47,9 @@ describe('project memory store', () => {
     expect(store.searchVector('transactional database schema').map(hit => hit.record.id)[0]).toBe(first.id)
     const updated = store.update(second.id, { content: 'Run npm run typecheck after editing.', tags: ['build', 'check'] })
     expect(updated.content).toContain('typecheck')
-    expect(store.searchFullText('release')).toHaveLength(1)
+    expect(store.searchFullText('release')).toHaveLength(0)
+    expect(store.searchFullText('typecheck')[0]?.record.id).toBe(second.id)
+    expect(store.previousRevision(second.id, 1)?.content).toContain('release')
     expect(store.delete(second.id)).toBe(true)
     expect(store.get(second.id)).toBeUndefined()
     expect(store.searchFullText('typecheck')).toEqual([])
@@ -89,7 +91,7 @@ describe('project memory store', () => {
     reopened.close()
   })
 
-  it('drops the obsolete work_histories table when upgrading a v3 database to v4', async () => {
+  it('drops the obsolete work_histories table when upgrading a v3 database', async () => {
     const root = await tempDir('work-history-migration')
     const { projectKey } = await normalizeProjectRoot(root)
     const file = path.join(root, 'm.sqlite')
@@ -274,6 +276,58 @@ describe('sqlite-vec vector storage', () => {
     expect(third.reindexEmbeddings()).toBe(1)
     expect(third.searchVector('searchable', { limit: 1 })[0]!.record.id).toBe(record.id)
     third.close()
+  })
+
+  it('keeps history and retired knowledge out of current recall before ranking, with revisions for repair', async () => {
+    const root = await tempDir('recall')
+    const { projectKey } = await normalizeProjectRoot(root)
+    const store = new SqliteMemoryStore({ filePath: path.join(root, 'm.sqlite'), projectKey, now: () => 1 })
+    try {
+      const fact = { kind: 'fact' as const, title: '旧规则', content: '旧规则', summary: '旧的说法' }
+      const original = store.write(fact)
+      expect(store.write(fact).id).toBe(original.id)
+      const updated = store.update(original.id, { revision: 1, content: '库存按渠道恢复' })
+      expect(updated).toMatchObject({ title: '库存按渠道恢复', summary: '', revision: 2 })
+      expect(store.previousRevision(original.id, 1)).toEqual(original)
+      expect(() => store.update(original.id, { revision: 1, content: '覆盖' })).toThrow('已变化')
+      expect(() => store.delete(original.id, 1)).toThrow('已变化')
+      expect(store.searchFullText('旧规则')).toEqual([])
+      const retired = store.write({ kind: 'decision', title: '库存', content: '库存' })
+      store.update(retired.id, { status: 'superseded', reason: '改为按渠道处理' })
+      store.write({ kind: 'note', title: '库存', content: '库存', tags: [WORK_HISTORY_TAG] })
+      const options = { knowledgeOnly: true, limit: 1 }
+      expect(store.list(options)).toEqual([updated])
+      expect(store.searchFullText('库存', options).map(hit => hit.record)).toEqual([updated])
+      expect(store.searchFullText('按渠道', options).map(hit => hit.record)).toEqual([updated])
+      expect(store.searchVector('库存', options).map(hit => hit.record)).toEqual([updated])
+      expect(store.list({ ...options, status: 'superseded' })[0]?.id).toBe(retired.id)
+      expect(store.getOverview()).toMatchObject({ total: 2, untaggedCount: 1 })
+      store.clear()
+      expect(store.previousRevision(original.id, 1)).toBeUndefined()
+    } finally { store.close() }
+  })
+
+  it('upgrades a v4 project without losing knowledge, history or existing search indices', async () => {
+    const root = await tempDir('upgrade-v4')
+    const { projectKey } = await normalizeProjectRoot(root)
+    const filePath = path.join(root, 'v4.sqlite')
+    const original = new SqliteMemoryStore({ filePath, projectKey })
+    const old = original.write({ kind: 'fact', title: '旧知识', content: '旧知识' })
+    original.write({ kind: 'note', title: '历史', content: '过去的变更', tags: [WORK_HISTORY_TAG] })
+    original.close()
+    const legacy = new DatabaseSync(filePath)
+    legacy.exec(`DROP TABLE memory_revisions; ALTER TABLE memories DROP COLUMN status;
+      ALTER TABLE memories DROP COLUMN reason; ALTER TABLE memories DROP COLUMN revision; PRAGMA user_version = 4`)
+    legacy.close()
+    const migrated = new SqliteMemoryStore({ filePath, projectKey })
+    try {
+      expect(migrated.get(old.id)).toEqual(old)
+      expect(migrated.searchFullText('旧知识')[0]?.record.id).toBe(old.id)
+      expect(migrated.searchVector('旧知识')[0]?.record.id).toBe(old.id)
+      expect(migrated.list({ tag: WORK_HISTORY_TAG })[0]?.content).toBe('过去的变更')
+      migrated.update(old.id, { revision: 1, status: 'needs_review', reason: '新线索' })
+      expect(migrated.previousRevision(old.id, 1)).toEqual(old)
+    } finally { migrated.close() }
   })
 
   it('migrates a v1 memory database and rebuilds its vectors from text', async () => {

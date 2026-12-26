@@ -1,37 +1,8 @@
 import { ROUTE_PREFIX } from '../compat.ts'
 
-export const MEMORY_PROPOSAL_PATH = `${ROUTE_PREFIX}/memory/proposal`
-export const MEMORY_PROPOSAL_QUESTION = '要记录这条记忆吗？'
-export const MEMORY_PROPOSAL_DETAIL = '可以直接修改这句话，确认后保存。'
-export const MEMORY_PROPOSAL_ACCEPT_LABEL = '确认'
-export const MEMORY_PROPOSAL_SKIP_LABEL = '拒绝'
-export const MEMORY_PROPOSAL_ACCEPT_DESCRIPTION = '确认并保存这条记忆。'
-export const MEMORY_PROPOSAL_SKIP_DESCRIPTION = '不保存这条记忆。'
-export const MEMORY_PROPOSAL_OPTIONS = [
-  { value: 'accept', label: MEMORY_PROPOSAL_ACCEPT_LABEL, description: MEMORY_PROPOSAL_ACCEPT_DESCRIPTION },
-  { value: 'skip', label: MEMORY_PROPOSAL_SKIP_LABEL, description: MEMORY_PROPOSAL_SKIP_DESCRIPTION },
-] as const
-export type MemoryProposalAction = 'accept' | 'skip' | 'dismiss'
-export type MemoryProposalOutcome = 'accepted' | 'rejected' | 'edited' | 'dismissed'
+export const MEMORY_STATUSES = ['active', 'needs_review', 'conflicted', 'superseded'] as const
+export type MemoryStatus = typeof MEMORY_STATUSES[number]
 
-export interface MemoryProposalDto {
-  readonly id: string
-  readonly sessionId: string
-  readonly sentence: string
-  readonly kind: MemoryKindDto
-  readonly tags: readonly string[]
-  readonly createdAt: number
-  readonly question: string
-  readonly options: typeof MEMORY_PROPOSAL_OPTIONS
-}
-
-export interface MemoryProposalListDto {
-  readonly proposals: readonly MemoryProposalDto[]
-}
-export interface MemoryProposalDecisionDto { readonly id: string; readonly action: MemoryProposalAction; readonly outcome: MemoryProposalOutcome }
-
-export const MEMORY_SENTENCE_GUIDELINE = "Write one self-contained sentence that makes sense without this conversation, stating what or whom it applies to and any conditions. Use a declarative sentence normally, or an imperative when reminding of a follow-up action. Turn the user's colloquial wording or vague wish into a concrete, checkable statement; do not copy it verbatim or widen the request. For example: \"This project uses pnpm for dependency management.\" \"The user prefers concise replies.\" \"Run pnpm test before changing the API.\" Do not write \"Please remember...\" or similar."
-export const MEMORY_PROPOSAL_PENDING_MESSAGE = '已提交记忆提案。提交不等于已保存：用户可能确认、编辑或拒绝。你无需等待、追问或确认结果，也不要默认记忆已保存；继续工作即可。'
 export const WORK_HISTORY_TOOL_NAME = 'work_history_write'
 export const WORK_HISTORY_TAG = 'work-history'
 export const WORK_HISTORY_SAVED_MESSAGE = '已保存这条工作历史。'
@@ -53,6 +24,9 @@ export interface MemoryRecordDto {
   readonly summary: string
   readonly content: string
   readonly tags: readonly string[]
+  readonly status: MemoryStatus
+  readonly revision: number
+  readonly reason: string
   readonly sourceSessionId?: string
   readonly createdAt: number
   readonly updatedAt: number
@@ -87,8 +61,8 @@ export interface MemoryManagementListDto {
 }
 
 export type MemoryManagementMutation =
-  | { readonly action: 'update'; readonly id: string; readonly kind?: MemoryKindDto; readonly title?: string; readonly summary?: string; readonly content?: string; readonly tags?: readonly string[] }
-  | { readonly action: 'delete'; readonly id: string }
+  | { readonly action: 'update'; readonly id: string; readonly revision: number; readonly kind?: MemoryKindDto; readonly title?: string; readonly summary?: string; readonly content?: string; readonly tags?: readonly string[] }
+  | { readonly action: 'delete'; readonly id: string; readonly revision: number }
   | { readonly action: 'clear' }
   | { readonly action: 'reindex' }
 

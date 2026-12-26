@@ -17,6 +17,7 @@ export function formatMemoryOverview(overview: MemoryOverview): string {
   if (overview.total === 0) return '当前项目暂无记忆。'
   const lines = overview.tagCounts.map(({ tag, count }) => '- ' + JSON.stringify(tag) + '：' + count + ' 条')
   if (overview.untaggedCount > 0) lines.push('- 无标签：' + overview.untaggedCount + ' 条')
+  if (overview.reviewCount) lines.push(`- 待核实的项目记忆：${overview.reviewCount} 条，涉及当前任务时先用 memory_research 查证冲突线索。`)
   return lines.join('\n')
 }
 

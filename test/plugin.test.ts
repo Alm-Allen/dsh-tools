@@ -5,7 +5,7 @@ import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/adv
 import { OPTIMIZER_PATH } from '../src/shared/prompt-optimizer.ts'
 import { REASONING_SEED_MODELS_PATH } from '../src/shared/seed-contracts.ts'
 import { ARCHIVED_SESSIONS_PATH } from '../src/shared/archived-sessions.ts'
-import { MEMORY_PROPOSAL_PATH, MEMORY_MANAGEMENT_PATH } from '../src/shared/memory-contracts.ts'
+import { MEMORY_MANAGEMENT_PATH } from '../src/shared/memory-contracts.ts'
 import { ROUTE_PREFIX } from '../src/compat.ts'
 
 describe('dsh-tools host entry', () => {
@@ -37,13 +37,12 @@ describe('dsh-tools host entry', () => {
       REASONING_SEED_MODELS_PATH,
       ADVISOR_STATE_PATH,
       `${ROUTE_PREFIX}/advisor/settings`,
-      MEMORY_PROPOSAL_PATH,
       MEMORY_MANAGEMENT_PATH,
       OPTIMIZER_PATH,
       ARCHIVED_SESSIONS_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write']))
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_research', 'memory_vector_search', 'work_history_write']))
     expect(injected).toContainEqual(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'])
   })
 

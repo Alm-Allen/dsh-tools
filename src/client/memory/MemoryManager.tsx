@@ -15,6 +15,7 @@ type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => stri
 export interface MemoryManagerProps { readonly t: Translate }
 
 interface EditDraft {
+  readonly revision: number
   readonly id: string
   readonly kind: MemoryKindDto
   readonly title: string
@@ -73,6 +74,10 @@ function projectDisplayName(t: Translate, project: MemoryProjectSummaryDto): str
 function searchModeHint(t: Translate, query: string, mode: MemorySearchMode): string {
   if (query === '') return t('searchModeNeedsQuery')
   return mode === 'fulltext' ? t('fulltextHint') : t('vectorHint')
+}
+
+const STATUS_LABEL_KEYS: Record<MemoryRecordDto['status'], MemoryLocaleKey> = {
+  active: 'statusActive', needs_review: 'statusReview', conflicted: 'statusConflict', superseded: 'statusSuperseded',
 }
 
 const KIND_LABEL_KEYS: Record<MemoryKindDto, MemoryLocaleKey> = {
@@ -178,14 +183,14 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
 
   const openEdit = (record: MemoryRecordDto): void => {
     setEditError(null)
-    setEditing({ id: record.id, kind: record.kind, title: record.title, summary: record.summary, content: record.content, tags: record.tags.join(', ') })
+    setEditing({ id: record.id, revision: record.revision, kind: record.kind, title: record.title, summary: record.summary, content: record.content, tags: record.tags.join(', ') })
   }
 
   const saveEdit = async (): Promise<void> => {
     if (editing === null || busy) return
     setBusy(true); setEditError(null)
     try {
-      await mutateMemory(projectKey, { action: 'update', id: editing.id, kind: editing.kind, title: editing.title, summary: editing.summary, content: editing.content, tags: splitMemoryTags(editing.tags) })
+      await mutateMemory(projectKey, { action: 'update', id: editing.id, revision: editing.revision, kind: editing.kind, title: editing.title, summary: editing.summary, content: editing.content, tags: splitMemoryTags(editing.tags) })
       setEditing(null); setNotice(t('saved')); setReloadToken(token => token + 1); setProjectsToken(token => token + 1)
     } catch (error) { setEditError(errorText(error)) }
     finally { setBusy(false) }
@@ -194,7 +199,7 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
   const doDelete = async (): Promise<void> => {
     const record = confirmDelete
     setConfirmDelete(null)
-    if (record !== null) await runMutation({ action: 'delete', id: record.id })
+    if (record !== null) await runMutation({ action: 'delete', id: record.id, revision: record.revision })
   }
 
   const doClear = async (): Promise<void> => {
@@ -284,11 +289,13 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
                       <span style={{ ...recordChevronStyle, transform: expanded ? 'rotate(90deg)' : undefined }}><IconChevronRightOutlineRegular size={12} aria-hidden="true" /></span>
                       <span style={recordTitleTextStyle}>{record.title || t('untitled')}</span>
                     </button>
+                    {record.status !== 'active' && <Tag tone="neutral">{t(STATUS_LABEL_KEYS[record.status])}</Tag>}
                     <Tag tone="neutral">{t(KIND_LABEL_KEYS[record.kind])}</Tag>
                   </div>
                   {summary !== '' && <p style={recordSummaryStyle}>{summary}</p>}
                   {expanded && <div id={contentId} style={recordContentStyle}>{record.content}</div>}
-                  {expanded && <span style={recordTimeStyle}>{t('sourceSession')}: {record.sourceSessionId ?? '—'}</span>}
+                  {expanded && record.reason && <p style={recordSummaryStyle}>{t('reason')}: {record.reason}</p>}
+                  {expanded && <span style={recordTimeStyle}>{t('revision', { revision: String(record.revision) })} · {t('sourceSession')}: {record.sourceSessionId ?? '—'}</span>}
                   <div style={recordFooterStyle}>
                     {record.tags.length > 0 && <div style={tagListStyle}>{record.tags.map(tag => <Tag key={tag} tone="neutral">{tag === WORK_HISTORY_TAG ? t('workHistoryTag') : tag}</Tag>)}</div>}
                     <span style={spacerStyle} />
