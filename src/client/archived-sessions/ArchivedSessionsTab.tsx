@@ -16,9 +16,10 @@ import { errorMessage, groupArchivedSessionsByWorkspace, removeArchivedSessionsF
 
 export interface ArchivedSessionsTabProps {
   readonly t: (key: ArchivedSessionsLocaleKey, params?: Record<string, string>) => string
+  readonly onSuccess: (text: string) => void
 }
 
-type Tone = 'success' | 'error' | 'warning'
+type Tone = 'error' | 'warning'
 
 interface Notice {
   readonly tone: Tone
@@ -75,13 +76,12 @@ const formatTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 
 function noticeBackground(tone: Tone): CSSProperties {
   if (tone === 'error') return { background: 'var(--dsw-alias-state-error-tertiary, var(--dsw-alias-bg-module-platform))', color: 'var(--dsw-alias-state-error-primary)' }
-  if (tone === 'warning') return { background: 'var(--dsw-alias-state-warn-tertiary)', color: 'var(--dsw-alias-state-warn-primary)' }
-  return { background: 'var(--dsw-alias-state-success-tertiary)', color: 'var(--dsw-alias-state-success-primary)' }
+  return { background: 'var(--dsw-alias-state-warn-tertiary)', color: 'var(--dsw-alias-state-warn-primary)' }
 }
 
 /** 工具箱插件配置页的「已归档会话」页面：服务端过滤分页，客户端只保留查询条件与选择。 */
 export function ArchivedSessionsTab(props: ArchivedSessionsTabProps): React.JSX.Element {
-  const { t } = props
+  const { t, onSuccess } = props
   const [searchText, setSearchText] = useState('')
   const [keyword, setKeyword] = useState('')
   const [workspaceFilter, setWorkspaceFilter] = useState('')
@@ -201,7 +201,7 @@ export function ArchivedSessionsTab(props: ArchivedSessionsTabProps): React.JSX.
       const failed = value.results.filter(result => !result.ok)
       const warnings = value.results.filter(result => result.ok && result.warning !== undefined)
       if (value.failed === 0 && warnings.length === 0) {
-        setNotice({ tone: 'success', text: t(action === 'restore' ? 'restoreSuccess' : 'deleteSuccess', { count: String(value.succeeded) }) })
+        onSuccess(t(action === 'restore' ? 'restoreSuccess' : 'deleteSuccess', { count: String(value.succeeded) }))
       } else if (value.succeeded === 0) {
         setNotice({ tone: 'error', text: t('mutationFailed', { message: failed[0]?.error ?? 'unknown' }) })
       } else if (value.failed === 0) {

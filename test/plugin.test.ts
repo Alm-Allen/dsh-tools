@@ -54,6 +54,15 @@ describe('dsh-tools host entry', () => {
     expect(Config({ promptOptimizer: withEffort }).promptOptimizer?.get()).toEqual(withEffort)
   })
 
+  it('defaults Deep Research to the session and stores its own volatile route', () => {
+    expect(Config({}).memoryResearchModelRoute?.get()).toEqual({ provider: '', model: '' })
+    const memoryResearchModelRoute = { provider: 'review', model: 'reader', reasoningEffort: 'low' }
+    const config = Config({ memoryResearchModelRoute })
+    expect(config.memoryResearchModelRoute?.get()).toEqual(memoryResearchModelRoute)
+    expect(config.promptOptimizer?.get()).toEqual({ provider: '', model: '' })
+    expect(config.advisorModelRoute?.get()).toEqual({ provider: '', model: '' })
+  })
+
   it('enables session alerts and window notifications by default', () => {
     const config = Config({})
     expect(config.windowNotifications?.get()).toBe('always')

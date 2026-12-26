@@ -67,6 +67,11 @@ describe('memory tools', () => {
     // MemoryService 会读 process.env.DSH_HOME，未隔离会把测试记录写进真实用户目录
     process.env.DSH_HOME = await tempDir('tools-home')
     const project = await tempDir('tools')
+    const researchModel = vi.fn(() => ({ provider: '', model: '' }))
+    const stream = vi.fn(async function* () {
+      yield { type: 'text-delta', index: 0, text: JSON.stringify({ findings: [], conflicts: [] }) }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
     const registered = new Map<string, { description?: string; execute(args: unknown, exec: unknown): Promise<unknown> }>()
     const ctx = {
       get: (name: string) => name === 'workingDirectory' ? { get: () => project } : undefined,
@@ -74,9 +79,10 @@ describe('memory tools', () => {
       systemPrompt: { section: () => () => {}, context: () => () => {} },
       tools: { register: (tool: { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }) => { registered.set(tool.name, tool); return () => {} } },
       webServer: { register: () => () => {} },
+      llm: { isModelInCatalog: async () => true, stream },
     } as never
     const { installMemory } = await import('../src/host/memory/index.ts')
-    const stop = installMemory(ctx)
+    const stop = installMemory(ctx, researchModel)
     expect([...registered.keys()]).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_research', 'memory_vector_search', 'work_history_write']))
     const agent = { session: { id: 's', header: { cwd: project } } }
     const call = (name: string, args: unknown) => registered.get(name)!.execute(args, { agent })
@@ -90,6 +96,11 @@ describe('memory tools', () => {
       expect(await call(name, { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
     }
     expect(await call('memory_research', { query: 'SQLite' })).toMatchObject({ mode: 'local', sources: [{ id }] })
+    researchModel.mockReturnValueOnce({ provider: 'review', model: 'reader' })
+    expect(await call('memory_research', { query: 'SQLite' })).toMatchObject({ mode: 'research' })
+    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ provider: 'review', model: 'reader' }))
+    expect(await call('memory_research', { query: 'SQLite' })).toMatchObject({ mode: 'local' })
+    expect(stream).toHaveBeenCalledTimes(1)
     const flagged = { id, revision: 1, status: 'needs_review', reason: '是否还在使用 FTS5 有待核实' }
     expect(await call('memory_update', flagged)).toMatchObject({ memory: { status: 'needs_review', revision: 2 } })
     expect(await call('memory_list', { status: 'needs_review' })).toMatchObject({ memories: [{ id }] })

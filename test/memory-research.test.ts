@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryService } from '../src/host/memory/service.ts'
+import type { OptimizerModel } from '../src/shared/prompt-optimizer.ts'
 import { researchMemory } from '../src/host/memory/memory-research.ts'
 import { formatMemoryOverview } from '../src/host/memory/memory-overview.ts'
 import { WORK_HISTORY_TAG } from '../src/shared/memory-contracts.ts'
@@ -23,15 +24,17 @@ async function setup(output = JSON.stringify(review), finish = 'stop', frozenClo
     yield { type: 'block-end', index: 0, block: { type: 'text', text: output } }
     yield { type: 'finish', reason: { kind: finish } }
   })
-  const ctx = { get: () => undefined, llm: { stream } } as never
+  const isModelInCatalog = vi.fn(async () => true)
+  const resolveModelInfo = vi.fn(async () => ({ reasoning: { efforts: [{ id: 'low' }] } }))
+  const ctx = { get: () => undefined, llm: { stream, isModelInCatalog, resolveModelInfo } } as never
   let now = 0
   const service = new MemoryService(ctx, { home: () => home, now: () => frozenClock ? 42 : ++now })
   cleanup.push(async () => { service.close(); await fs.rm(home, { recursive: true, force: true }) })
   const { store } = await service.contextFor(agent)
   const controller = new AbortController()
-  const run = (history = false) => researchMemory(ctx, service, agent, '取消调拨时库存怎么处理？', history, controller.signal)
+  const run = (history = false, route?: OptimizerModel) => researchMemory(ctx, service, agent, '取消调拨时库存怎么处理？', history, controller.signal, route)
   const fact = (content: string) => store.write({ kind: 'fact', title: content, content })
-  return { agent, service, store, fact, stream, run, during, controller, other }
+  return { agent, service, store, fact, stream, isModelInCatalog, resolveModelInfo, run, during, controller, other }
 }
 
 describe('project memory research', () => {
@@ -61,6 +64,59 @@ describe('project memory research', () => {
     h.store.update(b.id, { revision: 2, status: 'superseded', reason: '来自旧渠道约定' })
     expect(h.store.getOverview().reviewCount).toBe(0)
     expect(h.store.list({ knowledgeOnly: true }).map(m => m.id)).toEqual([a.id])
+  })
+
+  it('pins the exact provider without inheriting session effort, and accepts a supported override', async () => {
+    const h = await setup()
+    h.fact('甲')
+    h.fact('乙')
+    const route = { provider: 'review', model: 'm' }
+    expect(await h.run(false, route)).toMatchObject({ mode: 'research' })
+    expect(h.isModelInCatalog).toHaveBeenCalledWith('review', 'm')
+    expect(h.stream.mock.calls[0]![0]).toMatchObject({ ...route, purpose: 'memory-research', tools: [] })
+    expect(h.stream.mock.calls[0]![0]).not.toHaveProperty('reasoningEffort')
+    expect(h.resolveModelInfo).not.toHaveBeenCalled()
+    const pinned = { ...route, reasoningEffort: 'low' }
+    expect(await h.run(false, pinned)).toMatchObject({ mode: 'research' })
+    expect(h.resolveModelInfo).toHaveBeenCalledWith('review', 'm', expect.any(AbortSignal))
+    expect(h.stream.mock.calls[1]![0]).toMatchObject(pinned)
+    await h.run(false, { provider: '', model: '' })
+    expect(h.stream.mock.calls[2]![0]).toMatchObject({ provider: 'p', model: 'm', reasoningEffort: 'high' })
+  })
+
+  it('keeps unavailable, incomplete and stale selections local instead of trying the session provider', async () => {
+    const h = await setup()
+    const fact = h.fact('取消调拨时库存怎么处理')
+    const route = { provider: 'review', model: 'm' }
+    h.isModelInCatalog.mockResolvedValueOnce(false)
+    for (const selection of [route, { ...route, model: '' }, { ...route, reasoningEffort: 'retired' }]) {
+      expect(await h.run(false, selection)).toMatchObject({ mode: 'local', sources: [{ id: fact.id }] })
+    }
+    expect(h.stream).not.toHaveBeenCalled()
+    h.stream.mockImplementationOnce(async function* () { throw new Error('provider unavailable') })
+    expect(await h.run(false, route)).toMatchObject({ mode: 'local' })
+    expect(h.stream).toHaveBeenCalledTimes(1)
+    expect(h.stream.mock.calls[0]![0]).toMatchObject(route)
+    expect(h.store.get(fact.id)).toEqual(fact)
+  })
+
+  it('does not send candidates if the project changes while checking the provider', async () => {
+    const h = await setup()
+    h.fact('甲')
+    h.isModelInCatalog.mockImplementationOnce(async () => { h.agent.session.header.cwd = h.other; return true })
+    await expect(h.run(false, { provider: 'review', model: 'm' })).rejects.toThrow('项目已切换')
+    expect(h.stream).not.toHaveBeenCalled()
+  })
+
+  it('stops waiting for a stalled model catalog on cancellation', async () => {
+    const h = await setup()
+    h.fact('甲')
+    h.isModelInCatalog.mockImplementationOnce(() => {
+      h.controller.abort()
+      return new Promise<boolean>(() => {})
+    })
+    await expect(h.run(false, { provider: 'review', model: 'm' })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(h.stream).not.toHaveBeenCalled()
   })
 
   it.each([['invalid JSON', '{'], ['bad reference', JSON.stringify({ ...review, findings: [{ refs: [100], text: 'bad' }] })],

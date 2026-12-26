@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import { MEMORY_KIND_VALUES, MEMORY_STATUSES, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME, type MemoryStatus } from '../../shared/memory-contracts.ts'
 import { researchMemory } from './memory-research.ts'
 import type { MemoryService } from './service.ts'
@@ -99,12 +100,16 @@ function searchOptions(args: Record<string, unknown>): MemoryListOptions {
   }
 }
 
-export function registerMemoryTools(ctx: Context, service: MemoryService, onWorkHistoryWritten?: (projectKey: string, sessionId: string) => void): () => void {
+export function registerMemoryTools(
+  ctx: Context, service: MemoryService,
+  onWorkHistoryWritten?: (projectKey: string, sessionId: string) => void,
+  researchModel?: () => OptimizerModel | undefined,
+): () => void {
   const lifetime = new AbortController()
   const definitions = [
     defineTool({
       name: MEMORY_TOOL_NAMES.research,
-      description: 'Deep Research: the current model groups project memories by meaning, cites sources and flags contradictions without rewriting them. Local fallback returns candidates only.',
+      description: 'Deep Research: the configured model groups project memories by meaning, cites sources and flags contradictions without rewriting them. Local fallback returns candidates only.',
       parameters: {
         query: { type: 'string', required: true, description: 'One focused question. No sensitive details.' },
         includeHistory: { type: 'boolean', description: 'Trace past changes.' },
@@ -113,7 +118,7 @@ export function registerMemoryTools(ctx: Context, service: MemoryService, onWork
       execute: async (args, exec) => {
         const a = args as Record<string, unknown>
         const signal = exec.signal ? AbortSignal.any([lifetime.signal, exec.signal]) : lifetime.signal
-        return await researchMemory(ctx, service, exec.agent, stringArg(a, 'query'), a.includeHistory === true, signal) as unknown as JsonValue
+        return await researchMemory(ctx, service, exec.agent, stringArg(a, 'query'), a.includeHistory === true, signal, researchModel?.()) as unknown as JsonValue
       },
     }),
     defineTool({

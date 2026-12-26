@@ -12,7 +12,10 @@ import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery,
 
 type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => string
 
-export interface MemoryManagerProps { readonly t: Translate }
+export interface MemoryManagerProps {
+  readonly t: Translate
+  readonly onSuccess: (text: string) => void
+}
 
 interface EditDraft {
   readonly revision: number
@@ -37,7 +40,6 @@ const toolbarStyle: CSSProperties = { alignItems: 'center', display: 'flex', fle
 const spacerStyle: CSSProperties = { flex: 1 }
 const metaStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '18px', margin: 0 }
 const errorStyle: CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, lineHeight: '18px', margin: 0 }
-const noticeStyle: CSSProperties = { background: 'var(--dsw-alias-bg-module-platform)', borderRadius: 'var(--dsw-radius-md)', color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', margin: 0, padding: '8px 12px' }
 const listStyle: CSSProperties = { display: 'flex', flexDirection: 'column', listStyle: 'none', margin: 0, padding: 0 }
 const groupStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }
 const groupHeadStyle: CSSProperties = { alignItems: 'center', display: 'flex', gap: 6, minHeight: 26, padding: '5px 12px 1px' }
@@ -84,7 +86,7 @@ const KIND_LABEL_KEYS: Record<MemoryKindDto, MemoryLocaleKey> = {
   fact: 'kindFact', decision: 'kindDecision', preference: 'kindPreference', reference: 'kindReference', note: 'kindNote',
 }
 
-export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
+export function MemoryManager({ t, onSuccess }: MemoryManagerProps): React.JSX.Element {
   const searchModeId = useId()
   const [projects, setProjects] = useState<readonly MemoryProjectSummaryDto[] | null>(null)
   const [projectsError, setProjectsError] = useState<string | null>(null)
@@ -103,7 +105,7 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
   const [editing, setEditing] = useState<EditDraft | null>(null)
   const [editError, setEditError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<MemoryRecordDto | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
 
@@ -159,25 +161,32 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
   const submitSearch = (): void => {
     setQuery(searchText.trim())
     setExpandedId(null)
-    setNotice(null)
+    setActionError(null)
   }
 
   const refresh = (): void => { setReloadToken(value => value + 1); setProjectsToken(value => value + 1) }
 
-  const runMutation = async (mutation: MemoryManagementMutation): Promise<boolean> => {
-    if (busy) return false
-    setBusy(true); setNotice(null)
+  const runMutation = async (mutation: MemoryManagementMutation): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    setActionError(null)
+    setEditError(null)
     try {
       const value = await mutateMemory(projectKey, mutation)
-      if (value.action === 'delete') setNotice(t('deleted'))
-      else if (value.action === 'clear') setNotice(t('cleared', { count: String(value.cleared ?? 0) }))
-      else if (value.action === 'reindex') setNotice(t('reindexed', { count: String(value.reindexed ?? 0) }))
-      else setNotice(t('saved'))
-      setReloadToken(token => token + 1); setProjectsToken(token => token + 1)
-      return true
+      if (value.action === 'update') {
+        setEditing(null)
+        onSuccess(t('saved'))
+      }
+      if (value.action === 'delete') {
+        if (value.deleted) onSuccess(t('deleted'))
+        else setActionError(t('alreadyDeleted'))
+      }
+      if (value.action === 'clear') onSuccess(t('cleared', { count: String(value.cleared ?? 0) }))
+      if (value.action === 'reindex') onSuccess(t('reindexed', { count: String(value.reindexed ?? 0) }))
+      refresh()
     } catch (error) {
-      setNotice(t('actionFailed', { message: errorText(error) }))
-      return false
+      if (mutation.action === 'update') setEditError(errorText(error))
+      else setActionError(t('actionFailed', { message: errorText(error) }))
     } finally { setBusy(false) }
   }
 
@@ -187,13 +196,8 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
   }
 
   const saveEdit = async (): Promise<void> => {
-    if (editing === null || busy) return
-    setBusy(true); setEditError(null)
-    try {
-      await mutateMemory(projectKey, { action: 'update', id: editing.id, revision: editing.revision, kind: editing.kind, title: editing.title, summary: editing.summary, content: editing.content, tags: splitMemoryTags(editing.tags) })
-      setEditing(null); setNotice(t('saved')); setReloadToken(token => token + 1); setProjectsToken(token => token + 1)
-    } catch (error) { setEditError(errorText(error)) }
-    finally { setBusy(false) }
+    if (editing === null) return
+    await runMutation({ action: 'update', ...editing, tags: splitMemoryTags(editing.tags) })
   }
 
   const doDelete = async (): Promise<void> => {
@@ -217,6 +221,7 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
       {projects === null && projectsError === null && <p style={metaStyle} role="status">{t('loading')}</p>}
       {projectsError !== null && <p style={errorStyle} role="alert">{t('loadFailed', { message: projectsError })}</p>}
       {projectsError !== null && <div><Button variant="outline" size="sm" onClick={refresh}>{t('retry')}</Button></div>}
+      {actionError !== null && <p style={errorStyle} role="alert">{actionError}</p>}
       {projects !== null && projects.length === 0 && <div style={emptyStyle} role="status">
         <strong>{t('noProjects')}</strong><span style={metaStyle}>{t('noProjectsHint')}</span>
       </div>}
@@ -237,13 +242,13 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
           <div style={toolbarStyle}>
             <Menu open={openMenu === 'project'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
               selectedId={projectKey} items={projectItems}
-              onSelect={id => { setProjectKey(id); setQuery(''); setSearchText(''); setExpandedId(null); setOpenMenu(null); setNotice(null) }}
+              onSelect={id => { setProjectKey(id); setQuery(''); setSearchText(''); setExpandedId(null); setOpenMenu(null); setActionError(null) }}
               anchor={<Button variant="outline" size="sm" aria-label={t('project')} aria-haspopup="menu" aria-expanded={openMenu === 'project'} onClick={() => { setOpenMenu(openMenu === 'project' ? null : 'project') }}>
                 <span>{t('project')}：{projectLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
             <Menu open={openMenu === 'kind'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
               selectedId={kind} items={kindItems}
-              onSelect={id => { setKind(id as MemoryKindDto | ''); setExpandedId(null); setOpenMenu(null); setNotice(null) }}
+              onSelect={id => { setKind(id as MemoryKindDto | ''); setExpandedId(null); setOpenMenu(null); setActionError(null) }}
               anchor={<Button variant="outline" size="sm" aria-label={t('fieldKind')} aria-haspopup="menu" aria-expanded={openMenu === 'kind'} onClick={() => { setOpenMenu(openMenu === 'kind' ? null : 'kind') }}>
                 <span>{kindLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
@@ -252,7 +257,7 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
               onChange={value => {
                 setSearchMode(value as MemorySearchMode)
                 setExpandedId(null)
-                setNotice(null)
+                setActionError(null)
                 const nextQuery = searchText.trim()
                 if (nextQuery !== '' && nextQuery !== query) setQuery(nextQuery)
               }} />
@@ -266,7 +271,6 @@ export function MemoryManager({ t }: MemoryManagerProps): React.JSX.Element {
         <p style={metaStyle} role="note">{searchModeHint(t, query, searchMode)}</p>
 
         {loadError !== null && <p style={errorStyle} role="alert">{t('loadFailed', { message: loadError })}</p>}
-        {notice !== null && <p style={noticeStyle} role="status">{notice}</p>}
         {loading && snapshot === null && <p style={metaStyle} role="status">{t('loadingRecords')}</p>}
         {snapshot !== null && snapshot.records.length === 0 && !loading && <div style={emptyStyle} role="status">
           <strong>{t('noRecords')}</strong><span style={metaStyle}>{t('noRecordsHint')}</span>

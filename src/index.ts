@@ -15,6 +15,7 @@ interface Volatile<T> { get(): T }
 
 export interface Config {
   promptOptimizer?: Volatile<OptimizerModel>
+  memoryResearchModelRoute?: Volatile<OptimizerModel>
   reasoningSeed?: Volatile<boolean>
   autoCompaction?: Volatile<boolean>
   windowNotifications?: Volatile<'off' | 'unfocused' | 'always'>
@@ -35,6 +36,7 @@ export interface Config {
 
 export interface ConfigInput {
   promptOptimizer?: OptimizerModel
+  memoryResearchModelRoute?: OptimizerModel
   reasoningSeed?: boolean
   autoCompaction?: boolean
   windowNotifications?: 'off' | 'unfocused' | 'always'
@@ -57,6 +59,9 @@ export const Config: z<ConfigInput, Config> = z.object({
   promptOptimizer: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
     .default({ provider: '', model: '' }).volatile()
     .description('提示词优化专用供应商、模型和思考强度；未选择模型时不调用，未指定强度时使用模型默认值。'),
+  memoryResearchModelRoute: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
+    .default({ provider: '', model: '' }).volatile()
+    .description('Deep Research 专用供应商、模型和思考强度；默认跟随当前会话。指定模型不可用时只返回本地候选。'),
   reasoningSeed: z.boolean().default(false).volatile()
     .description('新 Session 默认开启精简思考；每个 Session 可在模型菜单覆盖。默认关闭。'),
   autoCompaction: z.boolean().default(false).volatile()
@@ -109,7 +114,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => registerReasoningSeedRoutes(ctx, seedSessions, seedDefault), 'dsh-tools: reasoning seed routes')
   ctx.effect(() => registerReasoningSeedModelRoutes(ctx, seedSessions, ctx.llm), 'dsh-tools: reasoning seed model routes')
   ctx.effect(() => installAdvisor(ctx, config), 'dsh-tools: advisor')
-  ctx.effect(() => installMemory(ctx), 'dsh-tools: project memory')
+  ctx.effect(() => installMemory(ctx, () => config.memoryResearchModelRoute?.get()), 'dsh-tools: project memory')
   ctx.effect(() => registerPromptOptimizer(ctx, () => config.promptOptimizer?.get()), 'dsh-tools: prompt optimizer')
   ctx.effect(() => registerArchivedSessionsRoutes(ctx), 'dsh-tools: archived sessions routes')
   ctx.inject(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], (scope) => {

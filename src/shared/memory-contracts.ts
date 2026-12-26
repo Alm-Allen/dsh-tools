@@ -10,6 +10,14 @@ export const WORK_HISTORY_WRITING_GUIDELINE = '工作历史只写本轮实际修
 export const WORK_HISTORY_TURN_GUIDELINE = '只在确有项目内容改动时记录工作历史：实际新增或修改了项目内容（如代码、配置、文档）时，才调用 work_history_write 保存一条工作历史；只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次，不要记录。'
 
 export const MEMORY_MANAGEMENT_PATH = `${ROUTE_PREFIX}/memory/management`
+export const MEMORY_RESEARCH_MODEL_FIELD = 'memoryResearchModelRoute'
+
+export function researchFollowsSession(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!value || typeof value !== 'object') return false
+  return !('provider' in value && value.provider) && !('model' in value && value.model)
+    && !('reasoningEffort' in value && value.reasoningEffort)
+}
 
 export type MemoryKindDto = 'fact' | 'decision' | 'preference' | 'reference' | 'note'
 export const MEMORY_KIND_VALUES: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note']

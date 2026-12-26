@@ -1,6 +1,9 @@
+import { aborted } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
+import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
-import { WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
+import { researchFollowsSession, WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
+import { optimizerModelOf, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import { memoryModelRoute, requestMemoryModel } from './memory-model.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryRecord, SqliteMemoryStore } from './store.ts'
@@ -69,7 +72,27 @@ function source(record: MemoryRecord) {
   }
 }
 
-export async function researchMemory(ctx: Context, service: MemoryService, agent: unknown, query: string, includeHistory: boolean, signal: AbortSignal) {
+async function researchModelRoute(ctx: Context, agent: unknown, configured: OptimizerModel | undefined, signal: AbortSignal): Promise<LlmCallConfig | undefined> {
+  // 仅默认配置跟随会话，不能因指定线路失效把项目记忆发给其他供应商
+  if (researchFollowsSession(configured)) return memoryModelRoute(ctx, agent)
+  const route = optimizerModelOf(configured)
+  if (!route) return undefined
+  // 目录查询不接受 AbortSignal，取消或超时时不再等待供应商返回
+  const catalog = ctx.llm.isModelInCatalog(route.provider, route.model)
+  if (!await Promise.race([catalog, aborted(signal, catalog).then(() => false)])) return undefined
+  signal.throwIfAborted()
+  const { provider, model, reasoningEffort } = route
+  if (reasoningEffort === undefined) return { provider, model }
+  const info = await ctx.llm.resolveModelInfo(provider, model, signal)
+  const effort = info.reasoning?.efforts.find(level => level.id === reasoningEffort)
+  if (!effort) return undefined
+  return { provider, model, reasoningEffort: effort.id }
+}
+
+export async function researchMemory(
+  ctx: Context, service: MemoryService, agent: unknown, query: string, includeHistory: boolean,
+  signal: AbortSignal, configured?: OptimizerModel,
+) {
   if (query.length > 1000) throw new Error('记忆研究问题请控制在 1000 字符以内。')
   signal.throwIfAborted()
   const { store } = await service.contextFor(agent)
@@ -84,13 +107,15 @@ export async function researchMemory(ctx: Context, service: MemoryService, agent
   }
   let parsed: z.infer<typeof researchOutput> | undefined
   try {
-    const route = memoryModelRoute(ctx, agent)
-    if (!route) return fallback()
-    const output = await requestMemoryModel(ctx, route, {
-      purpose: 'memory-research', system: RESEARCH_PROMPT, input: { query, records: rows },
-      maxTokens: 3000, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-    })
-    if (output && output.length <= 16_000) parsed = researchOutput.safeParse(JSON.parse(output.replace(/^```(?:json)?\s*|\s*```$/gi, ''))).data
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+    const route = await researchModelRoute(ctx, agent, configured, requestSignal)
+    if (route && (await service.contextFor(agent)).store === store) {
+      const output = await requestMemoryModel(ctx, route, {
+        purpose: 'memory-research', system: RESEARCH_PROMPT, input: { query, records: rows },
+        maxTokens: 3000, signal: requestSignal,
+      })
+      if (output && output.length <= 16_000) parsed = researchOutput.safeParse(JSON.parse(output.replace(/^```(?:json)?\s*|\s*```$/gi, ''))).data
+    }
   } catch {
     // 超时或模型不可用时只返回本地候选，不把上游异常或未验证的结论交给主会话
   }

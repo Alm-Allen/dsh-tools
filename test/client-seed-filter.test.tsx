@@ -20,7 +20,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
 }))
 
-import { matchingGroups, OptimizerEffortRow, SeedModelFilterSettings, seedModelGroups } from '../src/client/seed/SeedModelFilterSettings.tsx'
+import { matchingGroups, ModelEffortRow, SeedModelFilterSettings, seedModelGroups } from '../src/client/seed/SeedModelFilterSettings.tsx'
 import { zh } from '../src/client/seed/locales.ts'
 import { OPTIMIZER_FIELD } from '../src/shared/prompt-optimizer.ts'
 
@@ -68,6 +68,26 @@ describe('seed model filter page', () => {
     expect(page.match(/已覆盖/g)).toHaveLength(1)
   })
 
+  it('深度检索单独读取供应商和模型，重置不影响提示词优化', () => {
+    const promptOptimizer = { provider: 'writer', model: 'shared' }
+    const memoryResearchModelRoute = { provider: 'reader', model: 'shared' }
+    for (const route of [memoryResearchModelRoute, undefined]) {
+      vi.mocked(Menu).mockClear()
+      const configForm = {
+        getSnapshot: () => ({ status: 'ready' as const, writable: true, user: route ? { memoryResearchModelRoute: route } : {}, value: { promptOptimizer, memoryResearchModelRoute: route } }),
+        subscribe: () => () => {}, set: vi.fn(), unset: vi.fn(),
+      }
+      const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, {
+        view: 'page', configForm, t: (key, params) => zh[key].replace('{label}', params?.label ?? ''),
+      }))
+      expect(page).toContain(zh.researchLabel)
+      expect(page.includes(zh.configResetLabel.replace('{label}', zh.researchLabel))).toBe(Boolean(route))
+      const selections = vi.mocked(Menu).mock.calls.map(([props]) => props.selectedId)
+      expect(selections).toContain(JSON.stringify(['writer', 'shared']))
+      expect(selections.includes(JSON.stringify(['reader', 'shared']))).toBe(Boolean(route))
+    }
+  })
+
   it('自动压缩默认关闭，读取已保存的开关并通过工具箱表单写回', () => {
     const set = vi.fn().mockResolvedValue(true)
     for (const autoCompaction of [undefined, true]) {
@@ -111,6 +131,20 @@ describe('seed model filter page', () => {
     expect(page).toContain(zh.filterExpand)
   })
 
+  it('功能保留插件页开关，深度检索设置只在项目记忆管理区上方显示', () => {
+    const t = (key: string) => key
+    const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', t, memoryT: t }))
+    const tabs = vi.mocked(SegmentedTabs).mock.calls.at(-1)![0].items
+    expect(tabs.map(tab => tab.value)).toEqual(['features', 'notifications', 'archived', 'memory'])
+    const panels = page.split('role="tabpanel"').slice(1)
+    expect(panels).toHaveLength(4)
+    expect(panels[0]).toContain('readmeHideLabel')
+    expect(panels[0]).not.toContain('researchLabel')
+    expect(panels[3]).not.toContain('readmeHideLabel')
+    expect(panels[3]).toContain('researchLabel')
+    expect(panels[3]!.indexOf('researchLabel')).toBeLessThan(panels[3]!.indexOf('data-memory-manager'))
+  })
+
   it('renders the filter page loading state and stays out of summary views', () => {
     const t = (key: string) => key
     const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', t }))
@@ -125,7 +159,9 @@ describe('seed model filter page', () => {
     expect(page).toContain('optimizerLabel')
     expect(page).toContain('sectionFeatures')
     expect(page).toContain('sectionNotifications')
-    expect(page).toContain('sectionPage')
+    expect(page).toContain('sectionMemory')
+    expect(page).toContain('groupPage')
+    expect(page).toContain('groupResearch')
     expect(page).toContain('groupOptimize')
     expect(page).toContain('groupSeed')
     expect(page).toContain('groupAdvisor')
@@ -152,15 +188,25 @@ describe('seed model filter page', () => {
 describe('prompt optimization reasoning effort', () => {
   const selected = { provider: 'writer', model: 'shared' }
   const efforts = [{ id: 'off', name: '关闭' }, { id: 'vendor-high', name: '深度' }]
-  const props: ComponentProps<typeof OptimizerEffortRow> = {
+  const props: ComponentProps<typeof ModelEffortRow> = {
+    feature: 'optimizer',
     t: (key, params) => zh[key].replace('{name}', params?.name ?? ''), selected,
     levels: { ...selected, efforts, defaultEffort: 'off' },
     disabled: false, saving: false, failed: false, save: vi.fn(), retry: vi.fn(),
   }
 
+  it('深度检索使用自己的强度标题，并按供应商保存档位', () => {
+    const save = vi.fn()
+    const html = renderToStaticMarkup(createElement(ModelEffortRow, { ...props, feature: 'research', save }))
+    expect(html).toContain(zh.researchEffortLabel)
+    expect(html).not.toContain(zh.optimizerEffortLabel)
+    vi.mocked(Menu).mock.calls.at(-1)![0].onSelect!('vendor-high')
+    expect(save).toHaveBeenCalledWith({ ...selected, reasoningEffort: 'vendor-high' })
+  })
+
   it('distinguishes the model default from a pinned level and saves the exact provider id', () => {
     const save = vi.fn()
-    const html = renderToStaticMarkup(createElement(OptimizerEffortRow, { ...props, save }))
+    const html = renderToStaticMarkup(createElement(ModelEffortRow, { ...props, save }))
     expect(html).toContain('提示词优化思考强度: 模型默认（关闭）')
     const menu = vi.mocked(Menu).mock.calls.at(-1)![0]
     expect(menu.items).toEqual([{ id: '', label: '模型默认（关闭）' }, { id: 'off', label: '关闭' }, { id: 'vendor-high', label: '深度' }])
@@ -173,24 +219,24 @@ describe('prompt optimization reasoning effort', () => {
 
   it('does not offer levels from a different provider and distinguishes retry from unsupported models', () => {
     const save = vi.fn()
-    const pending = renderToStaticMarkup(createElement(OptimizerEffortRow, {
+    const pending = renderToStaticMarkup(createElement(ModelEffortRow, {
       ...props, selected: { ...selected, provider: 'another' }, save,
     }))
     expect(pending).toContain('读取中')
     expect(pending).toContain('disabled')
     vi.mocked(Menu).mock.calls.at(-1)![0].onSelect!('vendor-high')
     expect(save).not.toHaveBeenCalled()
-    const unsupported = renderToStaticMarkup(createElement(OptimizerEffortRow, { ...props, levels: { ...selected, efforts: [] } }))
+    const unsupported = renderToStaticMarkup(createElement(ModelEffortRow, { ...props, levels: { ...selected, efforts: [] } }))
     expect(unsupported).toContain('不支持调整')
     expect(unsupported).toContain('disabled')
-    const failure = renderToStaticMarkup(createElement(OptimizerEffortRow, { ...props, levels: null }))
+    const failure = renderToStaticMarkup(createElement(ModelEffortRow, { ...props, levels: null }))
     expect(failure).toContain('重试')
     expect(failure).not.toContain('不支持调整')
   })
 
   it('can clear a stale level even after the model loses reasoning support', () => {
     const save = vi.fn()
-    const html = renderToStaticMarkup(createElement(OptimizerEffortRow, {
+    const html = renderToStaticMarkup(createElement(ModelEffortRow, {
       ...props, selected: { ...selected, reasoningEffort: 'retired' }, levels: { ...selected, efforts: [] }, save,
     }))
     expect(html).toContain('原档位已不可用')
@@ -203,7 +249,7 @@ describe('prompt optimization reasoning effort', () => {
 
   it('keeps a supported saved off level visible even when the official menu no longer offers it', () => {
     const route = { provider: 'deepseek-official', model: 'writer' }
-    const html = renderToStaticMarkup(createElement(OptimizerEffortRow, {
+    const html = renderToStaticMarkup(createElement(ModelEffortRow, {
       ...props, selected: { ...route, reasoningEffort: 'off' }, levels: { ...route, efforts, defaultEffort: 'vendor-high' },
     }))
     expect(html).toContain('提示词优化思考强度: 关闭')
@@ -214,14 +260,14 @@ describe('prompt optimization reasoning effort', () => {
   it('matches the native official-provider off policy and marks the saved choice', () => {
     for (const provider of ['deepseek-account', 'deepseek-official']) {
       const route = { ...selected, provider, reasoningEffort: 'vendor-high' }
-      const html = renderToStaticMarkup(createElement(OptimizerEffortRow, {
+      const html = renderToStaticMarkup(createElement(ModelEffortRow, {
         ...props, selected: route, levels: { ...route, efforts },
       }))
       expect(html).toContain('提示词优化思考强度: 深度')
       const menu = vi.mocked(Menu).mock.calls.at(-1)![0]
       expect(menu.selectedId).toBe('vendor-high')
       expect(menu.items?.map(item => item.id)).toEqual(['', 'vendor-high'])
-      renderToStaticMarkup(createElement(OptimizerEffortRow, { ...props, selected: route, levels: { ...route, efforts, defaultEffort: 'off' } }))
+      renderToStaticMarkup(createElement(ModelEffortRow, { ...props, selected: route, levels: { ...route, efforts, defaultEffort: 'off' } }))
       expect(vi.mocked(Menu).mock.calls.at(-1)![0].items?.map(item => item.id)).toContain('off')
     }
   })

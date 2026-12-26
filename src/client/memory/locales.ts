@@ -3,7 +3,7 @@ export const NS_MEMORY = 'dsh-tools-memory'
 export const zh = {
   tabLabel: '项目记忆',
   title: '项目记忆管理',
-  description: 'AI 自动保存项目知识。深度检索时，会将问题和本项目候选记忆交给当前会话模型整理。',
+  description: 'AI 按项目自动保存知识。这里的全文和向量检索都在本地运行，不调用模型。',
   loading: '正在读取项目记忆…',
   loadFailed: '加载项目记忆失败：{message}',
   noProjects: '暂无项目记忆',
@@ -49,6 +49,7 @@ export const zh = {
   deleteDescription: '将删除「{name}」并使其不再参与检索。',
   deleteConfirm: '删除记忆',
   deleted: '已删除记忆',
+  alreadyDeleted: '这条记忆已不存在。',
   saved: '已保存修改',
   reindex: '重建向量索引',
   reindexed: '已重建 {count} 条记忆的向量索引',
@@ -90,7 +91,7 @@ export const zh = {
 export type MemoryLocaleKey = keyof typeof zh
 
 export const en: Record<MemoryLocaleKey, string> = {
-  tabLabel: 'Project memory', title: 'Project memory management', description: 'Knowledge is saved automatically. Deep Research sends your query and candidate project memories to the current session model.',
+  tabLabel: 'Project memory', title: 'Project memory management', description: 'Knowledge is saved automatically for each project. Full-text and vector searches here run locally without calling a model.',
   loading: 'Loading project memory…', loadFailed: 'Could not load project memory: {message}',
   noProjects: 'No project memory yet', noProjectsHint: 'The agent saves and revises project knowledge automatically.',
   noRecords: 'This project has no memories yet', noRecordsHint: 'Memories AI considers worth keeping will appear here.',
@@ -99,7 +100,7 @@ export const en: Record<MemoryLocaleKey, string> = {
   kindPreference: 'Preference', kindReference: 'Reference', kindNote: 'Note', workHistoryTag: 'Work history', searchMode: 'Search mode', searchModeNeedsQuery: 'Ordered by update time. Enter a search term to switch between full-text and vector search.', modeList: 'List', modeFulltext: 'Full text',
   modeVector: 'Vector', edit: 'Edit', delete: 'Delete', save: 'Save', saving: 'Saving…', cancel: 'Cancel', close: 'Close', editTitle: 'Edit memory',
   fieldTitle: 'Title', fieldSummary: 'Summary', fieldContent: 'Content', fieldTags: 'Tags (comma separated)', fieldKind: 'Kind',
-  deleteTitle: 'Delete this memory?', deleteDescription: 'This deletes “{name}” and removes it from search.', deleteConfirm: 'Delete memory', deleted: 'Memory deleted',
+  deleteTitle: 'Delete this memory?', deleteDescription: 'This deletes “{name}” and removes it from search.', deleteConfirm: 'Delete memory', deleted: 'Memory deleted', alreadyDeleted: 'This memory no longer exists.',
   saved: 'Changes saved', reindex: 'Rebuild vector index', reindexed: 'Rebuilt vectors for {count} memories', clearAll: 'Clear all',
   clearTitle: 'Clear all memories for this project?', clearDescription: 'This clears {count} memories for this project and cannot be undone.', clearConfirm: 'Clear memories',
   cleared: 'Cleared {count} memories', updatedAt: 'Updated {time}', sourceSession: 'Source session', expand: 'Show content', collapse: 'Hide content',
