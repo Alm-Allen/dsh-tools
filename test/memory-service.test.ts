@@ -74,7 +74,8 @@ describe('memory tools', () => {
     // MemoryService 会读 process.env.DSH_HOME，未隔离会把测试记录写进真实用户目录
     process.env.DSH_HOME = await tempDir('tools-home')
     const project = await tempDir('tools')
-    const researchModel = vi.fn(() => ({ provider: '', model: '' }))
+    const researchModel = vi.fn(() => ({ provider: 'review', model: 'reader' }))
+    const researchEnabled = vi.fn(() => false)
     const stream = vi.fn(async function* () {
       yield { type: 'text-delta', index: 0, text: JSON.stringify({ findings: [], conflicts: [] }) }
       yield { type: 'finish', reason: { kind: 'stop' } }
@@ -89,8 +90,9 @@ describe('memory tools', () => {
       llm: { isModelInCatalog: async () => true, stream },
     } as never
     const { installMemory } = await import('../src/host/memory/index.ts')
-    const stop = installMemory(ctx, researchModel)
-    expect([...registered.keys()]).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_research', 'memory_vector_search', 'work_history_write']))
+    const stop = installMemory(ctx, { memoryResearchEnabled: { get: researchEnabled }, memoryResearchModelRoute: { get: researchModel } })
+    expect([...registered.keys()]).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write']))
+    expect(registered.has('memory_research')).toBe(false)
     const agent = { session: { id: 's', header: { cwd: project } } }
     const call = (name: string, args: unknown) => registered.get(name)!.execute(args, { agent })
     const data = { sentence: '项目记忆使用 SQLite FTS5。', reason: '检索路径已核实', kind: 'fact' }
@@ -102,11 +104,16 @@ describe('memory tools', () => {
     for (const name of ['memory_search', 'memory_vector_search']) {
       expect(await call(name, { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
     }
-    expect(await call('memory_research', { query: 'SQLite' })).toMatchObject({ mode: 'local', sources: [{ id }] })
-    researchModel.mockReturnValueOnce({ provider: 'review', model: 'reader' })
-    expect(await call('memory_research', { query: 'SQLite' })).toMatchObject({ mode: 'research' })
+    expect(stream).not.toHaveBeenCalled()
+    researchEnabled.mockReturnValue(true)
+    researchModel.mockReturnValueOnce({ provider: 'review', model: ' ' })
+    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
+    expect(stream).not.toHaveBeenCalled()
+    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [], reviews: [{ mode: 'research' }] })
     expect(stream).toHaveBeenCalledWith(expect.objectContaining({ provider: 'review', model: 'reader' }))
-    expect(await call('memory_research', { query: 'SQLite' })).toMatchObject({ mode: 'local' })
+    expect(await call('memory_vector_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
+    researchEnabled.mockReturnValue(false)
+    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
     expect(stream).toHaveBeenCalledTimes(1)
     const flagged = { id, revision: 1, status: 'needs_review', reason: '是否还在使用 FTS5 有待核实' }
     expect(await call('memory_update', flagged)).toMatchObject({ memory: { status: 'needs_review', revision: 2 } })
@@ -126,6 +133,8 @@ describe('memory tools', () => {
     expect(await call('memory_list', {})).toEqual({ memories: [] })
     const history = await call('memory_list', { tag: WORK_HISTORY_TAG }) as { memories: Array<{ id: string }> }
     expect(history.memories).toHaveLength(1)
+    expect(await call('memory_search', { query: '完成' })).toEqual({ hits: [] })
+    expect(await call('memory_search', { query: '完成', includeHistory: true })).toMatchObject({ hits: [{ id: history.memories[0]!.id }] })
     const attempt = { id: history.memories[0]!.id, revision: 1, reason: '历史不代表现状' }
     await expect(call('memory_update', attempt)).rejects.toThrow('工作历史')
     await expect(call('memory_delete', attempt)).rejects.toThrow('工作历史')

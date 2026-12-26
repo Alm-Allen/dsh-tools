@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryService } from '../src/host/memory/service.ts'
 import { registerMemoryTools } from '../src/host/memory/tools.ts'
 import { MEMORY_GUIDANCE } from '../src/host/memory/memory-reminder.ts'
@@ -24,17 +24,24 @@ async function tempDir(label: string): Promise<string> {
   return dir
 }
 
-async function setup() {
+async function setup(research = false) {
   const home = await tempDir('home')
   const root = await tempDir('root')
   const service = new MemoryService({ get: () => undefined } as never, { home: () => home })
   const registered = new Map<string, RegisteredTool>()
-  const ctx = { tools: { register: (tool: RegisteredTool) => { registered.set(tool.name, tool); return () => {} } } } as never
-  const stop = registerMemoryTools(ctx, service)
+  const stream = vi.fn(async function* (_request: unknown) {
+    yield { type: 'text-delta', index: 0, text: JSON.stringify({ findings: [{ text: '相关结论', refs: [1] }], conflicts: [] }) }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  const ctx = {
+    tools: { register: (tool: RegisteredTool) => { registered.set(tool.name, tool); return () => {} } },
+    llm: { isModelInCatalog: async () => true, stream },
+  } as never
+  const stop = registerMemoryTools(ctx, service, undefined, () => research ? { provider: 'p', model: 'reader' } : undefined)
   closers.push(() => { stop(); service.close() })
   const agent = { id: 'main', session: { id: 'main', header: { cwd: root } } }
   const call = (name: string, args: unknown = {}, who: unknown = agent) => registered.get(name)!.execute(args, { agent: who })
-  return { home, root, service, registered, agent, call }
+  return { home, root, service, registered, agent, call, stream }
 }
 
 async function exists(target: string): Promise<boolean> {
@@ -49,7 +56,7 @@ describe('project-scoped memory tools', () => {
     expect(await h.call('memory_search', { query: 'alpha' })).toEqual({ hits: [] })
     expect(await h.call('memory_vector_search', { query: 'alpha' })).toEqual({ hits: [] })
     expect(await h.call('memory_read', { id: 'missing' })).toEqual({ found: false, project: '.' })
-    expect(await h.call('memory_research', { query: 'alpha' })).toMatchObject({ mode: 'empty', sources: [] })
+    expect(h.registered.has('memory_research')).toBe(false)
     expect(await exists(path.join(h.root, '.dsh', 'memory-id'))).toBe(false)
 
     const written = await h.call('memory_write', { sentence: 'root alpha', reason: 'observed', kind: 'fact' }) as { project: string; memory: { id: string; project: string } }
@@ -132,15 +139,41 @@ describe('project-scoped memory tools', () => {
   })
 
   it('limits research candidates to the explicit project and keeps sources labelled', async () => {
-    const h = await setup()
+    const h = await setup(true)
     await h.call('memory_write', { sentence: 'root apple', reason: 'root evidence', kind: 'fact' })
     await fs.mkdir(path.join(h.root, 'docs'))
     await h.service.registerProjects(h.agent, ['docs'])
     const docsRecord = await h.call('memory_write', { sentence: 'docs apple', reason: 'docs evidence', kind: 'fact', project: 'docs' }) as { memory: { id: string } }
-    const result = await h.call('memory_research', { query: 'apple', project: 'docs' }) as { mode: string; sources: Array<{ id: string; project: string }> }
-    expect(result.mode).toBe('local')
-    expect(result.sources).toEqual([expect.objectContaining({ id: docsRecord.memory.id, project: 'docs' })])
-    expect(result.sources.some(source => source.id !== docsRecord.memory.id)).toBe(false)
+    const result = await h.call('memory_search', { query: 'fruit', project: 'docs' })
+    expect(result).toEqual({
+      hits: [expect.objectContaining({ id: docsRecord.memory.id, project: 'docs', ref: 1 })],
+      reviews: [{ project: 'docs', mode: 'research', partial: false, findings: [{ text: '相关结论', refs: [1] }], conflicts: [] }],
+    })
+    expect(JSON.stringify(h.stream.mock.calls[0])).not.toContain('root apple')
+    const tree = await h.call('memory_search', { query: 'fruit', scope: 'subtree', limit: 1 })
+    expect(tree).toMatchObject({ hits: [{ project: '.' }], reviews: [{ project: '.' }, { project: 'docs', partial: true, findings: [] }] })
+    expect(h.stream).toHaveBeenCalledTimes(3)
+    expect(JSON.stringify(h.stream.mock.calls[1])).not.toContain('docs apple')
+    expect(JSON.stringify(h.stream.mock.calls[2])).not.toContain('root apple')
+  })
+
+  it('filters candidates before sending, searches history explicitly and falls back to local hits on failure', async () => {
+    const h = await setup(true)
+    await h.call('memory_write', { kind: 'fact', tags: ['api'], sentence: 'alpha included', reason: 'checked' })
+    await h.call('memory_write', { kind: 'fact', tags: ['db'], sentence: 'alpha excluded tag', reason: 'checked' })
+    await h.call('memory_write', { kind: 'note', tags: ['api'], sentence: 'alpha excluded kind', reason: 'checked' })
+    await h.call('work_history_write', { content: '- alpha history' })
+    const filters = { kind: 'fact', tag: 'api', query: 'alpha' }
+    expect(await h.call('memory_search', filters)).toMatchObject({ hits: [{ content: 'alpha included' }] })
+    expect(JSON.stringify(h.stream.mock.calls[0])).not.toMatch(/excluded|alpha history/)
+    await h.call('memory_search', { query: 'alpha', tag: WORK_HISTORY_TAG })
+    expect(JSON.stringify(h.stream.mock.calls[1])).toContain('alpha history')
+    expect(JSON.stringify(h.stream.mock.calls[1])).not.toMatch(/included|excluded/)
+    await h.call('memory_search', { query: 'alpha', includeHistory: true })
+    expect(JSON.stringify(h.stream.mock.calls[2])).toContain('alpha history')
+    expect(JSON.stringify(h.stream.mock.calls[2])).toContain('alpha included')
+    h.stream.mockImplementationOnce(async function* () { throw new Error('unavailable') })
+    expect(await h.call('memory_search', filters)).toMatchObject({ hits: [{ content: 'alpha included', project: '.' }], reviews: [{ mode: 'local' }] })
   })
 
   it('adds project guidance and the new tool names to prompts and the tool row registry', async () => {

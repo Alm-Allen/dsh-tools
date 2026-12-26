@@ -45,7 +45,8 @@ describe('dsh-tools host entry', () => {
       ARCHIVED_SESSIONS_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_research', 'memory_vector_search', 'work_history_write']))
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write']))
+    expect(tools.map(tool => tool.name)).not.toContain('memory_research')
     expect(injected).toContainEqual(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'])
   })
 
@@ -74,10 +75,14 @@ describe('dsh-tools host entry', () => {
     expect(Config({ promptOptimizer: withEffort }).promptOptimizer?.get()).toEqual(withEffort)
   })
 
-  it('defaults Deep Research to the session and stores its own volatile route', () => {
+  it('requires explicit opt-in for both Deep Research and session start', () => {
+    expect(Config({}).memoryResearchEnabled?.get()).toBe(false)
+    expect(Config({}).memoryResearchOnStart?.get()).toBe(false)
     expect(Config({}).memoryResearchModelRoute?.get()).toEqual({ provider: '', model: '' })
     const memoryResearchModelRoute = { provider: 'review', model: 'reader', reasoningEffort: 'low' }
-    const config = Config({ memoryResearchModelRoute })
+    const config = Config({ memoryResearchEnabled: true, memoryResearchOnStart: true, memoryResearchModelRoute })
+    expect(config.memoryResearchEnabled?.get()).toBe(true)
+    expect(config.memoryResearchOnStart?.get()).toBe(true)
     expect(config.memoryResearchModelRoute?.get()).toEqual(memoryResearchModelRoute)
     expect(config.promptOptimizer?.get()).toEqual({ provider: '', model: '' })
     expect(config.advisorModelRoute?.get()).toEqual({ provider: '', model: '' })

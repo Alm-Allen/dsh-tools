@@ -12,7 +12,6 @@ import { normalizeWorkHistoryContent, workHistoryMemoryTitle } from './work-hist
 export const MEMORY_TOOL_NAMES = {
   projects: 'memory_projects', write: 'memory_write', read: 'memory_read', update: 'memory_update', delete: 'memory_delete',
   list: 'memory_list', search: 'memory_search', vectorSearch: 'memory_vector_search',
-  research: 'memory_research',
 } as const
 
 function jsonOutput(render: (value: unknown) => string) {
@@ -141,20 +140,55 @@ async function scopedRecords(service: MemoryService, agent: unknown, args: Recor
   return records.slice(0, limit)
 }
 
-async function scopedHits(service: MemoryService, agent: unknown, args: Record<string, unknown>, query: string, kind: 'fulltext' | 'vector'): Promise<ScopedMemoryHit[]> {
+async function scopedSearch(
+  service: MemoryService, agent: unknown, args: Record<string, unknown>, kind: 'fulltext' | 'vector',
+  research?: { ctx: Context; model: OptimizerModel; signal: AbortSignal },
+) {
+  const query = stringArg(args, 'query')
   const project = await resolveProjectArg(service, agent, args)
   const scope = scopeArg(args)
   const options = searchOptions(args)
   const limit = options.limit ?? 12
-  const hits: ScopedMemoryHit[] = []
-  for (const target of await scopeTargets(service, agent, project, scope)) {
+  const includeHistory = kind === 'fulltext' && args.includeHistory === true && !options.tag
+  const targets = await scopeTargets(service, agent, project, scope)
+  const localHits: ScopedMemoryHit[] = []
+  const hits: Record<string, unknown>[] = []
+  const reviews = []
+  for (const target of targets) {
+    if (research) {
+      const review = await researchMemory(research.ctx, service, agent, query, {
+        model: research.model, signal: research.signal, target,
+        kind: options.kind, tag: options.tag, includeHistory,
+      })
+      if (review.mode === 'empty') continue
+      if (review.mode === 'research') {
+        const sources = review.sources.slice(0, limit - hits.length)
+        const refs = new Set(sources.map(source => source.ref))
+        hits.push(...sources)
+        reviews.push({
+          project: review.project, mode: review.mode, partial: review.partial || sources.length < review.sources.length,
+          findings: review.findings.filter(group => group.refs.every(ref => refs.has(ref))),
+          conflicts: review.conflicts.filter(group => group.refs.every(ref => refs.has(ref))),
+        })
+        continue
+      }
+      reviews.push(review)
+    }
     const targetHits = kind === 'fulltext'
-      ? target.store.searchFullText(query, { ...options, limit })
-      : target.store.searchVector(query, { ...options, limit })
-    for (const hit of targetHits) hits.push({ project: target.project, hit })
+      ? target.store.searchFullText(query, options)
+      : target.store.searchVector(query, options)
+    if (includeHistory) targetHits.push(...target.store.searchFullText(query, { kind: options.kind, tag: WORK_HISTORY_TAG, limit }))
+    for (const hit of targetHits) localHits.push({ project: target.project, hit })
   }
-  hits.sort((left, right) => right.hit.score - left.hit.score || right.hit.record.updatedAt - left.hit.record.updatedAt || left.hit.record.id.localeCompare(right.hit.record.id) || left.project.localeCompare(right.project))
-  return hits.slice(0, limit)
+  if (research) {
+    for (const target of targets) {
+      if ((await service.findContext(agent, target.project))?.store !== target.store) throw new Error('当前项目已切换，请重新检索记忆。')
+    }
+    research.signal.throwIfAborted()
+  }
+  localHits.sort((left, right) => right.hit.score - left.hit.score || right.hit.record.updatedAt - left.hit.record.updatedAt || left.hit.record.id.localeCompare(right.hit.record.id) || left.project.localeCompare(right.project))
+  for (const { project, hit } of localHits.slice(0, limit - hits.length)) hits.push(oneLineHit(hit, project))
+  return reviews.length ? { hits, reviews } : { hits }
 }
 
 function searchOptions(args: Record<string, unknown>): MemoryListOptions {
@@ -181,22 +215,6 @@ export function registerMemoryTools(
       output: MEMORY_OUTPUT,
       execute: async (_args, exec) => {
         return { projects: await service.accessibleProjects(exec.agent) } as unknown as JsonValue
-      },
-    }),
-    defineTool({
-      name: MEMORY_TOOL_NAMES.research,
-      description: 'Review evidence for one question in one project. The configured model receives the query and candidate memories, cites sources and flags conflicts. If unavailable, returns local candidates only.',
-      parameters: {
-        query: { type: 'string', required: true, description: 'One focused question. No sensitive details.' },
-        includeHistory: { type: 'boolean', description: 'Include work history from this project.' },
-        project,
-      },
-      output: MEMORY_OUTPUT,
-      execute: async (args, exec) => {
-        const a = args as Record<string, unknown>
-        const target = await resolveProjectArg(service, exec.agent, a)
-        const signal = exec.signal ? AbortSignal.any([lifetime.signal, exec.signal]) : lifetime.signal
-        return await researchMemory(ctx, service, exec.agent, stringArg(a, 'query'), a.includeHistory === true, signal, researchModel?.(), target) as unknown as JsonValue
       },
     }),
     defineTool({
@@ -310,13 +328,18 @@ export function registerMemoryTools(
     }),
     defineTool({
       name: MEMORY_TOOL_NAMES.search,
-      description: 'Search local memory by keyword, name or identifier. Each hit includes its project.',
-      parameters: { query: { type: 'string', required: true }, ...filters, project, scope },
+      description: 'Search project memory. Returns hits and, when enabled by the user, reviews citing hits by project and ref. The selected model can flag conflicts. Falls back to local search.',
+      parameters: {
+        query: { type: 'string', required: true, description: 'Keyword, identifier or focused question. No sensitive details.' },
+        includeHistory: { type: 'boolean', description: 'Also search past changes. An explicit tag takes precedence.' },
+        ...filters, project, scope,
+      },
       output: MEMORY_OUTPUT,
       execute: async (args, exec) => {
         const a = args as Record<string, unknown>
-        const hits = await scopedHits(service, exec.agent, a, stringArg(a, 'query'), 'fulltext')
-        return { hits: hits.map(({ project, hit }) => oneLineHit(hit, project)) } as unknown as JsonValue
+        const model = researchModel?.()
+        const signal = exec.signal ? AbortSignal.any([lifetime.signal, exec.signal]) : lifetime.signal
+        return await scopedSearch(service, exec.agent, a, 'fulltext', model && { ctx, model, signal }) as unknown as JsonValue
       },
     }),
     defineTool({
@@ -326,8 +349,7 @@ export function registerMemoryTools(
       output: MEMORY_OUTPUT,
       execute: async (args, exec) => {
         const a = args as Record<string, unknown>
-        const hits = await scopedHits(service, exec.agent, a, stringArg(a, 'query'), 'vector')
-        return { hits: hits.map(({ project, hit }) => oneLineHit(hit, project)) } as unknown as JsonValue
+        return await scopedSearch(service, exec.agent, a, 'vector') as unknown as JsonValue
       },
     }),
   ]

@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
+import { optimizerModelOf, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import { MemoryService } from './service.ts'
 import { registerMemoryTools } from './tools.ts'
 import { registerMemoryManagementRoute } from './management.ts'
@@ -10,11 +10,16 @@ import { WorkHistoryCompressor } from './work-history-compression.ts'
 import { registerMemoryProjectRegistration } from './registration.ts'
 import type { MemoryProjectRegistrationPolicy } from '../../shared/memory-registration.ts'
 
-export function installMemory(
-  ctx: Context,
-  researchModel?: () => OptimizerModel | undefined,
-  registrationPolicy?: () => MemoryProjectRegistrationPolicy | undefined,
-): () => void {
+interface MemoryHostConfig {
+  memoryResearchEnabled?: { get(): boolean }
+  memoryResearchOnStart?: { get(): boolean }
+  memoryResearchModelRoute?: { get(): OptimizerModel }
+  memoryProjectRegistrationPolicy?: { get(): MemoryProjectRegistrationPolicy }
+}
+
+export function installMemory(ctx: Context, config: MemoryHostConfig = {}): () => void {
+  const researchModel = () => config.memoryResearchEnabled?.get() === true
+    ? optimizerModelOf(config.memoryResearchModelRoute?.get()) : undefined
   const service = new MemoryService(ctx)
   const workHistoryCompressor = new WorkHistoryCompressor(ctx, service)
   const stopGuidance = ctx.systemPrompt.section({
@@ -27,8 +32,8 @@ export function installMemory(
   const stopManagementRoute = registerMemoryManagementRoute(ctx, service)
   const stopWorkHistoryGuidance = installWorkHistoryGuidance(ctx)
   const stopMemoryReminder = installMemoryReminder(ctx)
-  const stopMemoryOverview = installMemoryOverview(ctx, service)
-  const stopRegistration = registerMemoryProjectRegistration(ctx, service, registrationPolicy)
+  const stopMemoryOverview = installMemoryOverview(ctx, service, () => config.memoryResearchOnStart?.get() === true ? researchModel() : undefined)
+  const stopRegistration = registerMemoryProjectRegistration(ctx, service, () => config.memoryProjectRegistrationPolicy?.get())
   return () => {
     workHistoryCompressor.dispose()
     stopRegistration()

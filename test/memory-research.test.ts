@@ -33,7 +33,8 @@ async function setup(output = JSON.stringify(review), finish = 'stop', frozenClo
   const store = service.getStore(seed.projectKey)
   store.clear()
   const controller = new AbortController()
-  const run = (history = false, route?: OptimizerModel) => researchMemory(ctx, service, agent, '取消调拨时库存怎么处理？', history, controller.signal, route)
+  const run = (includeHistory = false, model: OptimizerModel = { provider: 'review', model: 'reader' }) =>
+    researchMemory(ctx, service, agent, '取消调拨时库存怎么处理？', { includeHistory, signal: controller.signal, model })
   const fact = (content: string) => store.write({ kind: 'fact', title: content, content })
   return { agent, service, store, fact, stream, isModelInCatalog, resolveModelInfo, run, during, controller, other }
 }
@@ -51,7 +52,7 @@ describe('project memory research', () => {
     expect(result).toMatchObject({ mode: 'research', ...review, sources: [{ id: b.id, ref: 1, revision: 2 }, { id: a.id, ref: 2, revision: 2 }] })
     expect(h.stream).toHaveBeenCalledTimes(1)
     const request = h.stream.mock.calls[0]![0] as { messages: { content: { text: string }[] }[] }
-    expect(request).toMatchObject({ provider: 'p', model: 'm', reasoningEffort: 'high', purpose: 'memory-research', tools: [] })
+    expect(request).toMatchObject({ provider: 'review', model: 'reader', purpose: 'memory-research', tools: [] })
     expect(request.messages).toHaveLength(1)
     expect(JSON.stringify(request)).not.toMatch(/其他项目|private-session|private-conversation|旧版流程|上周移除/)
     for (const [source, peer] of [[a, b], [b, a]] as const) {
@@ -81,8 +82,8 @@ describe('project memory research', () => {
     expect(await h.run(false, pinned)).toMatchObject({ mode: 'research' })
     expect(h.resolveModelInfo).toHaveBeenCalledWith('review', 'm', expect.any(AbortSignal))
     expect(h.stream.mock.calls[1]![0]).toMatchObject(pinned)
-    await h.run(false, { provider: '', model: '' })
-    expect(h.stream.mock.calls[2]![0]).toMatchObject({ provider: 'p', model: 'm', reasoningEffort: 'high' })
+    expect(await h.run(false, { provider: '', model: '' })).toMatchObject({ mode: 'local' })
+    expect(h.stream).toHaveBeenCalledTimes(2)
   })
 
   it('keeps unavailable, incomplete and stale selections local instead of trying the session provider', async () => {
@@ -91,7 +92,7 @@ describe('project memory research', () => {
     const route = { provider: 'review', model: 'm' }
     h.isModelInCatalog.mockResolvedValueOnce(false)
     for (const selection of [route, { ...route, model: '' }, { ...route, reasoningEffort: 'retired' }]) {
-      expect(await h.run(false, selection)).toMatchObject({ mode: 'local', sources: [{ id: fact.id }] })
+      expect(await h.run(false, selection)).toMatchObject({ mode: 'local' })
     }
     expect(h.stream).not.toHaveBeenCalled()
     h.stream.mockImplementationOnce(async function* () { throw new Error('provider unavailable') })

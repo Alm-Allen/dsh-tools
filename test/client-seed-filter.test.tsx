@@ -88,6 +88,23 @@ describe('seed model filter page', () => {
     }
   })
 
+  it('深度检索和新会话自动检索分别默认关闭，独立写入表单', () => {
+    for (const [field, label] of [['memoryResearchEnabled', zh.researchEnabledLabel], ['memoryResearchOnStart', zh.researchOnStartLabel]] as const) {
+      for (const enabled of [undefined, true]) {
+        vi.mocked(Switch).mockClear()
+        const configForm = {
+          getSnapshot: () => ({ status: 'ready' as const, writable: true, value: { [field]: enabled } }),
+          subscribe: () => () => {}, set: vi.fn().mockResolvedValue(true), unset: vi.fn(),
+        }
+        renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
+        const toggle = vi.mocked(Switch).mock.calls.find(([props]) => props.label === label)![0]
+        expect(toggle.checked).toBe(enabled ?? false)
+        toggle.onChange!(!toggle.checked)
+        expect(configForm.set).toHaveBeenCalledWith(field, !toggle.checked)
+      }
+    }
+  })
+
   it('自动压缩默认关闭，读取已保存的开关并通过工具箱表单写回', () => {
     const set = vi.fn().mockResolvedValue(true)
     for (const autoCompaction of [undefined, true]) {

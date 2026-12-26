@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { installMemory } from '../src/host/memory/index.ts'
 import { MemoryService } from '../src/host/memory/service.ts'
 import {
   formatMemoryOverview,
@@ -26,29 +27,42 @@ async function tempDir(label: string): Promise<string> {
   return dir
 }
 
-type AgentCreatedHandler = (payload: { agent: unknown }) => unknown | Promise<unknown>
+const route = { provider: 'review', model: 'reader' }
+const user = { source: { kind: 'user' }, content: [{ type: 'text', text: '界面用什么框架？' }] }
+const runtime = { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: '宿主提醒' }] }
+interface StepDecision {
+  kind: 'enter' | 'reject'
+  messages: typeof user[]
+  startsRequestSeries?: boolean
+}
+type PreStepHandler = (payload: { agent: unknown; turn: number; step: number; signal: AbortSignal }, next: () => Promise<StepDecision>) => Promise<StepDecision>
 
 function createHarness() {
-  let created: AgentCreatedHandler | undefined
+  let preStep: PreStepHandler | undefined
   const warnings: unknown[][] = []
+  const stream = vi.fn(async function* (_request: unknown) {
+    yield { type: 'text-delta', index: 0, text: JSON.stringify({ findings: [{ text: '前端框架是 React', refs: [1] }], conflicts: [] }) }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
   const ctx = {
     get: () => undefined,
-    on: (name: string, callback: unknown) => {
-      if (name === 'agent/created') created = callback as AgentCreatedHandler
-      return () => { if (name === 'agent/created') created = undefined }
+    llm: { stream, isModelInCatalog: async () => true },
+    systemPrompt: { section: () => () => {} },
+    tools: { register: () => () => {} },
+    webServer: { register: () => () => {} },
+    on: (name: string, callback: unknown, options?: { prepend?: boolean }) => {
+      if (name === 'agent/pre-step' && options?.prepend) preStep = callback as PreStepHandler
+      return () => { if (callback === preStep) preStep = undefined }
     },
     logger: { warn: (...args: unknown[]) => warnings.push(args) },
   } as never
-  return { ctx, get created() { return created }, warnings }
+  const enter = (agent: unknown, decision: StepDecision = { kind: 'enter', messages: [user] }, turn = 1, step = 1, signal = new AbortController().signal) =>
+    preStep!({ agent, turn, step, signal }, async () => decision)
+  return { ctx, enter, stream, warnings }
 }
 
-function agentFor(project: string, injected: unknown[], header: Record<string, unknown> = {}) {
-  return {
-    id: 'session-1',
-    session: { id: 'session-1', header: { cwd: project, ...header }, snapshotEvents: () => [] },
-    options: {},
-    inject: (message: unknown) => { injected.push(message) },
-  }
+function agentFor(project: string, header: Record<string, unknown> = {}) {
+  return { id: 'session-1', session: { id: 'session-1', header: { cwd: project, ...header }, snapshotEvents: () => [] }, options: {} }
 }
 
 describe('session-start memory overview', () => {
@@ -64,23 +78,22 @@ describe('session-start memory overview', () => {
     })).toBe('- "前端"：2 条\n- "work-history"：1 条\n- 无标签：2 条')
   })
 
-  it('injects per-tag counts at session creation, including work history', async () => {
+  it('appends per-tag counts including history without automatically calling a model by default', async () => {
     process.env.DSH_HOME = await tempDir('home')
     const project = await tempDir('project')
     const h = createHarness()
     const service = new MemoryService(h.ctx)
-    const injected: unknown[] = []
-    const agent = agentFor(project, injected)
+    const agent = agentFor(project)
     await service.write(agent, { kind: 'fact', title: '前端约定', content: '使用 React。', tags: ['前端', '共享'] })
     await service.write(agent, { kind: 'fact', title: '前端规范', content: '组件用函数式。', tags: ['前端'] })
     await service.write(agent, { kind: 'note', title: '无标签记录', content: '一条无标签记录。' })
     await service.write(agent, { kind: 'note', title: '工作历史', content: '完成改动。', tags: [WORK_HISTORY_TAG] })
 
     const stop = installMemoryOverview(h.ctx, service)
-    await h.created!({ agent })
-
-    expect(injected).toHaveLength(1)
-    const message = injected[0] as { content: Array<{ text: string }>; source: Record<string, unknown> }
+    const { messages } = await h.enter(agent)
+    expect(h.stream).not.toHaveBeenCalled()
+    expect(messages).toHaveLength(2)
+    const message = messages[1]!
     expect(message.content[0].text.split('\n')[0]).toBe('当前项目（.）：4 条')
     expect(message.content[0].text).toContain('- "前端"：2 条')
     expect(message.content[0].text).toContain('- "共享"：1 条')
@@ -94,22 +107,20 @@ describe('session-start memory overview', () => {
     service.close()
   })
 
-  it('injects a zero-memory overview and skips subagents, advisors, and missing roots without failing creation', async () => {
+  it('keeps the empty overview and skips subagents, advisors and missing roots without failing the step', async () => {
     process.env.DSH_HOME = await tempDir('home-empty')
     const project = await tempDir('project-empty')
     const h = createHarness()
     const service = new MemoryService(h.ctx)
-    const stop = installMemoryOverview(h.ctx, service)
-    const injected: unknown[] = []
-
-    await h.created!({ agent: agentFor(project, injected) })
-    expect(injected).toHaveLength(1)
-    expect((injected[0] as { content: Array<{ text: string }> }).content[0].text).toBe('当前项目（.）：0 条')
-
-    await h.created!({ agent: agentFor(project, injected, { origin: 'subagent' }) })
-    await h.created!({ agent: agentFor(project, injected, { agentPreset: 'dsh-tools-advisor' }) })
-    await expect(h.created!({ agent: agentFor(path.join(project, 'missing'), injected) })).resolves.toBeUndefined()
-    expect(injected).toHaveLength(1)
+    const stop = installMemoryOverview(h.ctx, service, () => route)
+    const { messages } = await h.enter(agentFor(project))
+    expect(messages).toHaveLength(2)
+    expect(messages[1]!.content[0]!.text).toBe('当前项目（.）：0 条')
+    for (const header of [{ origin: 'subagent' }, { delegationDepth: 1 }, { agentPreset: 'dsh-tools-advisor' }]) {
+      expect((await h.enter(agentFor(project, header))).messages).toEqual([user])
+    }
+    expect((await h.enter(agentFor(path.join(project, 'missing')))).messages).toEqual([user])
+    expect(h.stream).not.toHaveBeenCalled()
     expect(h.warnings).toHaveLength(1)
     stop()
     service.close()
@@ -121,18 +132,15 @@ describe('session-start memory overview', () => {
     const h = createHarness()
     const service = new MemoryService(h.ctx)
     const stop = installMemoryOverview(h.ctx, service)
-    const injected: unknown[] = []
-    const agent = agentFor(project, injected)
-    await h.created!({ agent })
-    expect((injected[0] as { content: Array<{ text: string }> }).content[0].text).toBe('当前项目（.）：0 条')
+    const agent = agentFor(project)
+    expect((await h.enter(agent)).messages[1]!.content[0]!.text).toBe('当前项目（.）：0 条')
     await expect(fs.stat(path.join(project, '.dsh', 'memory-id'))).rejects.toMatchObject({ code: 'ENOENT' })
 
     await service.write(agent, { kind: 'fact', title: '根记录', content: '根正文秘密' })
     await fs.mkdir(path.join(project, 'docs'))
     await service.registerProjects(agent, ['docs'])
     await service.write(agent, { kind: 'fact', title: '子记录', content: '子正文秘密' }, 'docs')
-    await h.created!({ agent })
-    const text = (injected[1] as { content: Array<{ text: string }> }).content[0].text
+    const text = (await h.enter(agentFor(project))).messages[1]!.content[0]!.text
     expect(text).toContain('当前项目（.）：1 条')
     expect(text).toContain('可访问的子项目：')
     expect(text).toContain('- "docs"：1 条')
@@ -149,17 +157,102 @@ describe('session-start memory overview', () => {
     const h = createHarness()
     const service = new MemoryService(h.ctx)
     const stop = installMemoryOverview(h.ctx, service)
-    const injected: unknown[] = []
-    const agent = agentFor(project, injected)
+    const agent = agentFor(project)
     const child = path.join(project, 'docs')
     await fs.mkdir(child)
-    await service.write(agentFor(child, []), { kind: 'fact', title: '子', content: '子正文' })
-    await h.created!({ agent })
-    const text = (injected[0] as { content: Array<{ text: string }> }).content[0].text
+    await service.write(agentFor(child), { kind: 'fact', title: '子', content: '子正文' })
+    const text = (await h.enter(agent)).messages[1]!.content[0]!.text
     expect(text).toContain('当前项目（.）：0 条')
     expect(text).toContain('- "docs"：1 条')
     expect(text).not.toContain('子正文')
     await expect(fs.stat(path.join(project, '.dsh', 'memory-id'))).rejects.toMatchObject({ code: 'ENOENT' })
+    stop()
+    service.close()
+  })
+
+  it('appends one combined notice after host context, using only the first direct text and current knowledge', async () => {
+    process.env.DSH_HOME = await tempDir('home-injection')
+    const project = await tempDir('project-injection')
+    const h = createHarness()
+    const service = new MemoryService(h.ctx)
+    const agent = agentFor(project)
+    const fact = await service.write(agent, { kind: 'fact', title: 'UI', content: '使用 React。', tags: ['前端'] })
+    await service.write(agent, { kind: 'note', title: '历史', content: '历史秘密', tags: [WORK_HISTORY_TAG] })
+    await fs.mkdir(path.join(project, 'docs'))
+    await service.registerProjects(agent, ['docs'])
+    await service.write(agent, { kind: 'note', title: '子', content: '子项目秘密' }, 'docs')
+    service.close()
+    const enabled = vi.fn(() => false)
+    const startup = vi.fn(() => false)
+    const selected = vi.fn(() => route)
+    const stop = installMemory(h.ctx, {
+      memoryResearchEnabled: { get: enabled }, memoryResearchOnStart: { get: startup }, memoryResearchModelRoute: { get: selected },
+    })
+    const prompt = { ...user, content: [...user.content, { type: 'image', text: '附件秘密' }, { type: 'text', text: ' 为什么？ ' }] }
+    const followup = { ...user, content: [{ type: 'text', text: '第二条用户消息' }] }
+    const decision: StepDecision = { kind: 'enter', messages: [runtime, prompt, followup, runtime], startsRequestSeries: true }
+    startup.mockReturnValue(true)
+    await h.enter(agent, decision)
+    enabled.mockReturnValue(true)
+    startup.mockReturnValueOnce(false)
+    await h.enter(agent, decision)
+    selected.mockReturnValueOnce({ provider: '', model: '' })
+    await h.enter(agent, decision)
+    expect(h.stream).not.toHaveBeenCalled()
+    const result = await h.enter(agent, decision)
+    expect(result.startsRequestSeries).toBe(true)
+    expect(result.messages.slice(0, -1)).toEqual(decision.messages)
+    const overview = result.messages.at(-1)!
+    expect(overview.source.kind).toBe(MEMORY_OVERVIEW_SOURCE_KIND)
+    const text = overview.content[0]!.text
+    expect(text).toContain('- "前端"：1 条')
+    expect(text).toContain('前端框架是 React" [1]')
+    expect(text).toContain(`[1] fact · active · id=${fact.id} · revision=1`)
+    expect(h.stream).toHaveBeenCalledTimes(1)
+    const request = h.stream.mock.calls[0]![0] as { messages: { content: { text: string }[] }[] }
+    expect(request).toMatchObject({ ...route, purpose: 'memory-research', tools: [] })
+    expect(JSON.parse(request.messages[0]!.content[0]!.text).query).toBe('界面用什么框架？\n为什么？')
+    expect(JSON.stringify(request)).not.toMatch(/宿主提醒|第二条用户消息|附件秘密|子项目秘密|历史秘密|session-1/)
+    expect(await h.enter(agent, result)).toBe(result)
+    expect(await h.enter(agent, decision, 1, 2)).toBe(decision)
+    expect(await h.enter(agent, decision, 2, 1)).toBe(decision)
+    expect(h.stream).toHaveBeenCalledTimes(1)
+    stop()
+  })
+
+  it('does not wake an empty turn or research runtime messages, non-text input or rejected steps', async () => {
+    process.env.DSH_HOME = await tempDir('home-no-input')
+    const h = createHarness()
+    const service = new MemoryService(h.ctx)
+    const agent = agentFor(await tempDir('project-no-input'))
+    await service.write(agent, { kind: 'note', title: 'UI', content: 'React' })
+    const stop = installMemoryOverview(h.ctx, service, () => route)
+    expect((await h.enter(agent, { kind: 'enter', messages: [] })).messages).toEqual([])
+    const rejected: StepDecision = { kind: 'reject', messages: [user] }
+    expect(await h.enter(agent, rejected)).toBe(rejected)
+    await h.enter(agent, { kind: 'enter', messages: [runtime] })
+    await h.enter(agent, { kind: 'enter', messages: [{ ...user, content: [{ type: 'image', text: '附件' }] }] })
+    expect(h.stream).not.toHaveBeenCalled()
+    stop()
+    service.close()
+  })
+
+  it('keeps counts on provider failure and drops pending research when the turn is cancelled', async () => {
+    process.env.DSH_HOME = await tempDir('home-failure')
+    const h = createHarness()
+    const service = new MemoryService(h.ctx)
+    const agent = agentFor(await tempDir('project-failure'))
+    await service.write(agent, { kind: 'note', title: 'UI', content: 'React' })
+    const stop = installMemoryOverview(h.ctx, service, () => route)
+    h.stream.mockImplementationOnce(async function* () { throw new Error('private upstream text') })
+    expect((await h.enter(agent)).messages[1]!.content[0]!.text).toBe('当前项目（.）：1 条\n- 无标签：1 条')
+    const controller = new AbortController()
+    h.stream.mockImplementationOnce(async function* () {
+      controller.abort()
+      await new Promise(() => {})
+    })
+    expect((await h.enter(agent, undefined, 1, 1, controller.signal)).messages).toEqual([user])
+    expect(h.warnings).toEqual([])
     stop()
     service.close()
   })
@@ -169,7 +262,7 @@ describe('session-start memory overview', () => {
     const project = await tempDir('project-count')
     const h = createHarness()
     const service = new MemoryService(h.ctx)
-    const agent = agentFor(project, [])
+    const agent = agentFor(project)
     const first = await service.write(agent, { kind: 'fact', title: '一', content: '内容。', tags: ['alpha', 'beta'] })
     await service.write(agent, { kind: 'fact', title: '二', content: '内容。', tags: ['alpha'] })
     await service.write(agent, { kind: 'fact', title: '三', content: '内容。' })

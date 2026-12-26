@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import {
   Button, Modal, SegmentedControl, SegmentedTabs, Switch, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { MEMORY_RESEARCH_MODEL_FIELD, researchFollowsSession } from '../../shared/memory-contracts.ts'
+import { MEMORY_RESEARCH_MODEL_FIELD } from '../../shared/memory-contracts.ts'
 import { OPTIMIZER_FIELD, OPTIMIZER_PATH, optimizerModelOf, type OptimizerEfforts, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import {
   isExcludedSeedModel, REASONING_SEED_MODELS_PATH,
@@ -203,7 +203,6 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
   const feature = modelField === OPTIMIZER_FIELD ? 'optimizer' : 'research'
   const configured = snapshot?.value?.[modelField]
   const selected = optimizerModelOf(configured)
-  const incomplete = feature === 'research' && !selected && !researchFollowsSession(configured)
   const provider = groups.find(group => group.id === selected?.provider)
   const model = provider?.models.find(row => row.id === selected?.model)
   const label = selected ? `${provider?.name ?? selected.provider} / ${model?.name ?? selected.model}` : t(`${feature}Choose`)
@@ -214,7 +213,7 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
 
   let meta: string | undefined
   if (!loading && !loadFailed && !model) {
-    if (selected || incomplete) meta = t(`${feature}Unavailable`)
+    if (selected) meta = t(`${feature}Unavailable`)
     else if (!groups.length) meta = t('filterNoModels')
   }
 
@@ -233,7 +232,7 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
     }
   }
 
-  let selectorLabel = incomplete ? t('optimizerChoose') : label
+  let selectorLabel = label
   if (loading) selectorLabel = t('seedLoading')
   if (saving === 'model') selectorLabel = t('filterSaving')
   return <>
@@ -605,6 +604,10 @@ function SettingsPage({ t, configForm, archivedT, memoryT, memoryPickDirectory }
         <span style={errorStyle} role="alert">{t('filterLoadFailed')}</span>
         <Button variant="outline" size="sm" onClick={() => setReload(n => n + 1)}>{t('filterRetry')}</Button>
       </>}>
+        <ConfigControlRow {...rowProps} field="memoryResearchEnabled" fallback={false}
+          label={t('researchEnabledLabel')} hint={t('researchEnabledHint')} />
+        <ConfigControlRow {...rowProps} field="memoryResearchOnStart" fallback={false}
+          label={t('researchOnStartLabel')} hint={t('researchOnStartHint')} />
         <ModelRouteRows modelField={MEMORY_RESEARCH_MODEL_FIELD} {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
       </SettingsGroup>
       {memoryT !== undefined && <MemoryManager t={memoryT} onSuccess={showSuccess} pickDirectory={memoryPickDirectory} />}

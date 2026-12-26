@@ -16,6 +16,8 @@ interface Volatile<T> { get(): T }
 
 export interface Config {
   promptOptimizer?: Volatile<OptimizerModel>
+  memoryResearchEnabled?: Volatile<boolean>
+  memoryResearchOnStart?: Volatile<boolean>
   memoryResearchModelRoute?: Volatile<OptimizerModel>
   memoryProjectRegistrationPolicy?: Volatile<MemoryProjectRegistrationPolicy>
   reasoningSeed?: Volatile<boolean>
@@ -38,6 +40,8 @@ export interface Config {
 
 export interface ConfigInput {
   promptOptimizer?: OptimizerModel
+  memoryResearchEnabled?: boolean
+  memoryResearchOnStart?: boolean
   memoryResearchModelRoute?: OptimizerModel
   memoryProjectRegistrationPolicy?: MemoryProjectRegistrationPolicy
   reasoningSeed?: boolean
@@ -62,9 +66,13 @@ export const Config: z<ConfigInput, Config> = z.object({
   promptOptimizer: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
     .default({ provider: '', model: '' }).volatile()
     .description('提示词优化专用供应商、模型和思考强度；未选择模型时不调用，未指定强度时使用模型默认值。'),
+  memoryResearchEnabled: z.boolean().default(false).volatile()
+    .description('启用 Deep Research 后，记忆搜索使用指定模型。未指定模型时仍在本地搜索。'),
+  memoryResearchOnStart: z.boolean().default(false).volatile()
+    .description('主会话首轮用用户消息自动检索当前项目记忆，需先启用 Deep Research 并选择模型。'),
   memoryResearchModelRoute: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
     .default({ provider: '', model: '' }).volatile()
-    .description('Deep Research 专用供应商、模型和思考强度；默认跟随当前会话。指定模型不可用时只返回本地候选。'),
+    .description('Deep Research 专用供应商、模型和思考强度；不跟随当前会话。指定模型不可用时退回本地搜索。'),
   memoryProjectRegistrationPolicy: z.union([z.const('ask'), z.const('auto'), z.const('disabled')]).default('ask').volatile()
     .description('AI 登记子项目时，默认在铃铛中询问（ask）。也可自动登记（auto）或禁止新增（disabled），不影响已有项目。'),
   reasoningSeed: z.boolean().default(false).volatile()
@@ -119,7 +127,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => registerReasoningSeedRoutes(ctx, seedSessions, seedDefault), 'dsh-tools: reasoning seed routes')
   ctx.effect(() => registerReasoningSeedModelRoutes(ctx, seedSessions, ctx.llm), 'dsh-tools: reasoning seed model routes')
   ctx.effect(() => installAdvisor(ctx, config), 'dsh-tools: advisor')
-  ctx.effect(() => installMemory(ctx, () => config.memoryResearchModelRoute?.get(), () => config.memoryProjectRegistrationPolicy?.get()), 'dsh-tools: project memory')
+  ctx.effect(() => installMemory(ctx, config), 'dsh-tools: project memory')
   ctx.effect(() => registerPromptOptimizer(ctx, () => config.promptOptimizer?.get()), 'dsh-tools: prompt optimizer')
   ctx.effect(() => registerArchivedSessionsRoutes(ctx), 'dsh-tools: archived sessions routes')
   ctx.inject(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], (scope) => {
