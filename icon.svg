@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="DSH tools"><rect width="64" height="64" rx="14" fill="#1f6f5c"/><path d="M18 22h28M18 32h18M18 42h24" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="46" cy="32" r="5" fill="#8fe3c2"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <path d="M10.8 23L6.9 9.1C6.4 7.4 7.2 6.6 8.6 7.6C14.3 11.8 16 15 16.3 21.8Z" fill="#FFBA42"/>
+  <path d="M10.2 21.3L23.8 7.7C25 6.5 26.1 6.4 25.9 8.4C25.4 14.5 23.1 17.4 17.5 22.1Z" fill="#FF874D"/>
+  <rect x="6.2" y="19.4" width="23.6" height="8.8" rx="4.4" fill="#E95536"/>
+  <circle cx="10.8" cy="23.8" r="1.55" fill="#FFF2D5"/>
+  <path d="M21 23.8H25" stroke="#FFF2D5" stroke-width="2" stroke-linecap="round"/>
+</svg>
