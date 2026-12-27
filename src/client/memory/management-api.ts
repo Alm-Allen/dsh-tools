@@ -34,6 +34,7 @@ export function buildMemoryManagementUrl(query: MemoryManagementQueryDto): strin
   if (query.kind !== undefined) search.set('kind', query.kind)
   if (query.tag !== undefined && query.tag !== '') search.set('tag', query.tag)
   if (query.limit !== undefined) search.set('limit', String(query.limit))
+  if (query.offset !== undefined && query.offset > 0) search.set('offset', String(query.offset))
   return `${MEMORY_MANAGEMENT_PATH}?${search.toString()}`
 }
 

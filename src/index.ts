@@ -10,17 +10,15 @@ import { registerReasoningSeedModelRoutes, registerReasoningSeedRoutes } from '.
 import { registerArchivedSessionsRoutes } from './host/archived-sessions.ts'
 import { installGitBashTakeover } from './host/git-bash-takeover.ts'
 import { installMemory } from './host/memory/index.ts'
-import type { MemoryProjectRegistrationPolicy } from './shared/memory-registration.ts'
 
 interface Volatile<T> { get(): T }
 
 export interface Config {
   promptOptimizer?: Volatile<OptimizerModel>
   memoryRuntimeContextEnabled?: Volatile<boolean>
-  memoryResearchEnabled?: Volatile<boolean>
   memoryResearchOnStart?: Volatile<boolean>
+  memoryModelRoute?: Volatile<OptimizerModel>
   memoryResearchModelRoute?: Volatile<OptimizerModel>
-  memoryProjectRegistrationPolicy?: Volatile<MemoryProjectRegistrationPolicy>
   memoryMaintenanceEnabled?: Volatile<boolean>
   memoryMaintenanceModelRoute?: Volatile<OptimizerModel>
   reasoningSeed?: Volatile<boolean>
@@ -44,10 +42,9 @@ export interface Config {
 export interface ConfigInput {
   promptOptimizer?: OptimizerModel
   memoryRuntimeContextEnabled?: boolean
-  memoryResearchEnabled?: boolean
   memoryResearchOnStart?: boolean
+  memoryModelRoute?: OptimizerModel
   memoryResearchModelRoute?: OptimizerModel
-  memoryProjectRegistrationPolicy?: MemoryProjectRegistrationPolicy
   memoryMaintenanceEnabled?: boolean
   memoryMaintenanceModelRoute?: OptimizerModel
   reasoningSeed?: boolean
@@ -74,20 +71,19 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('提示词优化专用供应商、模型和思考强度；未选择模型时不调用，未指定强度时使用模型默认值。'),
   memoryRuntimeContextEnabled: z.boolean().default(true).volatile()
     .description('启用每 50 步的项目记忆回顾和每 30 步的工作历史提醒。关闭只停止这两类周期提示，不影响系统指引、首轮概览或新会话自动检索。默认开启。'),
-  memoryResearchEnabled: z.boolean().default(false).volatile()
-    .description('启用 Deep Research 后，记忆搜索使用指定模型。未指定模型时仍在本地搜索。'),
-  memoryResearchOnStart: z.boolean().default(false).volatile()
-    .description('主会话首轮用用户消息自动检索当前项目记忆，需先启用 Deep Research 并选择模型。'),
+  memoryResearchOnStart: z.boolean().default(true).volatile()
+    .description('主会话首轮用用户消息自动检索当前项目记忆；使用记忆模型，未配置时跟随当前会话模型。默认开启。'),
+  memoryModelRoute: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
+    .default({ provider: '', model: '' }).volatile()
+    .description('Deep Research、项目记忆自主维护、子目录发现和工作历史压缩共用的供应商、模型和思考强度。未选择时，会话内检索跟随当前会话模型，后台任务使用默认模型。'),
   memoryResearchModelRoute: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
     .default({ provider: '', model: '' }).volatile()
-    .description('Deep Research 专用供应商、模型和思考强度；不跟随当前会话。指定模型不可用时退回本地搜索。'),
-  memoryProjectRegistrationPolicy: z.union([z.const('ask'), z.const('auto'), z.const('disabled')]).default('ask').volatile()
-    .description('AI 登记子项目时，默认在铃铛中询问（ask）。也可自动登记（auto）或禁止新增（disabled），不影响已有项目。'),
-  memoryMaintenanceEnabled: z.boolean().default(false).volatile()
-    .description('启用项目记忆自主维护：后台判断直接子目录是否为独立项目，并安排记忆维护。默认关闭。'),
+    .description('旧版 Deep Research 模型字段；仅作读取兼容，请使用 memoryModelRoute。'),
+  memoryMaintenanceEnabled: z.boolean().default(true).volatile()
+    .description('启用项目记忆自主维护：后台判断直接子目录是否为独立项目，并安排记忆维护。默认开启。'),
   memoryMaintenanceModelRoute: z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string() })
     .default({ provider: '', model: '' }).volatile()
-    .description('项目记忆自主维护专用供应商、模型和思考强度；不跟随当前会话，未选择时不调用模型。'),
+    .description('旧版项目记忆自主维护模型字段；仅作读取兼容，请使用 memoryModelRoute。'),
   reasoningSeed: z.boolean().default(false).volatile()
     .description('新 Session 默认开启精简思考；每个 Session 可在模型菜单覆盖。默认关闭。'),
   autoCompaction: z.boolean().default(false).volatile()

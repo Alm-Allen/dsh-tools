@@ -79,7 +79,7 @@ describe('project-scoped memory tools', () => {
   })
 
   it('routes explicit project paths across read, update, delete, search, vector and work history tools', async () => {
-    const h = await setup()
+    const h = await setup(true)
     const rootRecord = await h.call('memory_write', { sentence: 'root alpha', reason: 'root evidence', kind: 'fact' }) as { memory: { id: string } }
     await fs.mkdir(path.join(h.root, 'docs'))
     await h.service.registerProjects(h.agent, ['docs'])
@@ -104,7 +104,7 @@ describe('project-scoped memory tools', () => {
   })
 
   it('limits subtree scopes to the current project and its physical direct children only', async () => {
-    const h = await setup()
+    const h = await setup(true)
     const rootRecord = await h.call('memory_write', { sentence: 'root apple', reason: 'root evidence', kind: 'fact' }) as { memory: { id: string } }
     for (const name of ['docs', 'docs/nested', 'docs-other']) await fs.mkdir(path.join(h.root, ...name.split('/')), { recursive: true })
     await h.service.registerProjects(h.agent, ['docs', 'docs-other'])
@@ -210,13 +210,12 @@ describe('project-scoped memory tools', () => {
     })
     expect(JSON.stringify(h.stream.mock.calls[0])).not.toContain('root apple')
     const tree = await h.call('memory_search', { query: 'fruit', scope: 'subtree', limit: 1 })
-    expect(tree).toMatchObject({ hits: [{ project: '.' }], reviews: [{ project: '.' }, { project: 'docs', partial: true, findings: [] }] })
-    expect(h.stream).toHaveBeenCalledTimes(3)
+    expect(tree).toMatchObject({ hits: [{ project: '.' }], reviews: [{ project: '.', partial: false, findings: [{ text: '相关结论', refs: [1] }] }] })
+    expect(h.stream).toHaveBeenCalledTimes(2)
     expect(JSON.stringify(h.stream.mock.calls[1])).not.toContain('docs apple')
-    expect(JSON.stringify(h.stream.mock.calls[2])).not.toContain('root apple')
   })
 
-  it('filters candidates before sending, searches history explicitly and falls back to local hits on failure', async () => {
+  it('filters candidates before sending, searches history explicitly and does not fall back to local hits', async () => {
     const h = await setup(true)
     await h.call('memory_write', { kind: 'fact', tags: ['api'], sentence: 'alpha included', reason: 'checked' })
     await h.call('memory_write', { kind: 'fact', tags: ['db'], sentence: 'alpha excluded tag', reason: 'checked' })
@@ -232,7 +231,7 @@ describe('project-scoped memory tools', () => {
     expect(JSON.stringify(h.stream.mock.calls[2])).toContain('alpha history')
     expect(JSON.stringify(h.stream.mock.calls[2])).toContain('alpha included')
     h.stream.mockImplementationOnce(async function* () { throw new Error('unavailable') })
-    expect(await h.call('memory_search', filters)).toMatchObject({ hits: [{ content: 'alpha included', project: '.' }], reviews: [{ mode: 'local' }] })
+    expect(await h.call('memory_search', filters)).toMatchObject({ hits: [], reviews: [{ mode: 'unavailable' }] })
   })
 
   it('adds project guidance and the new tool names to prompts and the tool row registry', async () => {

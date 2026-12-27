@@ -1,5 +1,20 @@
 # 更新记录
 
+## 未发布
+
+### 项目记忆
+
+- `memory_search` 始终使用 Deep Research，不再回退本地全文搜索；`memory_vector_search` 保留本地字面检索。
+- 新增统一记忆模型 `memoryModelRoute`，Deep Research、自主维护、子目录发现和工作历史压缩共用；未配置时会话内跟随当前会话模型，后台任务使用默认模型。旧 `memoryResearchModelRoute`、`memoryMaintenanceModelRoute` 仅作读取兼容，`memoryResearchEnabled` 已移除。
+- `memoryMaintenanceEnabled` 默认开启。
+- `memoryResearchOnStart` 默认开启；设置页把记忆模型、新会话自动检索、自主维护和周期性记忆提示合并为一张“记忆设置”卡片，移除 Deep Research 独立分组。
+- 项目记忆管理页去掉搜索模式提示语，把搜索区与记忆列表合并为一张卡片并用分割线区分，记忆列表每页默认 10 条。
+- 移除 `memoryProjectRegistrationPolicy` 配置和设置页“AI 登记子项目”档位；`memory_register_projects` 新增 `askUser` 参数，由 AI 决定是否在铃铛询问用户确认，后台发现按模型把握度决定直接登记或询问。
+
+### 已归档会话
+
+- 修复已加载归档会话删除时只查找 Agent scope 父 fiber 的生命周期 effect、找不到 session-controller 持有的 owner fiber 而无法关闭的问题。
+
 ## 0.8.1
 
 ### 插件图标

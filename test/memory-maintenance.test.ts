@@ -32,7 +32,6 @@ async function tempDir(label: string): Promise<string> {
 
 interface SetupOptions {
   output?: string
-  policy?: () => 'ask' | 'auto' | 'disabled' | undefined
   model?: () => { provider: string; model: string; reasoningEffort?: string } | undefined
   enabled?: () => boolean
   inCatalog?: boolean
@@ -47,6 +46,7 @@ function successfulResponse(text: string) {
 }
 
 const classification = JSON.stringify({ verdict: 'independent', confidence: 'high', reason: '独立目录' })
+const lowConfidenceClassification = JSON.stringify({ verdict: 'independent', confidence: 'low', reason: '独立目录' })
 
 async function setup(options: SetupOptions = {}) {
   const home = await tempDir('home')
@@ -78,7 +78,6 @@ async function setup(options: SetupOptions = {}) {
   const worker = new MemoryMaintenanceWorker(ctx, service, {
     enabled: options.enabled ?? (() => true),
     model: options.model ?? (() => ({ provider: 'maintenance-provider', model: 'maintenance-model' })),
-    policy: options.policy ?? (() => 'ask'),
     timeoutMs: 5_000,
     leaseMs: 10_000,
     now: () => clock.now,
@@ -118,12 +117,12 @@ describe('parseMemoryMaintenanceClassification', () => {
 
 describe('MemoryMaintenanceWorker restart, scheduler and lifecycle', () => {
   it('keeps another live instance lease and waits for its expiry', async () => {
-    const h = await setup({ policy: () => 'ask' })
+    const h = await setup({ output: lowConfidenceClassification })
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
     h.stream.mockImplementationOnce(async function* () {
       await gate
-      yield { type: 'text-delta', index: 0, text: classification }
+      yield { type: 'text-delta', index: 0, text: lowConfidenceClassification }
       yield { type: 'finish', reason: { kind: 'stop' } }
     })
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
@@ -134,7 +133,7 @@ describe('MemoryMaintenanceWorker restart, scheduler and lifecycle', () => {
     const secondStore = new MemoryMaintenanceStore({ filePath: h.store.filePath, now: () => h.clock.now })
     const second = new MemoryMaintenanceWorker(h.ctx, h.service, {
       enabled: () => true, model: () => ({ provider: 'maintenance-provider', model: 'maintenance-model' }),
-      policy: () => 'ask', timeoutMs: 5_000, leaseMs: 10_000, now: () => h.clock.now, home: () => h.home,
+      timeoutMs: 5_000, leaseMs: 10_000, now: () => h.clock.now, home: () => h.home,
     }, secondStore)
     try {
       second.start()
@@ -186,7 +185,7 @@ describe('MemoryMaintenanceWorker restart, scheduler and lifecycle', () => {
   })
 
   it('does not submit or reopen its store when disposed while a registration snapshot is pending', async () => {
-    const h = await setup({ policy: () => 'auto' })
+    const h = await setup()
     let reached!: () => void
     const reachedPromise = new Promise<void>(resolve => { reached = resolve })
     let release!: () => void
@@ -235,7 +234,7 @@ describe('MemoryMaintenanceWorker restart, scheduler and lifecycle', () => {
   })
 
   it('does not lose a wake or a second drain while a task is already in flight', async () => {
-    const h = await setup({ policy: () => 'auto' })
+    const h = await setup()
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
     h.stream.mockImplementationOnce(async function* () {
@@ -337,7 +336,7 @@ describe('MemoryMaintenanceWorker restart, scheduler and lifecycle', () => {
 
 describe('MemoryMaintenanceWorker stale candidate replacement', () => {
   it('cancels the old task and open question when a same-name directory is replaced', async () => {
-    const h = await setup({ policy: () => 'ask' })
+    const h = await setup({ output: lowConfidenceClassification })
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await h.worker.drain()
     const oldTask = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
@@ -367,7 +366,7 @@ describe('MemoryMaintenanceWorker stale candidate replacement', () => {
   })
 
   it('rejects an answered candidate after a same-name directory replacement without another signal', async () => {
-    const h = await setup({ policy: () => 'ask' })
+    const h = await setup({ output: lowConfidenceClassification })
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await h.worker.drain()
     const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
@@ -386,7 +385,7 @@ describe('MemoryMaintenanceWorker stale candidate replacement', () => {
   })
 
   it('rejects auto registration when the candidate changes while the model request is running', async () => {
-    const h = await setup({ policy: () => 'auto' })
+    const h = await setup()
     h.stream.mockImplementationOnce(async function* () {
       await fs.rm(path.join(h.root, 'docs'), { recursive: true, force: true })
       await fs.mkdir(path.join(h.root, 'docs'), { recursive: true })
@@ -402,7 +401,7 @@ describe('MemoryMaintenanceWorker stale candidate replacement', () => {
   })
 
   it('does not ask again for an already registered directory after its contents change', async () => {
-    const h = await setup({ policy: () => 'auto' })
+    const h = await setup()
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await h.worker.drain()
     expect(h.stream).toHaveBeenCalledTimes(1)
@@ -416,7 +415,7 @@ describe('MemoryMaintenanceWorker stale candidate replacement', () => {
   })
 
   it('rejects an answered candidate when the parent root identity is missing', async () => {
-    const h = await setup({ policy: () => 'ask' })
+    const h = await setup({ output: lowConfidenceClassification })
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await h.worker.drain()
     const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
@@ -430,37 +429,6 @@ describe('MemoryMaintenanceWorker stale candidate replacement', () => {
     await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).rejects.toThrow()
   })
 
-  it('rechecks the registration policy after a pending registration snapshot', async () => {
-    let policy: 'ask' | 'disabled' = 'ask'
-    const h = await setup({ policy: () => policy })
-    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
-    await h.worker.drain()
-    const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
-    const question = h.store.listQuestions({ taskId: task.id })[0]!
-    await h.store.answerQuestion(question.id, question.revision, { choice: 'register' })
-    let reached!: () => void
-    const reachedPromise = new Promise<void>(resolve => { reached = resolve })
-    let release!: () => void
-    const gate = new Promise<void>(resolve => { release = resolve })
-    const originalSnapshot = h.service.snapshotProjectRegistration.bind(h.service)
-    let blocked = false
-    h.service.snapshotProjectRegistration = async (agentInput, projects) => {
-      if (!blocked) {
-        blocked = true
-        reached()
-        await gate
-      }
-      return originalSnapshot(agentInput, projects)
-    }
-    const running = h.worker.drain()
-    await reachedPromise
-    policy = 'disabled'
-    release()
-    await running
-
-    expect(h.store.get(task.id)).toMatchObject({ state: 'completed', result: { decision: 'policy_changed' } })
-    await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).rejects.toThrow()
-  })
 })
 
 describe('MemoryMaintenanceWorker installation hooks', () => {
@@ -478,7 +446,7 @@ describe('MemoryMaintenanceWorker installation hooks', () => {
     })
     const stop = installMemoryMaintenance(h.ctx, h.service, {
       enabled: () => true, model: () => ({ provider: 'maintenance-provider', model: 'maintenance-model' }),
-      policy: () => 'auto', timeoutMs: 5_000, leaseMs: 10_000, now: () => h.clock.now, home: () => h.home,
+      timeoutMs: 5_000, leaseMs: 10_000, now: () => h.clock.now, home: () => h.home,
     })
     try {
       expect(listeners.get('tools/result')).toHaveLength(1)
@@ -542,7 +510,7 @@ describe('MemoryMaintenanceWorker file touch signals', () => {
 
 describe('MemoryMaintenanceWorker drain', () => {
   it('calls the isolated memory-maintenance model and auto-registers an independent high-confidence candidate', async () => {
-    const h = await setup({ policy: () => 'auto' })
+    const h = await setup()
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await h.worker.drain()
     expect(h.stream).toHaveBeenCalledTimes(1)
@@ -570,8 +538,8 @@ describe('MemoryMaintenanceWorker drain', () => {
     expect((await h.service.findContext(h.agent, 'docs'))?.project).toBe('docs')
   })
 
-  it('waits for a persistent question under the ask policy, then registers after an answer', async () => {
-    const h = await setup({ policy: () => 'ask' })
+  it('低把握的独立候选先留下持久问题，用户回答后登记', async () => {
+    const h = await setup({ output: lowConfidenceClassification })
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await h.worker.drain()
     const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
@@ -594,7 +562,7 @@ describe('MemoryMaintenanceWorker drain', () => {
   })
 
   it('从其他入口登记后不再提示原来的目录问题，查看通知不会提交答案', async () => {
-    const h = await setup()
+    const h = await setup({ output: lowConfidenceClassification })
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await h.worker.drain()
     const [question] = await listMemoryMaintenanceQuestions(h.service, h.store)
@@ -636,19 +604,8 @@ describe('MemoryMaintenanceWorker drain', () => {
     expect(JSON.stringify(h.warn.mock.calls)).not.toContain('SECRET-TOKEN-123')
   })
 
-  it('does not call the model or register when the registration policy is disabled', async () => {
-    const h = await setup({ policy: () => 'disabled' })
-    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
-    await expect(h.worker.drain()).resolves.toBeUndefined()
-    expect(h.stream).not.toHaveBeenCalled()
-    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]).toMatchObject({
-      state: 'completed', result: { decision: 'disabled' },
-    })
-    await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).rejects.toThrow()
-  })
-
   it('does not claim or call the model after dispose', async () => {
-    const h = await setup({ policy: () => 'auto' })
+    const h = await setup()
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
     h.worker.dispose()

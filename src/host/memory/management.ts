@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { isSameOriginMutation } from '../same-origin.ts'
 import { readRequestJsonObject, sendJson } from '../route-http.ts'
 import {
-  MEMORY_KIND_VALUES, MEMORY_MANAGEMENT_PATH,
+  MEMORY_KIND_VALUES, MEMORY_MANAGEMENT_PAGE_SIZE, MEMORY_MANAGEMENT_PATH,
   type MemoryKindDto, type MemoryManagementListDto, type MemoryManagementQueryDto,
   type MemoryProjectSummaryDto, type MemoryRecordDto, type MemorySearchMode,
 } from '../../shared/memory-contracts.ts'
@@ -32,10 +32,17 @@ function readKind(value: unknown): MemoryKindDto | undefined {
 }
 
 function readLimit(value: unknown): number {
-  if (value === undefined || value === null || value === '') return 100
+  if (value === undefined || value === null || value === '') return MEMORY_MANAGEMENT_PAGE_SIZE
   const limit = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(limit)) throw new MemoryManagementError('limit 必须是数字。')
   return Math.max(1, Math.min(500, Math.trunc(limit)))
+}
+
+function readOffset(value: unknown): number {
+  if (value === undefined || value === null || value === '') return 0
+  const offset = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(offset) || offset < 0) throw new MemoryManagementError('offset 必须是非负数字。')
+  return Math.min(1_000_000, Math.trunc(offset))
 }
 
 export function parseMemoryManagementQuery(searchParams: URLSearchParams): MemoryManagementQueryDto {
@@ -47,7 +54,7 @@ export function parseMemoryManagementQuery(searchParams: URLSearchParams): Memor
   if ((rawMode === 'fulltext' || rawMode === 'vector') && query === '') throw new MemoryManagementError('请输入检索词。')
   const kind = readKind(searchParams.get('kind') ?? undefined)
   const tag = (searchParams.get('tag') ?? '').trim() || undefined
-  return { projectKey, mode: rawMode as MemorySearchMode, ...(query === '' ? {} : { query }), ...(kind === undefined ? {} : { kind }), ...(tag === undefined ? {} : { tag }), limit: readLimit(searchParams.get('limit') ?? undefined) }
+  return { projectKey, mode: rawMode as MemorySearchMode, ...(query === '' ? {} : { query }), ...(kind === undefined ? {} : { kind }), ...(tag === undefined ? {} : { tag }), limit: readLimit(searchParams.get('limit') ?? undefined), offset: readOffset(searchParams.get('offset') ?? undefined) }
 }
 
 export function listMemoryProjectSummaries(service: MemoryService): MemoryProjectSummaryDto[] {
@@ -57,12 +64,24 @@ export function listMemoryProjectSummaries(service: MemoryService): MemoryProjec
 export function listManagedMemories(service: MemoryService, query: MemoryManagementQueryDto): MemoryManagementListDto {
   const store = service.getStore(query.projectKey)
   const limit = readLimit(query.limit)
+  const offset = readOffset(query.offset)
+  const filter = { ...(query.kind === undefined ? {} : { kind: query.kind }), ...(query.tag === undefined ? {} : { tag: query.tag }) }
   let records: readonly MemoryRecord[]
-  if (query.mode === 'fulltext') records = store.searchFullText(query.query ?? '', { ...(query.kind === undefined ? {} : { kind: query.kind }), ...(query.tag === undefined ? {} : { tag: query.tag }), limit }).map(hit => hit.record)
-  else if (query.mode === 'vector') records = store.searchVector(query.query ?? '', { ...(query.kind === undefined ? {} : { kind: query.kind }), ...(query.tag === undefined ? {} : { tag: query.tag }), limit }).map(hit => hit.record)
-  else records = store.list({ ...(query.kind === undefined ? {} : { kind: query.kind }), ...(query.tag === undefined ? {} : { tag: query.tag }), limit })
+  let total: number
+  if (query.mode === 'fulltext') {
+    const matched = store.searchFullText(query.query ?? '', { ...filter, limit: 500 })
+    total = matched.length
+    records = matched.slice(offset, offset + limit).map(hit => hit.record)
+  } else if (query.mode === 'vector') {
+    const matched = store.searchVector(query.query ?? '', { ...filter, limit: 500 })
+    total = matched.length
+    records = matched.slice(offset, offset + limit).map(hit => hit.record)
+  } else {
+    records = store.list({ ...filter, limit, offset })
+    total = store.count(filter)
+  }
   const project = service.listProjects().find(item => item.projectKey === query.projectKey)
-  return { projectKey: query.projectKey, rootPath: project?.rootPath ?? null, mode: query.mode ?? 'list', records: records.map(memoryRecordDto), total: store.count() }
+  return { projectKey: query.projectKey, rootPath: project?.rootPath ?? null, mode: query.mode ?? 'list', records: records.map(memoryRecordDto), total }
 }
 
 export function registerMemoryManagementRoute(ctx: Context, service: MemoryService): () => void {

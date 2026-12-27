@@ -10,6 +10,7 @@ export const WORK_HISTORY_WRITING_GUIDELINE = '工作历史只写本轮实际修
 export const WORK_HISTORY_TURN_GUIDELINE = '只在确有项目内容改动时记录工作历史：实际新增或修改了项目内容（如代码、配置、文档）时，才调用 work_history_write 保存一条工作历史；只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次，不要记录。'
 
 export const MEMORY_MANAGEMENT_PATH = `${ROUTE_PREFIX}/memory/management`
+export const MEMORY_MODEL_FIELD = 'memoryModelRoute'
 export const MEMORY_RESEARCH_MODEL_FIELD = 'memoryResearchModelRoute'
 export const MEMORY_MAINTENANCE_MODEL_FIELD = 'memoryMaintenanceModelRoute'
 
@@ -45,6 +46,7 @@ export interface MemoryProjectSummaryDto {
 export interface MemoryManagementProjectsDto { readonly projects: readonly MemoryProjectSummaryDto[] }
 
 export type MemorySearchMode = 'list' | 'fulltext' | 'vector'
+export const MEMORY_MANAGEMENT_PAGE_SIZE = 10
 
 export interface MemoryManagementQueryDto {
   readonly projectKey: string
@@ -53,6 +55,7 @@ export interface MemoryManagementQueryDto {
   readonly kind?: MemoryKindDto
   readonly tag?: string
   readonly limit?: number
+  readonly offset?: number
 }
 
 export interface MemoryManagementListDto {

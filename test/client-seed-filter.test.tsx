@@ -21,6 +21,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 }))
 
 import { matchingGroups, ModelEffortRow, SeedModelFilterSettings, seedModelGroups } from '../src/client/seed/SeedModelFilterSettings.tsx'
+import { memoryModelClearOps, memoryModelWriteOps } from '../src/client/seed/MemoryModelSettings.tsx'
 import { zh } from '../src/client/seed/locales.ts'
 import { OPTIMIZER_FIELD } from '../src/shared/prompt-optimizer.ts'
 
@@ -68,29 +69,39 @@ describe('seed model filter page', () => {
     expect(page.match(/已覆盖/g)).toHaveLength(1)
   })
 
-  it('深度检索单独读取供应商和模型，重置不影响提示词优化', () => {
+  it('记忆模型单独读取供应商和模型，重置不影响提示词优化', () => {
     const promptOptimizer = { provider: 'writer', model: 'shared' }
-    const memoryResearchModelRoute = { provider: 'reader', model: 'shared' }
-    for (const route of [memoryResearchModelRoute, undefined]) {
+    const memoryModelRoute = { provider: 'reader', model: 'shared' }
+    for (const route of [memoryModelRoute, undefined]) {
       vi.mocked(Menu).mockClear()
       const configForm = {
-        getSnapshot: () => ({ status: 'ready' as const, writable: true, user: route ? { memoryResearchModelRoute: route } : {}, value: { promptOptimizer, memoryResearchModelRoute: route } }),
+        getSnapshot: () => ({ status: 'ready' as const, writable: true, user: route ? { memoryModelRoute: route } : {}, value: { promptOptimizer, memoryModelRoute: route } }),
         subscribe: () => () => {}, set: vi.fn(), unset: vi.fn(),
       }
       const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, {
         view: 'page', configForm, t: (key, params) => zh[key].replace('{label}', params?.label ?? ''),
       }))
-      expect(page).toContain(zh.researchLabel)
-      expect(page.includes(zh.configResetLabel.replace('{label}', zh.researchLabel))).toBe(Boolean(route))
+      expect(page).toContain(zh.memoryModelLabel)
+      expect(page.includes(zh.configResetLabel.replace('{label}', zh.memoryModelLabel))).toBe(Boolean(route))
       const selections = vi.mocked(Menu).mock.calls.map(([props]) => props.selectedId)
       expect(selections).toContain(JSON.stringify(['writer', 'shared']))
       expect(selections.includes(JSON.stringify(['reader', 'shared']))).toBe(Boolean(route))
     }
   })
 
-  it('深度检索和新会话自动检索分别默认关闭，独立写入表单', () => {
-    for (const [field, label] of [['memoryResearchEnabled', zh.researchEnabledLabel], ['memoryResearchOnStart', zh.researchOnStartLabel]] as const) {
-      for (const enabled of [undefined, true]) {
+  it('记忆模型保存和重置同时清理旧模型字段', () => {
+    const route = { provider: 'reader', model: 'shared' }
+    expect(memoryModelWriteOps(route)).toEqual([
+      { op: 'unset', path: ['memoryResearchModelRoute'] },
+      { op: 'unset', path: ['memoryMaintenanceModelRoute'] },
+      { op: 'set', path: ['memoryModelRoute'], value: route },
+    ])
+    expect(memoryModelClearOps().map(item => item.path[0])).toEqual(['memoryModelRoute', 'memoryResearchModelRoute', 'memoryMaintenanceModelRoute'])
+  })
+
+  it('新会话自动检索和记忆自主维护默认开启，分别写入表单', () => {
+    for (const [field, label, fallback] of [['memoryResearchOnStart', zh.researchOnStartLabel, true], ['memoryMaintenanceEnabled', zh.maintenanceEnabledLabel, true]] as const) {
+      for (const enabled of [undefined, !fallback]) {
         vi.mocked(Switch).mockClear()
         const configForm = {
           getSnapshot: () => ({ status: 'ready' as const, writable: true, value: { [field]: enabled } }),
@@ -98,7 +109,7 @@ describe('seed model filter page', () => {
         }
         renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
         const toggle = vi.mocked(Switch).mock.calls.find(([props]) => props.label === label)![0]
-        expect(toggle.checked).toBe(enabled ?? false)
+        expect(toggle.checked).toBe(enabled ?? fallback)
         toggle.onChange!(!toggle.checked)
         expect(configForm.set).toHaveBeenCalledWith(field, !toggle.checked)
       }
@@ -151,17 +162,15 @@ describe('seed model filter page', () => {
     expect(configForm.set).toHaveBeenCalledWith('windowNotifications', 'off')
   })
 
-  it('在项目记忆设置中切换子项目登记策略，默认先询问', () => {
+  it('项目记忆设置不再显示子项目登记策略档位', () => {
     const configForm = {
       getSnapshot: () => ({ status: 'ready' as const, writable: true, value: {} }),
       subscribe: () => () => {}, set: vi.fn().mockResolvedValue(true), unset: vi.fn(),
     }
-    renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => zh[key] }))
-    const control = vi.mocked(SegmentedControl).mock.calls.map(call => call[0]).findLast(item => item.label === zh.registrationLabel)!
-    expect(control.value).toBe('ask')
-    expect(control.options.map(option => option.value)).toEqual(['ask', 'auto', 'disabled'])
-    control.onChange('auto')
-    expect(configForm.set).toHaveBeenCalledWith('memoryProjectRegistrationPolicy', 'auto')
+    const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', configForm, t: key => key }))
+    expect(page).not.toContain('memoryProjectRegistrationPolicy')
+    expect(page).not.toContain('registrationLabel')
+    expect(page).not.toContain('groupMemoryProjects')
   })
 
   it('配置只读时说明禁用原因，保留独立的模型范围入口', () => {
@@ -176,7 +185,7 @@ describe('seed model filter page', () => {
     expect(page).toContain(zh.filterExpand)
   })
 
-  it('功能保留插件页开关，深度检索设置只在项目记忆管理区上方显示', () => {
+  it('功能保留插件页开关，所有记忆设置合并到项目记忆面板的一张卡片', () => {
     const t = (key: string) => key
     const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', t, memoryT: t }))
     const tabs = vi.mocked(SegmentedTabs).mock.calls.at(-1)![0].items
@@ -184,10 +193,14 @@ describe('seed model filter page', () => {
     const panels = page.split('role="tabpanel"').slice(1)
     expect(panels).toHaveLength(4)
     expect(panels[0]).toContain('readmeHideLabel')
-    expect(panels[0]).not.toContain('researchLabel')
+    expect(panels[0]).not.toContain('memoryModelLabel')
     expect(panels[3]).not.toContain('readmeHideLabel')
-    expect(panels[3]).toContain('researchLabel')
-    expect(panels[3]!.indexOf('researchLabel')).toBeLessThan(panels[3]!.indexOf('data-memory-manager'))
+    expect(panels[3]).toContain('memoryModelLabel')
+    expect(panels[3]!.match(/groupMemorySettings/g)).toHaveLength(1)
+    expect(panels[3]!.indexOf('memoryModelLabel')).toBeLessThan(panels[3]!.indexOf('researchOnStartLabel'))
+    expect(panels[3]!.indexOf('researchOnStartLabel')).toBeLessThan(panels[3]!.indexOf('maintenanceEnabledLabel'))
+    expect(panels[3]!.indexOf('maintenanceEnabledLabel')).toBeLessThan(panels[3]!.indexOf('runtimeContextLabel'))
+    expect(panels[3]!.indexOf('runtimeContextLabel')).toBeLessThan(panels[3]!.indexOf('data-memory-manager'))
   })
 
   it('renders the filter page loading state and stays out of summary views', () => {
@@ -206,7 +219,10 @@ describe('seed model filter page', () => {
     expect(page).toContain('sectionNotifications')
     expect(page).toContain('sectionMemory')
     expect(page).toContain('groupPage')
-    expect(page).toContain('groupResearch')
+    expect(page).toContain('groupMemorySettings')
+    expect(page).not.toContain('groupResearch')
+    expect(page).not.toContain('groupMaintenance')
+    expect(page).not.toContain('runtimeContextGroup')
     expect(page).toContain('runtimeContextLabel')
     expect(page).toContain('runtimeContextHint')
     expect(page).toContain('groupOptimize')

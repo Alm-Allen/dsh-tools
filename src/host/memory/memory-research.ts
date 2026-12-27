@@ -1,10 +1,9 @@
 import { aborted } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
-import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import { WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
-import { optimizerModelOf, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
-import { requestMemoryModel } from './memory-model.ts'
+import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
+import { requestMemoryModel, resolveMemoryModelRoute } from './memory-model.ts'
 import type { MemoryProjectContext, MemoryService } from './service.ts'
 import type { MemoryListOptions, MemoryRecord, SqliteMemoryStore } from './store.ts'
 
@@ -77,22 +76,9 @@ function source(record: MemoryRecord, project: string) {
   }
 }
 
-async function researchModelRoute(ctx: Context, configured: OptimizerModel, signal: AbortSignal): Promise<LlmCallConfig | undefined> {
-  const route = optimizerModelOf(configured)
-  if (!route) return undefined
-  if (!await ctx.llm.isModelInCatalog(route.provider, route.model)) return undefined
-  signal.throwIfAborted()
-  const { provider, model, reasoningEffort } = route
-  if (reasoningEffort === undefined) return { provider, model }
-  const info = await ctx.llm.resolveModelInfo(provider, model, signal)
-  const effort = info.reasoning?.efforts.find(level => level.id === reasoningEffort)
-  if (!effort) return undefined
-  return { provider, model, reasoningEffort: effort.id }
-}
-
 export async function researchMemory(
   ctx: Context, service: MemoryService, agent: unknown, query: string,
-  options: ResearchFilters & { model: OptimizerModel; signal: AbortSignal; target?: Pick<MemoryProjectContext, 'project' | 'store'> },
+  options: ResearchFilters & { model?: OptimizerModel; signal: AbortSignal; target?: Pick<MemoryProjectContext, 'project' | 'store'> },
 ) {
   const { signal, model } = options
   signal.throwIfAborted()
@@ -105,11 +91,11 @@ export async function researchMemory(
   const question = query.length > 8000 ? query.slice(0, 4000) + '\n…\n' + query.slice(-4000) : query
   const { rows, snapshot, partial } = candidates(store, question, options)
   if (!rows.length) return { mode: 'empty' as const, project: context.project }
-  const fallback = () => ({ mode: 'local' as const, project: context.project })
+  const fallback = () => ({ mode: 'unavailable' as const, project: context.project })
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
   const request = async () => {
     requestSignal.throwIfAborted()
-    const route = await researchModelRoute(ctx, model, requestSignal)
+    const route = await resolveMemoryModelRoute(ctx, { ...(model === undefined ? {} : { configured: model }), caller: agent, signal: requestSignal })
     requestSignal.throwIfAborted()
     if (!route || (await service.findContext(agent, project))?.store !== store) return undefined
     const output = await requestMemoryModel(ctx, route, {

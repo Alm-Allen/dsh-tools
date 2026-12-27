@@ -3,12 +3,13 @@ import {
   Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconEditOutlineRegular, IconSearchOutlineRegular, IconTrashOutlineRegular, Input, Menu, Modal, SegmentedControl, Tag, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
+  MEMORY_MANAGEMENT_PAGE_SIZE,
   WORK_HISTORY_TAG,
   type MemoryKindDto, type MemoryManagementListDto, type MemoryManagementMutation, type MemoryRecordDto, type MemoryProjectSummaryDto, type MemorySearchMode,
 } from '../../shared/memory-contracts.ts'
 import { loadMemoryManagement, loadMemoryProjects, mutateMemory } from './management-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
-import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, splitMemoryTags } from './view-model.ts'
+import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, memoryPageCount, memoryPageOffset, splitMemoryTags } from './view-model.ts'
 import { MemoryTransferPanel } from './MemoryTransferPanel.tsx'
 
 type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => string
@@ -48,6 +49,8 @@ const groupHeadStyle: CSSProperties = { alignItems: 'center', display: 'flex', g
 const groupLabelStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, fontWeight: 500, lineHeight: '16px' }
 const groupCountStyle: CSSProperties = { color: 'var(--dsw-alias-label-caption)', fontSize: 11, fontVariantNumeric: 'tabular-nums', lineHeight: '16px' }
 const recordStyle: CSSProperties = { borderBottom: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexDirection: 'column', gap: 5, padding: '9px 12px' }
+const paginationStyle: CSSProperties = { alignItems: 'center', borderTop: '0.5px solid var(--dsw-alias-border-l2)', display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', padding: '7px 12px' }
+const pageButtonsStyle: CSSProperties = { display: 'flex', gap: 4 }
 const recordHeadStyle: CSSProperties = { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 8 }
 const recordTitleStyle: CSSProperties = { alignItems: 'center', background: 'transparent', border: 0, color: 'var(--dsw-alias-label-primary)', cursor: 'pointer', display: 'flex', flex: '1 1 200px', font: 'inherit', fontSize: 13, fontWeight: 500, gap: 4, lineHeight: '18px', minWidth: 0, padding: 0, textAlign: 'left' }
 const recordTitleTextStyle: CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
@@ -75,8 +78,7 @@ function projectDisplayName(t: Translate, project: MemoryProjectSummaryDto): str
   return project.rootPath ?? t('unknownProject') + ' (' + project.projectKey.slice(0, 8) + ')'
 }
 
-function searchModeHint(t: Translate, query: string, mode: MemorySearchMode): string {
-  if (query === '') return t('searchModeNeedsQuery')
+function searchModeHint(t: Translate, mode: MemorySearchMode): string {
   return mode === 'fulltext' ? t('fulltextHint') : t('vectorHint')
 }
 
@@ -102,6 +104,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
+  const [page, setPage] = useState(1)
   const [openMenu, setOpenMenu] = useState<'project' | 'kind' | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [editing, setEditing] = useState<EditDraft | null>(null)
@@ -135,6 +138,8 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
       ...(query === '' ? {} : { query }),
       mode: effectiveMode,
       ...(kind === '' ? {} : { kind }),
+      limit: MEMORY_MANAGEMENT_PAGE_SIZE,
+      offset: memoryPageOffset(page),
     }, controller.signal).then(value => {
       if (!controller.signal.aborted) setSnapshot(value)
     }, (error: unknown) => {
@@ -143,9 +148,14 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
       if (!controller.signal.aborted) setLoading(false)
     })
     return () => { controller.abort() }
-  }, [projectKey, query, searchMode, kind, reloadToken])
+  }, [projectKey, query, searchMode, kind, reloadToken, page])
 
   const groups = useMemo(() => groupMemoryRecordsByKind(snapshot?.records ?? []), [snapshot])
+  const pageCount = snapshot === null ? 1 : memoryPageCount(snapshot.total)
+
+  useEffect(() => {
+    if (snapshot !== null && page > pageCount) setPage(pageCount)
+  }, [page, pageCount, snapshot])
   const currentProject = projects?.find(project => project.projectKey === projectKey)
   const projectLabel = currentProject === undefined ? t('project') : projectDisplayName(t, currentProject)
   const kindLabel = kind === '' ? t('allKinds') : t(KIND_LABEL_KEYS[kind])
@@ -158,10 +168,11 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
   const searchModeOptions = [
     { value: 'fulltext' as const, label: t('modeFulltext') },
     { value: 'vector' as const, label: t('modeVector') },
-  ].map(option => ({ ...option, ...(searchModeAvailable ? {} : { title: t('searchModeNeedsQuery') }) }))
+  ]
 
   const submitSearch = (): void => {
     setQuery(searchText.trim())
+    setPage(1)
     setExpandedId(null)
     setActionError(null)
   }
@@ -239,18 +250,18 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
                 onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submitSearch() } }} />
             </div>
             <Button variant="outline" size="sm" disabled={loading || busy} onClick={submitSearch}>{t('search')}</Button>
-            {searchText !== '' && <Button variant="ghost" size="sm" onClick={() => { setSearchText(''); setQuery(''); setExpandedId(null) }}>{t('clearSearch')}</Button>}
+            {searchText !== '' && <Button variant="ghost" size="sm" onClick={() => { setSearchText(''); setQuery(''); setPage(1); setExpandedId(null) }}>{t('clearSearch')}</Button>}
           </div>
           <div style={toolbarStyle}>
             <Menu open={openMenu === 'project'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
               selectedId={projectKey} items={projectItems}
-              onSelect={id => { setProjectKey(id); setQuery(''); setSearchText(''); setExpandedId(null); setOpenMenu(null); setActionError(null) }}
+              onSelect={id => { setProjectKey(id); setQuery(''); setSearchText(''); setPage(1); setExpandedId(null); setOpenMenu(null); setActionError(null) }}
               anchor={<Button variant="outline" size="sm" aria-label={t('project')} aria-haspopup="menu" aria-expanded={openMenu === 'project'} onClick={() => { setOpenMenu(openMenu === 'project' ? null : 'project') }}>
                 <span>{t('project')}：{projectLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
             <Menu open={openMenu === 'kind'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
               selectedId={kind} items={kindItems}
-              onSelect={id => { setKind(id as MemoryKindDto | ''); setExpandedId(null); setOpenMenu(null); setActionError(null) }}
+              onSelect={id => { setKind(id as MemoryKindDto | ''); setPage(1); setExpandedId(null); setOpenMenu(null); setActionError(null) }}
               anchor={<Button variant="outline" size="sm" aria-label={t('fieldKind')} aria-haspopup="menu" aria-expanded={openMenu === 'kind'} onClick={() => { setOpenMenu(openMenu === 'kind' ? null : 'kind') }}>
                 <span>{kindLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
@@ -258,6 +269,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
               options={searchModeOptions}
               onChange={value => {
                 setSearchMode(value as MemorySearchMode)
+                setPage(1)
                 setExpandedId(null)
                 setActionError(null)
                 const nextQuery = searchText.trim()
@@ -268,18 +280,14 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
             <Button variant="ghost" size="sm" disabled={loading || busy} onClick={() => { void runMutation({ action: 'reindex' }) }}>{t('reindex')}</Button>
             <Button variant="ghost" size="sm" disabled={loading || busy || snapshot === null || snapshot.total === 0} onClick={() => setConfirmClear(true)}>{t('clearAll')}</Button>
           </div>
-        </div>
-
-        <p style={metaStyle} role="note">{searchModeHint(t, query, searchMode)}</p>
-
-        {loadError !== null && <p style={errorStyle} role="alert">{t('loadFailed', { message: loadError })}</p>}
+          {query !== '' && <p style={metaStyle} role="note">{searchModeHint(t, searchMode)}</p>}
+          {loadError !== null && <p style={errorStyle} role="alert">{t('loadFailed', { message: loadError })}</p>}
         {loading && snapshot === null && <p style={metaStyle} role="status">{t('loadingRecords')}</p>}
-        {snapshot !== null && snapshot.records.length === 0 && !loading && <div style={emptyStyle} role="status">
+        {snapshot !== null && snapshot.total === 0 && !loading && <div style={emptyStyle} role="status">
           <strong>{t('noRecords')}</strong><span style={metaStyle}>{t('noRecordsHint')}</span>
         </div>}
 
-        {snapshot !== null && snapshot.records.length > 0 && <div style={panelStyle}>
-          <div style={listStyle} aria-busy={loading}>
+        {snapshot !== null && snapshot.records.length > 0 && <div style={listStyle} aria-busy={loading}>
             {groups.map(group => <section key={group.kind} style={groupStyle}>
               <div style={groupHeadStyle}>
                 <span style={groupLabelStyle}>{t(KIND_LABEL_KEYS[group.kind])}</span>
@@ -318,8 +326,15 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
                 </article>
               })}
             </section>)}
-          </div>
-        </div>}
+          </div>}
+          {snapshot !== null && snapshot.total > 0 && <div style={paginationStyle}>
+            <span style={metaStyle}>{t('pageSummary', { page: String(page), pageCount: String(pageCount) })} · {t('pageSizeLabel', { size: String(MEMORY_MANAGEMENT_PAGE_SIZE) })}</span>
+            <div style={pageButtonsStyle}>
+              <Button variant="ghost" size="sm" disabled={loading || busy || page <= 1} onClick={() => setPage(page - 1)}>{t('pagePrev')}</Button>
+              <Button variant="ghost" size="sm" disabled={loading || busy || page >= pageCount} onClick={() => setPage(page + 1)}>{t('pageNext')}</Button>
+            </div>
+          </div>}
+        </div>
       </>}
 
       {projects !== null && <MemoryTransferPanel t={t} projects={projects} onSuccess={onSuccess} onChanged={refresh} pickDirectory={pickDirectory} />}

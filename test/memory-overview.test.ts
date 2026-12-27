@@ -126,7 +126,7 @@ describe('session-start memory overview', () => {
     const project = await tempDir('project-empty')
     const h = createHarness()
     const service = new MemoryService(h.ctx)
-    const stop = installMemoryOverview(h.ctx, service, () => route)
+    const stop = installMemoryOverview(h.ctx, service, () => ({ model: route }))
     const { messages } = await h.enter(agentFor(project))
     expect(messages).toHaveLength(2)
     const text = messages[1]!.content[0]!.text
@@ -212,9 +212,8 @@ describe('session-start memory overview', () => {
     seeded.close()
     const stop = installMemory(h.ctx, {
       memoryRuntimeContextEnabled: { get: () => false },
-      memoryResearchEnabled: { get: () => true },
-      memoryResearchOnStart: { get: () => true },
-      memoryResearchModelRoute: { get: () => route },
+      memoryMaintenanceEnabled: { get: () => false },
+      memoryModelRoute: { get: () => route },
     })
     const result = await h.enter(agentFor(project))
     expect(result.messages).toHaveLength(2)
@@ -226,6 +225,23 @@ describe('session-start memory overview', () => {
       expect(text({ session: { header: {} } })).not.toBe('')
     }
     stop()
+  })
+
+  it('uses the current session model for startup research when no memory model is configured', async () => {
+    process.env.DSH_HOME = await tempDir('home-startup-session-model')
+    const h = createHarness()
+    const project = await tempDir('project-startup-session-model')
+    const service = new MemoryService(h.ctx)
+    const agent = { ...agentFor(project), model: { current: () => ({ provider: 'session-provider', model: 'session-model', reasoningEffort: 'high' }) } }
+    await service.write(agent, { kind: 'fact', title: 'UI', content: '使用 React。' })
+    const stop = installMemory(h.ctx, {
+      memoryMaintenanceEnabled: { get: () => false }, memoryResearchOnStart: { get: () => true },
+    })
+    const result = await h.enter(agent)
+    expect(h.stream).toHaveBeenCalledWith(expect.objectContaining({ provider: 'session-provider', model: 'session-model', reasoningEffort: 'high', purpose: 'memory-research' }))
+    expect(result.messages).toHaveLength(2)
+    stop()
+    service.close()
   })
 
   it('appends one combined notice after host context, using only the first direct text and current knowledge', async () => {
@@ -240,23 +256,15 @@ describe('session-start memory overview', () => {
     await service.registerProjects(agent, ['docs'])
     await service.write(agent, { kind: 'note', title: '子', content: '子项目秘密' }, 'docs')
     service.close()
-    const enabled = vi.fn(() => false)
     const startup = vi.fn(() => false)
     const selected = vi.fn(() => route)
     const stop = installMemory(h.ctx, {
-      memoryResearchEnabled: { get: enabled }, memoryResearchOnStart: { get: startup }, memoryResearchModelRoute: { get: selected },
+      memoryMaintenanceEnabled: { get: () => false }, memoryResearchOnStart: { get: startup }, memoryModelRoute: { get: selected },
     })
     const prompt = { ...user, content: [...user.content, { type: 'image', text: '附件秘密' }, { type: 'text', text: ' 为什么？ ' }] }
     const followup = { ...user, content: [{ type: 'text', text: '第二条用户消息' }] }
     const decision: StepDecision = { kind: 'enter', messages: [runtime, prompt, followup, runtime], startsRequestSeries: true }
     startup.mockReturnValue(true)
-    await h.enter(agent, decision)
-    enabled.mockReturnValue(true)
-    startup.mockReturnValueOnce(false)
-    await h.enter(agent, decision)
-    selected.mockReturnValueOnce({ provider: '', model: '' })
-    await h.enter(agent, decision)
-    expect(h.stream).not.toHaveBeenCalled()
     const result = await h.enter(agent, decision)
     expect(result.startsRequestSeries).toBe(true)
     expect(result.messages.slice(0, -1)).toEqual(decision.messages)
@@ -284,7 +292,7 @@ describe('session-start memory overview', () => {
     const service = new MemoryService(h.ctx)
     const agent = agentFor(await tempDir('project-no-input'))
     await service.write(agent, { kind: 'note', title: 'UI', content: 'React' })
-    const stop = installMemoryOverview(h.ctx, service, () => route)
+    const stop = installMemoryOverview(h.ctx, service, () => ({ model: route }))
     expect((await h.enter(agent, { kind: 'enter', messages: [] })).messages).toEqual([])
     const rejected: StepDecision = { kind: 'reject', messages: [user] }
     expect(await h.enter(agent, rejected)).toBe(rejected)
@@ -301,7 +309,7 @@ describe('session-start memory overview', () => {
     const service = new MemoryService(h.ctx)
     const agent = agentFor(await tempDir('project-failure'))
     await service.write(agent, { kind: 'note', title: 'UI', content: 'React' })
-    const stop = installMemoryOverview(h.ctx, service, () => route)
+    const stop = installMemoryOverview(h.ctx, service, () => ({ model: route }))
     h.stream.mockImplementationOnce(async function* () { throw new Error('private upstream text') })
     const text = (await h.enter(agent)).messages[1]!.content[0]!.text
     expect(text.split('\n')[0]).toBe(OVERVIEW_HEADER)

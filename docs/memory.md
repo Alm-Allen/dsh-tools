@@ -8,14 +8,14 @@ AI 会直接保存值得复用的项目知识，无需用户确认。当前实�
 
 1. 交接时用户说「我记得撤单都会回补库存」。AI 不把转述当成业务规则，先查项目记忆，再核对实现。如果发现值得后续验证的缺口，只记录已知范围和未解的问题。
 2. 后续调查查明普通订单同步回补，预售订单由外部系统处理。主会话更新原记录及适用条件，写明证据；不把实现自动当成产品决定。
-3. 如果存在同一渠道的互斥规则，启用深度检索的 `memory_search` 可同时标记两条并返回来源。主会话有证据时分别修正或将失效项标为 `superseded`，证据不足则保留疑点。无需让用户审核记忆，只有业务本身需要决定时才提问。
+3. 如果存在同一渠道的互斥规则，`memory_search` 可同时标记两条并返回来源。主会话有证据时分别修正或将失效项标为 `superseded`，证据不足则保留疑点。无需让用户审核记忆，只有业务本身需要决定时才提问。
 4. 普通检索不再返回被取代的规则，也不把工作历史当作当前规则。用 `memory_read` 可按版本追溯原说法。
 
 ## 运行时提醒
 
 主会话第一轮第一步进入模型前，工具箱通过 `agent/pre-step` 等待宿主组装本步消息，再把一条记忆概览追加到返回列表的末尾。拒绝执行或消息为空时不追加。概览先说明默认检索范围，再以 JSON 展开当前项目和直接子项目的未被取代记忆总数、各标签计数、无标签数量及待核实数量；子项目以相对路径标识。同一记忆可有多个标签。读取不创建项目身份。
 
-“周期性记忆与工作历史提示”默认开启，只控制每 50 步记忆回顾和每 30 步工作历史提醒，可在工具箱配置页关闭。关闭后只停止这两个周期提示，系统指引、首轮记忆概览和 `memoryResearchOnStart` 不受影响。默认只有计数。再打开 `memoryResearchOnStart` 后，若深度检索已启用并选好模型，就取首条直接用户消息（`source.kind: user`）中的文本检索当前项目，排除附件、宿主提示、工作历史和子项目正文。有效结论、疑似冲突和编号来源附在同一条概览中。没有可用文本、候选、相关结果或模型调用失败时，保留计数。后续轮次和恢复已有会话不会重复检索。
+“周期性记忆与工作历史提示”默认开启，只控制每 50 步记忆回顾和每 30 步工作历史提醒，可在工具箱配置页关闭。关闭后只停止这两个周期提示，系统指引、首轮记忆概览和 `memoryResearchOnStart` 不受影响。新会话自动检索由 `memoryResearchOnStart` 控制，默认开启：取首条直接用户消息（`source.kind: user`）中的文本检索当前项目，使用记忆模型，未配置时跟随当前会话模型，排除附件、宿主提示、工作历史和子项目正文。有效结论、疑似冲突和编号来源附在同一条概览中。没有可用文本、候选、相关结果或模型调用失败时，保留计数。后续轮次和恢复已有会话不会重复检索；关闭后概览只有计数。
 
 每 50 个模型步，`agent/pre-step` 单独提醒主会话回顾自己的理解发生了什么变化，有新证据时才核实、纠错。提醒不读写记忆，也不自动调用模型。主会话指引、概览和提醒不注入子代理或顾问。指引要求按具体项目记录，不混记不同项目；优先使用概览中的直接子项目路径，概览缺失或过期时再用 `memory_projects` 查看范围，并用 `memory_register_projects` 提议子项目登记。
 
@@ -47,11 +47,11 @@ await tools.memory_search({ query: '构建', project: 'app', scope: 'subtree', l
 
 ### 显式子项目登记
 
-调用 `memory_register_projects({ projects: string[] })` 提议把当前项目根下的子目录登记为独立项目范围。`projects` 是相对当前项目根的非空字符串数组。
+调用 `memory_register_projects({ projects: string[], askUser?: boolean })` 提议把当前项目根下的子目录登记为独立项目范围。`projects` 是相对当前项目根的非空字符串数组。
 
-- 默认策略 `memoryProjectRegistrationPolicy = ask`（询问我）：铃铛会显示多选确认，包括当前会话发起的申请。同一会话同时只能有一项申请，等待上限为 5 分钟。用户确认后，宿主复核会话、策略、项目根与所选目录的身份，只登记仍符合申请的勾选项。
-- `auto`（自动登记）直接处理显式申请的目录；`disabled`（禁止登记）禁止 AI 登记新子项目，不撤销已登记的项目。子代理不能登记。
-- 工具结果的状态为 `registered` / `rejected` / `cancelled` / `timeout` / `disabled` / `unavailable` / `stale` 等，并带 `message` 与 `registeredProjects`。
+- 是否询问用户由 AI 在每次调用时决定：`askUser: true`（省略时默认）会在铃铛显示多选确认，包括当前会话发起的申请；同一会话同时只能有一项申请，等待上限为 5 分钟。`askUser: false` 直接登记请求的目录。用户确认后，宿主复核会话、项目根与所选目录的身份，只登记仍符合申请的勾选项。
+- 子代理不能登记。
+- 工具结果的状态为 `registered` / `rejected` / `cancelled` / `timeout` / `unavailable` / `stale` 等，并带 `message` 与 `registeredProjects`。
 - 登记会写入目标的 `.dsh/memory-id`；已登记项不会重复创建。取消、超时或无法确认时，不创建标记。只在合法、已获批范围内生效，不能通过路径逃逸或越权。
 
 ### 改名、移动、重新关联与复制
@@ -120,17 +120,11 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 检索
 
-### 统一搜索 `memory_search`
+### 记忆搜索 `memory_search`
 
-在 **设置 → 插件 → 工具箱 → 配置 → 项目记忆 → Deep Research** 配置。所有会话共用设置，调用时读取。AI 只需给出关键词、标识符或具体问题，不能用参数切换检索方式。
+`memory_search` 始终按项目执行 Deep Research：把问题和候选记忆交给记忆模型，归纳来源、标记冲突，不改写原文。所有会话共用 `memoryModelRoute`，调用时读取；未配置时使用当前会话同款模型，显式配置不可用时也回退当前会话模型。AI 只需给出关键词、标识符或具体问题，不能用参数切换检索方式。
 
-| 配置 | 工具搜索 | 新主会话首轮 |
-| --- | --- | --- |
-| 未启用深度检索，或未选定供应商和模型 | 本地全文检索 | 仅概览 |
-| 已启用并选定模型 | Deep Research | 仅概览 |
-| 同时打开新会话自动检索 | Deep Research | 用首条用户消息检索，结果随概览注入 |
-
-`memoryRuntimeContextEnabled` 默认是 `true`，只控制每 50 步记忆回顾和每 30 步工作历史提醒；关闭后只停止这两个周期提示，系统指引、首轮概览及新会话自动检索不受影响。`memoryResearchEnabled` 与 `memoryResearchOnStart` 默认均为 `false`。`memoryResearchModelRoute` 必须同时提供 `provider` 和 `model`，省略 `reasoningEffort` 时使用所选模型的默认强度。重置模型不会改用当前会话的线路。管理页搜索、`memory_vector_search` 和工作历史压缩不使用这项配置。
+`memoryRuntimeContextEnabled` 默认是 `true`，只控制每 50 步记忆回顾和每 30 步工作历史提醒；关闭后只停止这两个周期提示，系统指引、首轮概览及新会话自动检索不受影响。`memoryResearchOnStart` 默认 `true`：主会话首轮用首条直接用户消息检索当前项目，结果随概览注入；设为 `false` 可关闭。`memoryModelRoute` 必须同时提供 `provider` 和 `model`，省略 `reasoningEffort` 时使用所选模型的默认强度。管理页搜索和 `memory_vector_search` 使用本地索引，不调用这个模型。
 
 **从旧版迁移**：原有脚本或提示里的 `memory_research` 改用 `memory_search`，例如 `await tools.memory_search({ query: "撤单后库存如何回补？", project: "app", includeHistory: true })`。从 `hits` 读取来源；只有实际尝试深度检索时才会附带 `reviews`。旧会话中的研究记录仍可展开查看。
 
@@ -140,16 +134,16 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 - 小库直接读候选，不先按关键词淘汰同义表达。大库结合全文、字面向量、待复核项和近期记录。最多 80 条知识，可选最多 12 条工作历史；记录序列化预算约 20000 字符，正文每条最多 900 字符。`partial` 表示存在省略或截断，不保证全库召回。
 - 仅接受带本次有效编号的结构化输出，最多 6 组归纳和 3 对冲突。不能用同一条、不同类型、被截断的记录或工作历史标记冲突。研究期间项目切换或取消时不交付旧结果；快照版本变化时整批放弃，避免只标记一方。每个来源含当前 ID、版本、项目相对名和短摘录，可按 ID 读取完整内容。
 - `hits` 始终列出命中，跨项目共用一个 `limit`。深度检索另有 `reviews`，按 `project` 分组：`mode: research` 返回 `findings` 和 `conflicts`，其中 `refs` 对应同项目命中的 `ref`。来源因限量被省略时，不返回引用不完整的结论。
-- 无候选时不调用模型。指定线路或强度不可用、60 秒超时、输出异常或快照变化时，该项目回退到本地全文搜索（`mode: local`），不写冲突标记、不改用其他供应商。模型结果只供核实。
+- 无候选时不调用模型。模型不可用、60 秒超时、输出异常或快照变化时，该项目返回 `mode: unavailable`，不写冲突标记，也不回退本地全文搜索。模型结果只供核实。
 
 ### 本地候选
 
-本地两种检索读同一批 `memories` 记录：`memory_search` 的普通搜索使用全文索引，`memory_vector_search` 使用向量索引。两者都可以按 `kind`、`tag` 过滤，过滤在取 Top-K 之前生效。默认同时检索当前项目和直接子项目；传入 `project` 后只查该直接子项目自身。显式 `scope: current` 只查选定项目，`scope: subtree` 也只能到达当前项目可见窗口，不能包含孙项目。合并后的结果统一按传入的 `limit` 限制总量，每条结果带 `project`（`.` 或相对路径）。当前没有 RRF 或把两种分数融合的混合排序接口。
+本地向量检索和全文索引读同一批 `memories` 记录。`memory_vector_search` 使用向量索引；全文索引只用于管理页搜索和 Deep Research 的大库候选筛选，不再作为 AI 的普通搜索入口。两者都可以按 `kind`、`tag` 过滤，过滤在取 Top-K 之前生效。默认同时检索当前项目和直接子项目；传入 `project` 后只查该直接子项目自身。显式 `scope: current` 只查选定项目，`scope: subtree` 也只能到达当前项目可见窗口，不能包含孙项目。合并后的结果统一按传入的 `limit` 限制总量，每条结果带 `project`（`.` 或相对路径）。当前没有 RRF 或把两种分数融合的混合排序接口。
 
-### 全文搜索 `memory_search`
+### 全文搜索（内部候选与管理页）
 
 - 查询按 Unicode 字母、数字、下划线分词（`[\p{L}\p{N}_]+`），每个词加引号并追加 `*` 后以 `OR` 传给 FTS5 MATCH，按 `bm25(memory_fts)` 的排名升序返回。
-- AI 工具默认返回 12 条，最大 100 条。`kind` 与 `tag` 作为额外 SQL 条件过滤；`tag` 用 `json_each(memories.tags)` 精确匹配一个标签。
+- `kind` 与 `tag` 作为额外 SQL 条件过滤；`tag` 用 `json_each(memories.tags)` 精确匹配一个标签。
 - FTS5 的 unicode61 把连续中文当一个 token：前缀匹配能覆盖它的前缀，不能覆盖中间子串。命中不足 `limit` 时，还会从按更新时间倒序的前 500 条记录中做字面包含（不区分大小写的全部查询词）以补中文字符串和部分标签，补入的 `score` 为 0。这个回退只扫前 500 条候选。
 
 ### 向量搜索 `memory_vector_search`
@@ -164,12 +158,12 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 记忆工具
 
-所有 AI 工具都用调用会话工作目录的最近项目身份定位项目库。`memory_projects` 不接收参数，`memory_register_projects` 使用目录列表 `projects`，其余工具接受可选 `project` 相对路径（相对于当前项目根；省略或 `.` 为当前项目，只接受当前项目根的直接子项目，不能传多段路径）。日常列表、全文和向量工具默认返回 12 条，最多 100 条；`memory_search` 和 `memory_vector_search` 默认跨当前项目及直接子项目检索，`memory_list` 默认仅查当前项目。传入 `project` 和 `scope: current` 可把搜索缩到单个项目，合并后的总条数仍受同一个 `limit` 限制。非法项目不会回退到当前目录。`work-history` 是保留标签，只能通过专门的工作历史工具新增，不能用普通纠错工具改写或删除。只读工具不创建 `.dsh/memory-id`。
+所有 AI 工具都用调用会话工作目录的最近项目身份定位项目库。`memory_projects` 不接收参数，`memory_register_projects` 使用目录列表 `projects`，其余工具接受可选 `project` 相对路径（相对于当前项目根；省略或 `.` 为当前项目，只接受当前项目根的直接子项目，不能传多段路径）。日常列表和向量工具默认返回 12 条，最多 100 条；`memory_search` 和 `memory_vector_search` 默认跨当前项目及直接子项目检索，`memory_list` 默认仅查当前项目。传入 `project` 和 `scope: current` 可把搜索缩到单个项目，合并后的总条数仍受同一个 `limit` 限制。非法项目不会回退到当前目录。`work-history` 是保留标签，只能通过专门的工作历史工具新增，不能用普通纠错工具改写或删除。只读工具不创建 `.dsh/memory-id`。
 
 | 工具 | 用途 | 参数 |
 |---|---|---|
 | `memory_projects` | 只读列出当前项目和直接子项目及计数 | 无 |
-| `memory_search` | 按用户配置执行全文或深度检索 | `query`，可选 `kind`、`tag`、`includeHistory`、`limit`、`project`、`scope` |
+| `memory_search` | Deep Research 记忆检索 | `query`，可选 `kind`、`tag`、`includeHistory`、`limit`、`project`、`scope` |
 | `memory_write` | 直接保存一句有适用范围的知识；同类型、同标题和正文复用原记录，不重新激活旧规则 | `sentence`、`reason`；可选 `kind`、`tags`、`status`（有效或待核实）、`project` |
 | `memory_read` | 读取当前完整记录或旧版本 | `id`，可选旧 `revision`、`project` |
 | `memory_list` | 按更新时间列出记录，可显式查已取代项 | 可选 `status`、`kind`、`tag`、`limit`、`project`、`scope`（`current` 默认 / `subtree`） |
@@ -192,16 +186,16 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ### 工作历史自动压缩
 
-某项目的 `work-history` 记录达到 60 条后，每次成功保存一条工作历史都会在后台静默检查该项目的压缩条件：取该会话主代理当前选择的同款模型（同 provider、model 和 reasoningEffort），发起一次独立 `ctx.llm.stream` 调用。请求带专用压缩系统提示词和现有工作历史正文的 JSON 数组，`tools: []`，不传主代理对话上下文、系统提示词或 sessionId。子项目写入的工作历史只压缩该子项目的库。
+某项目的 `work-history` 记录达到 60 条后，每次成功保存一条工作历史都会在后台静默检查该项目的压缩条件：使用 `memoryModelRoute`，未配置时使用触发会话的当前模型（同 provider、model 和 reasoningEffort），发起一次独立 `ctx.llm.stream` 调用。请求带专用压缩系统提示词和现有工作历史正文的 JSON 数组，`tools: []`，不传主代理对话上下文、系统提示词或 sessionId。子项目写入的工作历史只压缩该子项目的库。
 
-模型只返回 2 到 5 条工作历史组成的 JSON 字符串数组。解析合法后，在一个 SQLite 事务中把当前项目的旧工作历史软删除并写入新的 2 到 5 条 `work-history` 记录。记录不足 60 条、取不到主代理模型、回复不合法或等待期间记录发生变化时保持原记录不变；压缩失败只写日志，不影响工作历史写入响应。同一项目同时只运行一个压缩任务。
+模型只返回 2 到 5 条工作历史组成的 JSON 字符串数组。解析合法后，在一个 SQLite 事务中把当前项目的旧工作历史软删除并写入新的 2 到 5 条 `work-history` 记录。记录不足 60 条、取不到记忆模型和会话模型、回复不合法或等待期间记录发生变化时保持原记录不变；压缩失败只写日志，不影响工作历史写入响应。同一项目同时只运行一个压缩任务。
 
 ## 项目记忆自主维护
 
-`memoryMaintenanceEnabled` 默认关闭。开启后，新判定使用独立的 `memoryMaintenanceModelRoute`，不继承主会话的转录、工具或提示。未选线路不发起模型请求；模型不可用或返回无效结果时不按该结果改写记忆。已保存的回答可以直接复核执行，无须再调用模型。
+`memoryMaintenanceEnabled` 默认开启。新判定使用 `memoryModelRoute`，未配置时回退默认模型，不继承主会话的转录、工具或提示。模型不可用或返回无效结果时不按该结果改写记忆。已保存的回答可以直接复核执行，无须再调用模型。
 
 - **候选发现**：只枚举当前项目根的直接子目录，不递归。符号链接、junction、越界目录、`.dsh`、`.git` 及 `node_modules` 等系统依赖目录跳过；候选证据只有目录名、目录身份、带类型的顶层文件名和计数，不读取文件内容。成功的 `read` 累计到 3 次或一次 `write`/`edit`、以及会话权威工作目录切换到直接子目录，都会记录发现信号并排队；终端 workdir、用户消息和失败操作不算信号。
-- **判定与登记**：发现请求只发送候选目录名和有限的目录证据。`auto` 只自动登记高把握的独立项目；`ask` 或把握不足时通过铃铛询问；`disabled` 禁止登记。普通文件夹不登记。目录身份或顶层结构变化后可重新判定。
+- **判定与登记**：发现请求只发送候选目录名和有限的目录证据。高把握的独立项目直接登记，其余通过铃铛询问。普通文件夹不登记。目录身份或顶层结构变化后可重新判定。
 - **持久任务**：`memory-maintenance.sqlite` 保存任务状态（pending、running、waiting_user、completed、failed、cancelled）、按 dedupeKey 的合并、租约过期恢复和指数重试；任务与问题不随会话或插件重启丢失，也不会进入任何项目记忆库、搜索或备份。
 - **复核范围和费用**：首次复核和直接子项目登记会安排全量分批检查；之后按变更游标增量检查。每批向所选模型发送项目名、直接子项目信息和最多 80 条知识的正文、修订号等必要字段，其中增量复核可含最多 20 条相关上下文。模型调用可能计费。工作历史不参与本轮复核，也不会自动提炼或拆分。
 - **处理动作**：高把握时可迁入已登记的直接子项目、标记同范围的确切重复、引用另一条有效记录标记取代，或将无法裁决的双方标为冲突。迁移先写入并核对目标，再将来源标为已取代，保留原文和关联；不会永久删除来源。
@@ -211,10 +205,10 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 管理页面、备份与 HTTP 接口
 
-**设置 → 插件 → 工具箱 → 配置 → 项目记忆** 页面通过 `/api/dsh-tools/memory/management` 访问管理数据。页面按本机注册表列出已登记项目，也展示仍有未删除记录的旧库。记录包含带 `work-history` 标签的工作历史；支持按项目、类型筛选，全文或向量检索，展开正文，编辑 kind/title/summary/content/tags，删除单条，清空项目记忆和重建向量索引。搜索框为空时按更新时间列出；输入 query 后用全文或向量模式。
+**设置 → 插件 → 工具箱 → 配置 → 项目记忆** 页面通过 `/api/dsh-tools/memory/management` 访问管理数据。页面按本机注册表列出已登记项目，也展示仍有未删除记录的旧库。记录包含带 `work-history` 标签的工作历史；支持按项目、类型筛选，全文或向量检索，展开正文，编辑 kind/title/summary/content/tags，删除单条，清空项目记忆和重建向量索引。搜索框为空时按更新时间列出；输入 query 后用全文或向量模式。记忆列表每页默认 10 条，可用上一页、下一页翻页。
 
 - `GET /api/dsh-tools/memory/management`：返回 `{ ok: true, value: { projects: [{ projectKey, projectId, rootPath, count, updatedAt }] } }`。
-- `GET /api/dsh-tools/memory/management?project=<projectKey>&mode=list|fulltext|vector&query=<q>&kind=<kind>&tag=<tag>&limit=<n>`：默认 `mode=list`、`limit=100`（1–500）；fulltext 与 vector 的 `query` 必填。返回 `{ projectKey, rootPath, mode, records, total }`，`total` 是该项目未删除总数（不是本页或过滤后的数量）。
+- `GET /api/dsh-tools/memory/management?project=<projectKey>&mode=list|fulltext|vector&query=<q>&kind=<kind>&tag=<tag>&limit=<n>&offset=<n>`：默认 `mode=list`、`limit=10`（1–500）、`offset=0`；fulltext 与 vector 的 `query` 必填。返回 `{ projectKey, rootPath, mode, records, total }`，`records` 是当前页，`total` 是当前筛选条件下的记录总数。
 - `POST /api/dsh-tools/memory/management`（同源）：body 含 `projectKey` 和 `action`。`action` 可为 `update`（`id`、`revision` + 可选 kind/title/summary/content/tags，返回 `record`）、`delete`（`id`、`revision`，返回 `deleted`）、`clear`（返回 `cleared`）、`reindex`（返回 `reindexed`）。错误统一是 `{ ok: false, error }`。
 
 ### 加密备份与迁移
@@ -230,7 +224,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 - `action: 'rebind'`：`projectId`、`rootPath`，把既有 UUID 绑定到本机绝对目录，不复制或删除记忆，不能覆盖不同标记。
 - `action: 'duplicate'`：`sourceProjectKey`、`targetRootPath`，为副本生成新 UUID 并完整复制当前项目的记录和版本快照，原项目不变。
 
-管理页可查看全部未删除记录及其依据、状态、版本，包括工作历史与已取代项。管理页的「全文」和「向量」只是同一批 `memories` 记录的两种检索方式，不是两套存储。写入或修改检索文本时，同一个 SQLite 事务会同时更新 `memory_fts` 和 `memory_vec`；不输入检索词时按更新时间列出记录。项目下拉框括号内的数字是未删除的记忆条数。刚登记的空项目和仅剩历史版本的项目仍会列出，以便备份或重新关联。
+管理页可查看全部未删除记录及其依据、状态、版本，包括工作历史与已取代项；每页默认展示 10 条。管理页的「全文」和「向量」只是同一批 `memories` 记录的两种检索方式，不是两套存储。写入或修改检索文本时，同一个 SQLite 事务会同时更新 `memory_fts` 和 `memory_vec`；不输入检索词时按更新时间列出记录。项目下拉框括号内的数字是未删除的记忆条数。刚登记的空项目和仅剩历史版本的项目仍会列出，以便备份或重新关联。
 
 ## 边界与常见问题
 

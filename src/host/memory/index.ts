@@ -8,41 +8,39 @@ import { installMemoryReminder, isMemoryReminderAgent, MEMORY_GUIDANCE } from '.
 import { installMemoryOverview } from './memory-overview.ts'
 import { WorkHistoryCompressor } from './work-history-compression.ts'
 import { registerMemoryProjectRegistration } from './registration.ts'
-import type { MemoryProjectRegistrationPolicy } from '../../shared/memory-registration.ts'
 import { installMemoryMaintenance } from './memory-maintenance.ts'
 
 interface MemoryHostConfig {
   memoryRuntimeContextEnabled?: { get(): boolean }
-  memoryResearchEnabled?: { get(): boolean }
   memoryResearchOnStart?: { get(): boolean }
+  memoryModelRoute?: { get(): OptimizerModel }
   memoryResearchModelRoute?: { get(): OptimizerModel }
-  memoryProjectRegistrationPolicy?: { get(): MemoryProjectRegistrationPolicy }
   memoryMaintenanceEnabled?: { get(): boolean }
   memoryMaintenanceModelRoute?: { get(): OptimizerModel }
 }
 
 export function installMemory(ctx: Context, config: MemoryHostConfig = {}): () => void {
   const periodicReminderEnabled = () => config.memoryRuntimeContextEnabled?.get() !== false
-  const researchModel = () => config.memoryResearchEnabled?.get() === true
-    ? optimizerModelOf(config.memoryResearchModelRoute?.get()) : undefined
+  const configuredModel = () => optimizerModelOf(config.memoryModelRoute?.get())
+    ?? optimizerModelOf(config.memoryResearchModelRoute?.get())
+    ?? optimizerModelOf(config.memoryMaintenanceModelRoute?.get())
   const service = new MemoryService(ctx)
-  const workHistoryCompressor = new WorkHistoryCompressor(ctx, service)
+  const workHistoryCompressor = new WorkHistoryCompressor(ctx, service, { model: configuredModel })
   const stopGuidance = ctx.systemPrompt.section({
     name: 'dsh-tools:memory', order: 10040,
     text: context => isMemoryReminderAgent({ session: context.session }) ? MEMORY_GUIDANCE : '',
   })
   const stopTools = registerMemoryTools(ctx, service, (projectKey, sessionId) => {
     workHistoryCompressor.queue(projectKey, sessionId)
-  }, researchModel)
+  }, configuredModel)
   const stopManagementRoute = registerMemoryManagementRoute(ctx, service)
   const stopWorkHistoryGuidance = installWorkHistoryGuidance(ctx, periodicReminderEnabled)
   const stopMemoryReminder = installMemoryReminder(ctx, periodicReminderEnabled)
-  const stopMemoryOverview = installMemoryOverview(ctx, service, () => config.memoryResearchOnStart?.get() === true ? researchModel() : undefined)
-  const stopRegistration = registerMemoryProjectRegistration(ctx, service, () => config.memoryProjectRegistrationPolicy?.get())
+  const stopMemoryOverview = installMemoryOverview(ctx, service, () => config.memoryResearchOnStart?.get() !== false ? { model: configuredModel() } : undefined)
+  const stopRegistration = registerMemoryProjectRegistration(ctx, service)
   const stopMaintenance = installMemoryMaintenance(ctx, service, {
-    enabled: () => config.memoryMaintenanceEnabled?.get() === true,
-    model: () => config.memoryMaintenanceModelRoute?.get(),
-    policy: () => config.memoryProjectRegistrationPolicy?.get(),
+    enabled: () => config.memoryMaintenanceEnabled?.get() !== false,
+    model: configuredModel,
   })
   return () => {
     stopMaintenance()

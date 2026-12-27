@@ -8,8 +8,8 @@ import { SqliteMemoryStore } from '../src/host/memory/store.ts'
 import { listManagedMemories, listMemoryProjectSummaries, parseMemoryManagementQuery, registerMemoryTransferRoute } from '../src/host/memory/management.ts'
 import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
 import { buildMemoryManagementUrl } from '../src/client/memory/management-api.ts'
-import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, splitMemoryTags } from '../src/client/memory/view-model.ts'
-import { MEMORY_MANAGEMENT_PATH, WORK_HISTORY_TAG, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
+import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, memoryPageCount, memoryPageOffset, splitMemoryTags } from '../src/client/memory/view-model.ts'
+import { MEMORY_MANAGEMENT_PAGE_SIZE, MEMORY_MANAGEMENT_PATH, WORK_HISTORY_TAG, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
 import { MEMORY_TRANSFER_PATH } from '../src/shared/memory-transfer.ts'
 
 const tempDirs: string[] = []
@@ -23,18 +23,22 @@ async function tempDir(label: string): Promise<string> { const dir = await fs.mk
 describe('memory management API contract', () => {
   it('builds list, fulltext and vector URLs without empty query parameters', () => {
     expect(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), mode: 'list' })).toBe(MEMORY_MANAGEMENT_PATH + '?project=' + 'a'.repeat(64))
-    const url = new URL(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), query: '季度 报告', mode: 'vector', kind: 'decision', limit: 20 }), 'http://dsh.local')
+    const url = new URL(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), query: '季度 报告', mode: 'vector', kind: 'decision', limit: 20, offset: 20 }), 'http://dsh.local')
     expect(url.searchParams.get('query')).toBe('季度 报告')
     expect(url.searchParams.get('mode')).toBe('vector')
     expect(url.searchParams.get('kind')).toBe('decision')
     expect(url.searchParams.get('limit')).toBe('20')
+    expect(url.searchParams.get('offset')).toBe('20')
+    expect(new URL(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), mode: 'list', offset: 0 }), 'http://dsh.local').searchParams.has('offset')).toBe(false)
   })
 
   it('parses and validates the management query', () => {
-    expect(parseMemoryManagementQuery(new URLSearchParams('project=' + 'a'.repeat(64)))).toMatchObject({ mode: 'list', limit: 100 })
+    expect(parseMemoryManagementQuery(new URLSearchParams('project=' + 'a'.repeat(64)))).toMatchObject({ mode: 'list', limit: 10, offset: 0 })
+    expect(parseMemoryManagementQuery(new URLSearchParams('project=' + 'a'.repeat(64) + '&limit=20&offset=30'))).toMatchObject({ limit: 20, offset: 30 })
     expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&mode=unknown'))).toThrow('检索模式')
     expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&mode=vector'))).toThrow('检索词')
     expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&kind=bad'))).toThrow('记忆类型')
+    expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&offset=-1'))).toThrow('offset')
   })
 
   it('applies kind and tag filters inside vector search before its K limit', async () => {
@@ -87,6 +91,34 @@ describe('memory management API contract', () => {
     service.close()
   })
 
+  it('paginates managed memories with a default page size of 10 and keeps filtered totals', async () => {
+    const home = await tempDir('home-pagination')
+    process.env.DSH_HOME = home
+    const project = await tempDir('project-pagination')
+    const ctx = { get: (name: string) => name === 'workingDirectory' ? { get: () => project } : undefined } as never
+    const service = new MemoryService(ctx)
+    const agent = { id: 's', session: { id: 's', header: { cwd: project } } }
+    for (let index = 0; index < 25; index++) {
+      await service.write(agent, { kind: index % 2 === 0 ? 'fact' : 'note', title: 'Record ' + String(index), content: 'Unique content ' + String(index) })
+    }
+    const projectId = (await fs.readFile(path.join(project, '.dsh', 'memory-id'), 'utf8')).trim()
+    const projectKey = createHash('sha256').update(projectId, 'utf8').digest('hex')
+    expect(MEMORY_MANAGEMENT_PAGE_SIZE).toBe(10)
+    const first = listManagedMemories(service, { projectKey, mode: 'list' })
+    expect(first.records).toHaveLength(10)
+    expect(first.total).toBe(25)
+    const second = listManagedMemories(service, { projectKey, mode: 'list', offset: 10, limit: 10 })
+    expect(second.records).toHaveLength(10)
+    const third = listManagedMemories(service, { projectKey, mode: 'list', offset: 20, limit: 10 })
+    expect(third.records).toHaveLength(5)
+    expect(new Set([...first.records, ...second.records, ...third.records].map(record => record.id)).size).toBe(25)
+    const facts = listManagedMemories(service, { projectKey, mode: 'list', kind: 'fact', limit: 10 })
+    expect(facts.total).toBe(13)
+    expect(facts.records).toHaveLength(10)
+    expect(facts.records.every(record => record.kind === 'fact')).toBe(true)
+    service.close()
+  })
+
   it('lists work-history records through the same management query and tag filter', async () => {
     const home = await tempDir('home-work-history')
     process.env.DSH_HOME = home
@@ -113,6 +145,13 @@ describe('memory manager view model', () => {
   })
   it('splits tags on commas and newlines without duplicates', () => {
     expect(splitMemoryTags(' db, sqlite，性能\n db ')).toEqual(['db', 'sqlite', '性能'])
+  })
+  it('calculates the default memory page count and offset', () => {
+    expect(memoryPageCount(0)).toBe(1)
+    expect(memoryPageCount(10)).toBe(1)
+    expect(memoryPageCount(11)).toBe(2)
+    expect(memoryPageOffset(1)).toBe(0)
+    expect(memoryPageOffset(3)).toBe(20)
   })
   it('only enables search mode switching when there is a search text or submitted query', () => {
     expect(hasMemorySearchQuery('', '')).toBe(false)

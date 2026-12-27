@@ -77,20 +77,19 @@ describe('dsh-tools host entry', () => {
     expect(Config({ promptOptimizer: withEffort }).promptOptimizer?.get()).toEqual(withEffort)
   })
 
-  it('keeps periodic memory reminders enabled and requires explicit opt-in for Deep Research', () => {
+  it('keeps periodic memory reminders, startup research and maintenance enabled with a unified memory model', () => {
     expect(Config({}).memoryRuntimeContextEnabled?.get()).toBe(true)
-    expect(Config({}).memoryResearchEnabled?.get()).toBe(false)
-    expect(Config({}).memoryResearchOnStart?.get()).toBe(false)
+    expect(Config({}).memoryResearchOnStart?.get()).toBe(true)
+    expect(Config({}).memoryModelRoute?.get()).toEqual({ provider: '', model: '' })
     expect(Config({}).memoryResearchModelRoute?.get()).toEqual({ provider: '', model: '' })
-    expect(Config({}).memoryMaintenanceEnabled?.get()).toBe(false)
+    expect(Config({}).memoryMaintenanceEnabled?.get()).toBe(true)
     expect(Config({}).memoryMaintenanceModelRoute?.get()).toEqual({ provider: '', model: '' })
-    expect(Config({ memoryMaintenanceEnabled: true, memoryMaintenanceModelRoute: { provider: 'care', model: 'keeper' } }).memoryMaintenanceEnabled?.get()).toBe(true)
-    const memoryResearchModelRoute = { provider: 'review', model: 'reader', reasoningEffort: 'low' }
-    const config = Config({ memoryRuntimeContextEnabled: false, memoryResearchEnabled: true, memoryResearchOnStart: true, memoryResearchModelRoute })
+    expect(Config({ memoryMaintenanceEnabled: false, memoryMaintenanceModelRoute: { provider: 'care', model: 'keeper' } }).memoryMaintenanceEnabled?.get()).toBe(false)
+    const memoryModelRoute = { provider: 'review', model: 'reader', reasoningEffort: 'low' }
+    const config = Config({ memoryRuntimeContextEnabled: false, memoryResearchOnStart: true, memoryModelRoute })
     expect(config.memoryRuntimeContextEnabled?.get()).toBe(false)
-    expect(config.memoryResearchEnabled?.get()).toBe(true)
     expect(config.memoryResearchOnStart?.get()).toBe(true)
-    expect(config.memoryResearchModelRoute?.get()).toEqual(memoryResearchModelRoute)
+    expect(config.memoryModelRoute?.get()).toEqual(memoryModelRoute)
     expect(config.promptOptimizer?.get()).toEqual({ provider: '', model: '' })
     expect(config.advisorModelRoute?.get()).toEqual({ provider: '', model: '' })
   })

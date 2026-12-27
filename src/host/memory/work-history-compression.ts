@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { memoryModelRoute, requestMemoryModel } from './memory-model.ts'
+import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
+import { requestMemoryModel, resolveMemoryModelRoute } from './memory-model.ts'
 import { WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryWriteInput } from './store.ts'
@@ -50,9 +51,11 @@ export class WorkHistoryCompressor {
   private readonly inFlight = new Set<string>()
   private readonly lifetime = new AbortController()
   private readonly timeoutMs: number
+  private readonly configuredModel?: () => OptimizerModel | undefined
 
-  constructor(private readonly ctx: Context, private readonly service: MemoryService, options: { timeoutMs?: number } = {}) {
+  constructor(private readonly ctx: Context, private readonly service: MemoryService, options: { timeoutMs?: number; model?: () => OptimizerModel | undefined } = {}) {
     this.timeoutMs = options.timeoutMs ?? WORK_HISTORY_COMPRESSION_TIMEOUT_MS
+    this.configuredModel = options.model
   }
 
   queue(projectKey: string, sessionId: string): void {
@@ -69,12 +72,16 @@ export class WorkHistoryCompressor {
     const store = this.service.getStore(projectKey)
     const records = store.list({ tag: WORK_HISTORY_TAG, limit: 500 })
     if (records.length < WORK_HISTORY_COMPRESSION_THRESHOLD) return false
-    const route = memoryModelRoute(this.ctx, sessionId)
+    const requestSignal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.timeoutMs)])
+    const configuredModel = this.configuredModel?.()
+    const route = await resolveMemoryModelRoute(this.ctx, {
+      ...(configuredModel === undefined ? {} : { configured: configuredModel }), caller: sessionId, signal: requestSignal,
+    })
     if (route === undefined) return false
     const contents = [...records].sort((left, right) => left.createdAt - right.createdAt).map(record => record.content)
     const output = await requestMemoryModel(this.ctx, route, {
       purpose: 'work-history-compression', system: WORK_HISTORY_COMPRESSION_SYSTEM, input: contents,
-      maxTokens: WORK_HISTORY_COMPRESSION_MAX_TOKENS, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.timeoutMs)]),
+      maxTokens: WORK_HISTORY_COMPRESSION_MAX_TOKENS, signal: requestSignal,
     })
     const compressed = output === undefined ? undefined : parseWorkHistoryCompressionOutput(output)
     if (compressed === undefined) return false

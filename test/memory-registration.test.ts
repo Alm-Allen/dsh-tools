@@ -67,7 +67,7 @@ describe('memory_register_projects host registration', () => {
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     expect(await service.findContext(agent)).toBeUndefined()
-    const stop = registerMemoryProjectRegistration(ctx, service, () => 'ask')
+    const stop = registerMemoryProjectRegistration(ctx, service)
     const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
     expect(result).toMatchObject({ status: 'registered', registeredProjects: ['packages/a'] })
     expect(await service.findContext(agent)).toBeDefined()
@@ -91,13 +91,11 @@ describe('memory_register_projects host registration', () => {
     }
   })
 
-  it('默认策略是 ask，支持 auto 与 disabled', () => {
-    expect(Config({}).memoryProjectRegistrationPolicy?.get()).toBe('ask')
-    expect(Config({ memoryProjectRegistrationPolicy: 'auto' }).memoryProjectRegistrationPolicy?.get()).toBe('auto')
-    expect(Config({ memoryProjectRegistrationPolicy: 'disabled' }).memoryProjectRegistrationPolicy?.get()).toBe('disabled')
+  it('不再提供全局子项目登记策略', () => {
+    expect('memoryProjectRegistrationPolicy' in Config({})).toBe(false)
   })
 
-  it('ask 策略先校验快照，只登记用户勾选的原请求子集', async () => {
+  it('askUser 为 true 时先校验快照，只登记用户勾选的原请求子集', async () => {
     const projectRoot = await tempDir('project')
     await setup(projectRoot)
     await fs.mkdir(path.join(projectRoot, 'a'))
@@ -107,10 +105,10 @@ describe('memory_register_projects host registration', () => {
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
-    const stop = registerMemoryProjectRegistration(ctx, service, () => 'ask')
+    const stop = registerMemoryProjectRegistration(ctx, service)
     const tool = tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!
     expect(tool.description).toContain('registeredProjects')
-    const result = await tool.execute({ projects: ['a', 'b'] }, { agent })
+    const result = await tool.execute({ projects: ['a', 'b'], askUser: true }, { agent })
     expect(result).toMatchObject({ status: 'registered', registeredProjects: ['a'] })
     expect(ask).toHaveBeenCalledTimes(1)
     const request = ask.mock.calls[0]![0] as { timeoutMs: number; questions: Array<{ id: string; multiSelect: boolean; options: Array<{ label: string }> }> }
@@ -131,7 +129,7 @@ describe('memory_register_projects host registration', () => {
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
-    const stop = registerMemoryProjectRegistration(ctx, service, () => 'ask')
+    const stop = registerMemoryProjectRegistration(ctx, service)
     const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
     expect(result).toMatchObject({ status: 'rejected', registeredProjects: [] })
     expect((await service.accessibleProjects(agent)).map(item => item.project)).toEqual(['.'])
@@ -147,7 +145,7 @@ describe('memory_register_projects host registration', () => {
       const service = new MemoryService(ctx)
       const agent = agentFor(projectRoot)
       await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
-      const stop = registerMemoryProjectRegistration(ctx, service, () => 'ask')
+      const stop = registerMemoryProjectRegistration(ctx, service)
       const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
       expect(result).toMatchObject({ status: expected, registeredProjects: [] })
       expect((await service.accessibleProjects(agent)).map(item => item.project)).toEqual(['.'])
@@ -155,28 +153,29 @@ describe('memory_register_projects host registration', () => {
     }
   })
 
-  it('auto 不询问用户直接登记，disabled 完全不校验', async () => {
+  it('askUser 为 false 时不询问用户直接登记', async () => {
     const projectRoot = await tempDir('project')
     await setup(projectRoot)
-    const { ctx, tools } = createContext(projectRoot, { ask: vi.fn(async () => answer([])) })
+    const ask = vi.fn(async () => answer([]))
+    const { ctx, tools } = createContext(projectRoot, { ask })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
-    const stop = registerMemoryProjectRegistration(ctx, service, () => 'auto')
-    const autoResult = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
-    expect(autoResult).toMatchObject({ status: 'registered', registeredProjects: ['packages/a'] })
+    const stop = registerMemoryProjectRegistration(ctx, service)
+    const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'], askUser: false }, { agent })
+    expect(result).toMatchObject({ status: 'registered', registeredProjects: ['packages/a'] })
+    expect(ask).not.toHaveBeenCalled()
     stop(); service.close()
+  })
 
-    const secondRoot = await tempDir('project')
-    await setup(secondRoot)
-    const disabled = createContext(secondRoot)
-    const disabledService = new MemoryService(disabled.ctx)
-    const validate = vi.spyOn(disabledService, 'validateProjects')
-    const stopDisabled = registerMemoryProjectRegistration(disabled.ctx, disabledService, () => 'disabled')
-    const disabledResult = await disabled.tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent: agentFor(secondRoot) })
-    expect(disabledResult).toMatchObject({ status: 'disabled' })
-    expect(validate).not.toHaveBeenCalled()
-    stopDisabled(); disabledService.close()
+  it('askUser 不是布尔值时拒绝登记', async () => {
+    const projectRoot = await tempDir('project')
+    await setup(projectRoot)
+    const { ctx, tools } = createContext(projectRoot)
+    const service = new MemoryService(ctx)
+    const stop = registerMemoryProjectRegistration(ctx, service)
+    await expect(tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'], askUser: 'yes' }, { agent: agentFor(projectRoot) })).rejects.toThrow('askUser')
+    stop(); service.close()
   })
 
   it('确认期间根目录切换返回 stale 且不登记', async () => {
@@ -191,7 +190,7 @@ describe('memory_register_projects host registration', () => {
     const ask = vi.fn(async () => { agent.session.header.cwd = otherRoot; return answer(['packages/a']) })
     const withAsk = createContext(projectRoot, { ask })
     const askService = new MemoryService(withAsk.ctx)
-    const stop = registerMemoryProjectRegistration(withAsk.ctx, askService, () => 'ask')
+    const stop = registerMemoryProjectRegistration(withAsk.ctx, askService)
     const result = await withAsk.tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
     expect(result).toMatchObject({ status: 'stale', registeredProjects: [] })
     expect((await service.accessibleProjects(agentFor(projectRoot))).map(item => item.project)).toEqual(['.'])
@@ -207,7 +206,7 @@ describe('memory_register_projects host registration', () => {
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
-    const stop = registerMemoryProjectRegistration(ctx, service, () => 'ask')
+    const stop = registerMemoryProjectRegistration(ctx, service)
     const tool = tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!
     const first = tool.execute({ projects: ['packages/a'] }, { agent })
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1))
@@ -229,7 +228,7 @@ describe('memory_register_projects host registration', () => {
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
-    const stop = registerMemoryProjectRegistration(ctx, service, () => 'ask')
+    const stop = registerMemoryProjectRegistration(ctx, service)
     const pending = tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1))
     stop()
@@ -247,7 +246,7 @@ describe('memory_register_projects host registration', () => {
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
-    const stop = registerMemoryProjectRegistration(ctx, service, () => undefined)
+    const stop = registerMemoryProjectRegistration(ctx, service)
     const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
     expect(result).toMatchObject({ status: 'unavailable', registeredProjects: [] })
     expect((await service.accessibleProjects(agent)).map(item => item.project)).toEqual(['.'])

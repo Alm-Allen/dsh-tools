@@ -32,7 +32,7 @@ function contextFor(project: string, stream: (options: unknown) => AsyncIterable
   const mainAgent = { model: { current: () => ({ provider: 'main-provider', model: 'main-model', reasoningEffort: 'high' }) } }
   return {
     get: (name: string) => name === 'workingDirectory' ? { get: () => project } : name === 'agents' ? { get: (id: string) => id === 'main-session' ? mainAgent : undefined } : undefined,
-    llm: { stream },
+    llm: { stream, isModelInCatalog: async () => true, resolveModelInfo: async () => ({ reasoning: { efforts: [] } }) },
     logger: { warn: vi.fn() },
   } as never
 }
@@ -104,6 +104,23 @@ describe('work history compression', () => {
     store.write({ kind: 'note', title: '工作历史 59', content: '- 第 59 条工作历史。', tags: [WORK_HISTORY_TAG] })
     expect(await compressor.compress(projectKey, 'main-session')).toBe(false)
     expect(store.list({ tag: WORK_HISTORY_TAG, limit: 500 })).toHaveLength(60)
+    service.close()
+  })
+
+  it('uses the configured memory model before the session model', async () => {
+    const home = await tempDir('home-configured')
+    process.env.DSH_HOME = home
+    const project = await tempDir('project-configured')
+    const { projectKey } = await normalizeProjectRoot(project)
+    const compressedContent = ['- 合并一。', '- 合并二。']
+    const stream = vi.fn((_options: unknown) => streamFor(JSON.stringify(compressedContent))())
+    const ctx = contextFor(project, stream)
+    const service = new MemoryService(ctx)
+    const store = service.getStore(projectKey)
+    for (let i = 0; i < 60; i++) store.write({ kind: 'note', title: `工作历史 ${i}`, content: `- 第 ${i} 条。`, tags: [WORK_HISTORY_TAG] })
+    const compressor = new WorkHistoryCompressor(ctx, service, { model: () => ({ provider: 'memory-provider', model: 'memory-model' }) })
+    expect(await compressor.compress(projectKey, 'main-session')).toBe(true)
+    expect(stream.mock.calls[0]![0]).toMatchObject({ provider: 'memory-provider', model: 'memory-model' })
     service.close()
   })
 

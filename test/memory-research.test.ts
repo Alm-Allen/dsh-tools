@@ -82,23 +82,29 @@ describe('project memory research', () => {
     expect(await h.run(false, pinned)).toMatchObject({ mode: 'research' })
     expect(h.resolveModelInfo).toHaveBeenCalledWith('review', 'm', expect.any(AbortSignal))
     expect(h.stream.mock.calls[1]![0]).toMatchObject(pinned)
-    expect(await h.run(false, { provider: '', model: '' })).toMatchObject({ mode: 'local' })
-    expect(h.stream).toHaveBeenCalledTimes(2)
+    expect(await h.run(false, { provider: '', model: '' })).toMatchObject({ mode: 'research' })
+    expect(h.stream).toHaveBeenCalledTimes(3)
+    expect(h.stream.mock.calls[2]![0]).toMatchObject({ provider: 'p', model: 'm', reasoningEffort: 'high', purpose: 'memory-research', tools: [] })
   })
 
-  it('keeps unavailable, incomplete and stale selections local instead of trying the session provider', async () => {
-    const h = await setup()
+  it('falls back to the current session model when the configured selection is unavailable', async () => {
+    const h = await setup(JSON.stringify({ findings: [{ text: '相关', refs: [1] }], conflicts: [] }))
     const fact = h.fact('取消调拨时库存怎么处理')
     const route = { provider: 'review', model: 'm' }
     h.isModelInCatalog.mockResolvedValueOnce(false)
     for (const selection of [route, { ...route, model: '' }, { ...route, reasoningEffort: 'retired' }]) {
-      expect(await h.run(false, selection)).toMatchObject({ mode: 'local' })
+      expect(await h.run(false, selection)).toMatchObject({ mode: 'research' })
     }
-    expect(h.stream).not.toHaveBeenCalled()
+    expect(h.stream).toHaveBeenCalledTimes(3)
+    expect(h.stream.mock.calls[0]![0]).toMatchObject({ provider: 'p', model: 'm', reasoningEffort: 'high' })
+    h.agent.model.current = () => undefined
+    expect(await h.run(false, { provider: '', model: '' })).toMatchObject({ mode: 'unavailable' })
+    expect(h.stream).toHaveBeenCalledTimes(3)
     h.stream.mockImplementationOnce(async function* () { throw new Error('provider unavailable') })
-    expect(await h.run(false, route)).toMatchObject({ mode: 'local' })
-    expect(h.stream).toHaveBeenCalledTimes(1)
-    expect(h.stream.mock.calls[0]![0]).toMatchObject(route)
+    h.agent.model.current = () => ({ provider: 'p', model: 'm', reasoningEffort: 'high' })
+    expect(await h.run(false, route)).toMatchObject({ mode: 'unavailable' })
+    expect(h.stream).toHaveBeenCalledTimes(4)
+    expect(h.stream.mock.calls[3]![0]).toMatchObject(route)
     expect(h.store.get(fact.id)).toEqual(fact)
   })
 
@@ -128,7 +134,7 @@ describe('project memory research', () => {
     const h = await setup(output, finish)
     const a = h.fact('取消调拨单')
     const b = h.fact('其他规则')
-    expect(await h.run()).toMatchObject({ mode: 'local' })
+    expect(await h.run()).toMatchObject({ mode: 'unavailable' })
     expect(h.store.list()).toEqual([b, a])
   })
 
@@ -136,9 +142,9 @@ describe('project memory research', () => {
     const h = await setup()
     const a = h.fact('调拨取消数量回补。')
     h.store.write({ kind: 'note', title: '历史', content: '曾不回补', tags: [WORK_HISTORY_TAG] })
-    expect(await h.run(true)).toMatchObject({ mode: 'local' })
+    expect(await h.run(true)).toMatchObject({ mode: 'unavailable' })
     h.store.write({ kind: 'decision', title: '意图', content: '调整为不回补' })
-    expect(await h.run()).toMatchObject({ mode: 'local' })
+    expect(await h.run()).toMatchObject({ mode: 'unavailable' })
     expect(h.store.get(a.id)).toEqual(a)
   })
 
@@ -147,7 +153,7 @@ describe('project memory research', () => {
     const a = h.fact('甲')
     const b = h.fact('乙')
     h.during.mockImplementation(() => h.store.update(a.id, { content: '新依据' }))
-    expect(await h.run()).toMatchObject({ mode: 'local' })
+    expect(await h.run()).toMatchObject({ mode: 'unavailable' })
     expect(h.store.get(a.id)).toMatchObject({ content: '新依据', status: 'active' })
     expect(h.store.get(b.id)).toEqual(b)
   })

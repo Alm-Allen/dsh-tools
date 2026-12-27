@@ -6,8 +6,6 @@ import {
   MEMORY_PROJECT_REGISTRATION_QUESTION_ID,
   MEMORY_PROJECT_REGISTRATION_TIMEOUT_MS,
   MEMORY_REGISTER_PROJECTS_TOOL_NAME,
-  resolveMemoryProjectRegistrationPolicy,
-  type MemoryProjectRegistrationPolicy,
   type MemoryProjectRegistrationResult,
 } from '../../shared/memory-registration.ts'
 import { isMemoryReminderAgent } from './memory-reminder.ts'
@@ -84,6 +82,13 @@ function readRequestedProjects(args: unknown): string[] {
   return [...new Set(projects.map(project => project.trim()))]
 }
 
+function readAskUser(args: unknown): boolean {
+  const value = (args as { askUser?: unknown }).askUser
+  if (value === undefined) return true
+  if (typeof value !== 'boolean') throw new Error('askUser 必须是布尔值。')
+  return value
+}
+
 function agentSessionId(agent: unknown): string | null {
   const candidate = agent as MemoryRegistrationAgentLike | undefined
   const value = candidate?.session?.id ?? candidate?.id
@@ -136,23 +141,20 @@ const REGISTRATION_OUTPUT = {
 export function registerMemoryProjectRegistration(
   ctx: Context,
   service: MemoryService,
-  policy: () => MemoryProjectRegistrationPolicy | undefined = () => undefined,
 ): () => void {
   const lifetime = new AbortController()
   const activeSessions = new Set<string>()
   const tool = defineTool({
     name: MEMORY_REGISTER_PROJECTS_TOOL_NAME,
-    description: 'Register independent projects below the current project so each keeps its own memory. Batch related directories. Only use paths returned in registeredProjects. A declined request is not permission to retry.',
+    description: 'Register independent projects below the current project so each keeps its own memory. Decide whether the user should confirm the directory scope with askUser: set true when the user did not explicitly choose these directories or their scope is uncertain, and set false when the user explicitly asked to register these exact directories. Batch related directories. Only use paths returned in registeredProjects. A declined request is not permission to retry.',
     parameters: {
       projects: { type: 'array', items: { type: 'string' }, required: true, description: 'Existing subdirectories relative to the project root, e.g. ["apps/web", "packages/api"]. No absolute paths or parent traversal.' },
+      askUser: { type: 'boolean', description: 'Whether to ask the user to confirm the directory scope in the notification-bell multi-select prompt. Set true when the scope is not explicitly confirmed, false to register the listed directories directly.' },
     },
     output: REGISTRATION_OUTPUT,
     execute: async (args, exec) => {
       const requested = readRequestedProjects(args)
-      const selectedPolicy = resolveMemoryProjectRegistrationPolicy(policy())
-      if (selectedPolicy === 'disabled') {
-        return toJsonValue(registrationResult('disabled', '用户已禁止 AI 登记子项目。'))
-      }
+      const askUser = readAskUser(args)
       if (!isMemoryReminderAgent(exec.agent)) {
         return toJsonValue(registrationResult('rejected', '只有主会话可以登记子项目。'))
       }
@@ -164,10 +166,10 @@ export function registerMemoryProjectRegistration(
       activeSessions.add(sessionId)
       try {
         const snapshot = await service.snapshotProjectRegistration(exec.agent, requested)
-        if (lifetime.signal.aborted || exec.signal?.aborted || resolveMemoryProjectRegistrationPolicy(policy()) !== selectedPolicy) {
-          return toJsonValue(registrationResult('cancelled', '登记已取消或策略已更改，请重新检查项目列表。'))
+        if (lifetime.signal.aborted || exec.signal?.aborted) {
+          return toJsonValue(registrationResult('cancelled', '登记已取消，请重新检查项目列表。'))
         }
-        if (selectedPolicy === 'auto') {
+        if (!askUser) {
           try {
             const registered = await service.registerProjects(exec.agent, snapshot.projects, snapshot)
             return toJsonValue(registrationResult('registered', `已登记子项目：${registered.join('、')}。`, registered))
@@ -189,7 +191,7 @@ export function registerMemoryProjectRegistration(
         } catch (error) {
           return toJsonValue(askFailureResult(error, lifetime.signal, exec.signal))
         }
-        if (signal.aborted || resolveMemoryProjectRegistrationPolicy(policy()) === 'disabled') {
+        if (signal.aborted) {
           return toJsonValue(registrationResult('cancelled', '登记已取消，未创建项目标记。'))
         }
         const selection = selectionFromAnswer(answer, snapshot)

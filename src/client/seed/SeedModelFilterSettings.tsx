@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import {
   Button, Modal, SegmentedControl, SegmentedTabs, Switch, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { MEMORY_MAINTENANCE_MODEL_FIELD, MEMORY_RESEARCH_MODEL_FIELD } from '../../shared/memory-contracts.ts'
 import { OPTIMIZER_FIELD, OPTIMIZER_PATH, optimizerModelOf, type OptimizerEfforts, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import {
   isExcludedSeedModel, REASONING_SEED_MODELS_PATH,
@@ -14,6 +13,7 @@ import type { MemoryLocaleKey } from '../memory/locales.ts'
 import { ArchivedSessionsTab } from '../archived-sessions/ArchivedSessionsTab.tsx'
 import { MemoryManager } from '../memory/MemoryManager.tsx'
 import { AdvisorModelSettings } from '../advisor/AdvisorModelSettings.tsx'
+import { MemoryModelSettings } from './MemoryModelSettings.tsx'
 import { setSeedDisabledModels } from './model-filter-store.ts'
 import { EffortRouteMenu, ModelRouteMenu, matchingModelGroups, useModelEfforts } from '../ModelRoutePicker.tsx'
 import { ModelLogo, groupBrandMark, modelBrandMark } from '../ModelLogo.tsx'
@@ -191,7 +191,7 @@ export function ModelEffortRow({ t, feature, selected, levels, disabled, saving,
 }
 
 function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, loadFailed }: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
-  modelField: typeof OPTIMIZER_FIELD | typeof MEMORY_RESEARCH_MODEL_FIELD | typeof MEMORY_MAINTENANCE_MODEL_FIELD
+  modelField: typeof OPTIMIZER_FIELD
   snapshot: SettingsSnapshot
   groups: readonly ReasoningSeedProviderGroupDto[]
   loading: boolean
@@ -200,7 +200,7 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
   const [saving, setSaving] = useState<'model' | 'effort'>()
   const [failed, setFailed] = useState<'model' | 'effort'>()
   const [retry, setRetry] = useState(0)
-  const feature = modelField === OPTIMIZER_FIELD ? 'optimizer' : modelField === MEMORY_RESEARCH_MODEL_FIELD ? 'research' : 'maintenance'
+  const feature = 'optimizer' as const
   const configured = snapshot?.value?.[modelField]
   const selected = optimizerModelOf(configured)
   const provider = groups.find(group => group.id === selected?.provider)
@@ -256,7 +256,7 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
 function ConfigControlRow({ configForm, snapshot, field, fallback, label, hint, info, meta, last, t }: Pick<SeedModelFilterProps, 'configForm' | 't'> & {
   readonly snapshot: SettingsSnapshot
   readonly field: string
-  readonly fallback: boolean | 'always' | 'ask'
+  readonly fallback: boolean | 'always'
   readonly label: string
   readonly hint: string
   readonly info?: string
@@ -264,11 +264,11 @@ function ConfigControlRow({ configForm, snapshot, field, fallback, label, hint, 
   readonly last?: boolean
 }): React.JSX.Element {
   const id = useId()
-  const [pending, setPending] = useState<boolean | 'off' | 'unfocused' | 'always' | 'ask' | 'auto' | 'disabled' | null>()
+  const [pending, setPending] = useState<boolean | 'off' | 'unfocused' | 'always' | null>()
   const [failed, setFailed] = useState(false)
   const value = pending ?? snapshot?.value?.[field]
   const disabled = pending !== undefined || snapshot?.status !== 'ready' || !snapshot.writable
-  const save = async (next: boolean | 'off' | 'unfocused' | 'always' | 'ask' | 'auto' | 'disabled' | null) => {
+  const save = async (next: boolean | 'off' | 'unfocused' | 'always' | null) => {
     if (!configForm || disabled) return
     setPending(next)
     setFailed(false)
@@ -285,10 +285,6 @@ function ConfigControlRow({ configForm, snapshot, field, fallback, label, hint, 
     overridden={isFieldOverridden(snapshot?.user, [field])} overriddenLabel={t('configOverridden')}
     resetLabel={t('configReset')} resetAriaLabel={t('configResetLabel', { label })} onReset={() => { void save(null) }} resetDisabled={disabled} disabled={disabled}
     status={failed ? <span style={errorStyle} role="alert">{t('configSaveFailed')}</span> : undefined}>
-    {fallback === 'ask' && <SegmentedControl id={id} disabled={disabled} label={label}
-      value={value === 'auto' || value === 'disabled' ? value : fallback}
-      options={(['ask', 'auto', 'disabled'] as const).map(mode => ({ value: mode, label: t(`registration_${mode}`) }))}
-      onChange={next => { void save(next) }} />}
     {fallback === 'always'
       ? <SegmentedControl id={id} disabled={disabled} label={label}
           value={value === 'off' || value === 'unfocused' ? value : fallback}
@@ -596,28 +592,17 @@ function SettingsPage({ t, configForm, archivedT, memoryT, memoryPickDirectory }
     </section>
 
     <section {...panelProps('memory')}>
-      <SettingsGroup title={t('runtimeContextGroup')}>
-        <ConfigControlRow {...rowProps} field="memoryRuntimeContextEnabled" fallback={true}
-          label={t('runtimeContextLabel')} hint={t('runtimeContextHint')} last />
-      </SettingsGroup>
-      <SettingsGroup title={t('groupMemoryProjects')}>
-        <ConfigControlRow {...rowProps} field="memoryProjectRegistrationPolicy" fallback="ask"
-          label={t('registrationLabel')} hint={t('registrationHint')} last />
-      </SettingsGroup>
-      <SettingsGroup title={t('groupResearch')} aside={loadError !== null && <>
+      <SettingsGroup title={t('groupMemorySettings')} aside={loadError !== null && <>
         <span style={errorStyle} role="alert">{t('filterLoadFailed')}</span>
         <Button variant="outline" size="sm" onClick={() => setReload(n => n + 1)}>{t('filterRetry')}</Button>
       </>}>
-        <ConfigControlRow {...rowProps} field="memoryResearchEnabled" fallback={false}
-          label={t('researchEnabledLabel')} hint={t('researchEnabledHint')} />
-        <ConfigControlRow {...rowProps} field="memoryResearchOnStart" fallback={false}
+        <MemoryModelSettings {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
+        <ConfigControlRow {...rowProps} field="memoryResearchOnStart" fallback={true}
           label={t('researchOnStartLabel')} hint={t('researchOnStartHint')} />
-        <ModelRouteRows modelField={MEMORY_RESEARCH_MODEL_FIELD} {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
-      </SettingsGroup>
-      <SettingsGroup title={t('groupMaintenance')}>
-        <ConfigControlRow {...rowProps} field="memoryMaintenanceEnabled" fallback={false}
+        <ConfigControlRow {...rowProps} field="memoryMaintenanceEnabled" fallback={true}
           label={t('maintenanceEnabledLabel')} hint={t('maintenanceEnabledHint')} />
-        <ModelRouteRows modelField={MEMORY_MAINTENANCE_MODEL_FIELD} {...rowProps} groups={snapshot?.groups ?? []} loading={loading} loadFailed={loadError !== null} />
+        <ConfigControlRow {...rowProps} field="memoryRuntimeContextEnabled" fallback={true}
+          label={t('runtimeContextLabel')} hint={t('runtimeContextHint')} last />
       </SettingsGroup>
       {memoryT !== undefined && <MemoryManager t={memoryT} onSuccess={showSuccess} pickDirectory={memoryPickDirectory} />}
     </section>

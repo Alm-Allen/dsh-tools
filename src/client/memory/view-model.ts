@@ -1,4 +1,4 @@
-import type { MemoryKindDto, MemoryRecordDto } from '../../shared/memory-contracts.ts'
+import { MEMORY_MANAGEMENT_PAGE_SIZE, type MemoryKindDto, type MemoryRecordDto } from '../../shared/memory-contracts.ts'
 
 export const MEMORY_KIND_ORDER: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note']
 
@@ -24,6 +24,14 @@ export function groupMemoryRecordsByKind(records: readonly MemoryRecordDto[]): M
 
 export function splitMemoryTags(value: string): string[] {
   return [...new Set(value.split(/[,，\n]/).map(tag => tag.trim()).filter(Boolean))]
+}
+
+export function memoryPageCount(total: number): number {
+  return Math.max(1, Math.ceil(Math.max(0, total) / MEMORY_MANAGEMENT_PAGE_SIZE))
+}
+
+export function memoryPageOffset(page: number): number {
+  return (Math.max(1, Math.trunc(page)) - 1) * MEMORY_MANAGEMENT_PAGE_SIZE
 }
 
 export function hasMemorySearchQuery(searchText: string, query: string): boolean {

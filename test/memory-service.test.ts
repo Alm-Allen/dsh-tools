@@ -75,9 +75,8 @@ describe('memory tools', () => {
     process.env.DSH_HOME = await tempDir('tools-home')
     const project = await tempDir('tools')
     const researchModel = vi.fn(() => ({ provider: 'review', model: 'reader' }))
-    const researchEnabled = vi.fn(() => false)
     const stream = vi.fn(async function* () {
-      yield { type: 'text-delta', index: 0, text: JSON.stringify({ findings: [], conflicts: [] }) }
+      yield { type: 'text-delta', index: 0, text: JSON.stringify({ findings: [{ text: '命中记忆', refs: [1] }], conflicts: [] }) }
       yield { type: 'finish', reason: { kind: 'stop' } }
     })
     const registered = new Map<string, { description?: string; execute(args: unknown, exec: unknown): Promise<unknown> }>()
@@ -90,7 +89,9 @@ describe('memory tools', () => {
       llm: { isModelInCatalog: async () => true, stream },
     } as never
     const { installMemory } = await import('../src/host/memory/index.ts')
-    const stop = installMemory(ctx, { memoryResearchEnabled: { get: researchEnabled }, memoryResearchModelRoute: { get: researchModel } })
+    const stop = installMemory(ctx, {
+      memoryMaintenanceEnabled: { get: () => false }, memoryModelRoute: { get: researchModel },
+    })
     expect([...registered.keys()]).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write']))
     expect(registered.has('memory_research')).toBe(false)
     const agent = { session: { id: 's', header: { cwd: project } } }
@@ -101,20 +102,18 @@ describe('memory tools', () => {
     const id = written.memory.id
     expect(await call('memory_write', data)).toMatchObject({ memory: { id } })
     await expect(call('memory_write', { ...data, tags: [' work-history '] })).rejects.toThrow('work-history')
-    for (const name of ['memory_search', 'memory_vector_search']) {
-      expect(await call(name, { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
-    }
-    expect(stream).not.toHaveBeenCalled()
-    researchEnabled.mockReturnValue(true)
-    researchModel.mockReturnValueOnce({ provider: 'review', model: ' ' })
-    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
-    expect(stream).not.toHaveBeenCalled()
-    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [], reviews: [{ mode: 'research' }] })
-    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ provider: 'review', model: 'reader' }))
     expect(await call('memory_vector_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
-    researchEnabled.mockReturnValue(false)
-    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
+    expect(stream).not.toHaveBeenCalled()
+    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }], reviews: [{ mode: 'research' }] })
+    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ provider: 'review', model: 'reader' }))
+    researchModel.mockReturnValueOnce({ provider: 'review', model: ' ' })
+    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [], reviews: [{ mode: 'unavailable' }] })
     expect(stream).toHaveBeenCalledTimes(1)
+    agent.model = { current: () => ({ provider: 'session-provider', model: 'session-model', reasoningEffort: 'high' }) }
+    researchModel.mockReturnValueOnce({ provider: '', model: '' })
+    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }], reviews: [{ mode: 'research' }] })
+    expect(stream).toHaveBeenLastCalledWith(expect.objectContaining({ provider: 'session-provider', model: 'session-model', reasoningEffort: 'high' }))
+    expect(stream).toHaveBeenCalledTimes(2)
     const flagged = { id, revision: 1, status: 'needs_review', reason: '是否还在使用 FTS5 有待核实' }
     expect(await call('memory_update', flagged)).toMatchObject({ memory: { status: 'needs_review', revision: 2 } })
     expect(await call('memory_list', { status: 'needs_review' })).toMatchObject({ memories: [{ id }] })
@@ -122,8 +121,11 @@ describe('memory tools', () => {
     const sentence = '只在全文检索时使用 FTS5。'
     expect(await call('memory_update', { id, revision: 2, status: 'active', reason: '已核实', sentence })).toMatchObject({ memory: { title: sentence, content: sentence, status: 'active', revision: 3 } })
     expect(await call('memory_read', { id, revision: 1 })).toMatchObject({ memory: { content: data.sentence } })
-    expect(await call('memory_search', { query: 'SQLite' })).toEqual({ hits: [] })
+    expect(await call('memory_search', { query: 'SQLite' })).toMatchObject({ hits: [{ id }] })
+    expect(stream).toHaveBeenCalledTimes(3)
     await call('memory_update', { id, revision: 3, status: 'superseded', reason: '已取代' })
+    expect(await call('memory_search', { query: 'SQLite' })).toEqual({ hits: [] })
+    expect(stream).toHaveBeenCalledTimes(3)
     expect(await call('memory_list', {})).toEqual({ memories: [] })
     expect(await call('memory_list', { status: 'superseded' })).toMatchObject({ memories: [{ id }] })
     const workHistoryWritten = await registered.get('work_history_write')!.execute({ content: '完成本轮改动。测试通过。' }, { agent }) as { status: string; message: string; memory: { content: string } }
@@ -135,6 +137,7 @@ describe('memory tools', () => {
     expect(history.memories).toHaveLength(1)
     expect(await call('memory_search', { query: '完成' })).toEqual({ hits: [] })
     expect(await call('memory_search', { query: '完成', includeHistory: true })).toMatchObject({ hits: [{ id: history.memories[0]!.id }] })
+    expect(stream).toHaveBeenCalledTimes(4)
     const attempt = { id: history.memories[0]!.id, revision: 1, reason: '历史不代表现状' }
     await expect(call('memory_update', attempt)).rejects.toThrow('工作历史')
     await expect(call('memory_delete', attempt)).rejects.toThrow('工作历史')

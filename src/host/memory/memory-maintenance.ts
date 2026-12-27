@@ -3,14 +3,13 @@ import path from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { MemoryProjectRegistrationPolicy } from '../../shared/memory-registration.ts'
-import { optimizerModelOf, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
+import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import { MEMORY_MAINTENANCE_DISCOVERY_KIND, candidateNameFromTouchedPath, discoverDirectSubdirectoryCandidates, discoveryPayloadOf, type DirectSubdirectoryCandidate } from './discovery.ts'
 import { findProjectIdentityRecord, readProjectIdentityRegistry } from './identity.ts'
 import { MemoryMaintenanceStore, type MemoryDiscoveryCandidate, type MemoryMaintenanceTask } from './maintenance-store.ts'
 import { enqueueMemoryReview, handleMemoryReviewTask } from './maintenance-review.ts'
 import { registerMemoryMaintenanceRoute } from './maintenance-routes.ts'
-import { requestMemoryModel } from './memory-model.ts'
+import { requestMemoryModel, resolveMemoryModelRoute } from './memory-model.ts'
 import { isMemoryReminderAgent } from './memory-reminder.ts'
 import { normalizeProjectPath } from './project-root.ts'
 import type { MemoryProjectContext, MemoryProjectRegistrationSnapshot, MemoryService } from './service.ts'
@@ -50,7 +49,6 @@ export function parseMemoryMaintenanceClassification(text: string): MemoryMainte
 export interface MemoryMaintenanceWorkerOptions {
   readonly enabled?: () => boolean
   readonly model?: () => OptimizerModel | undefined
-  readonly policy?: () => MemoryProjectRegistrationPolicy | undefined
   readonly timeoutMs?: number
   readonly reviewTimeoutMs?: number
   readonly leaseMs?: number
@@ -72,19 +70,6 @@ export function memoryMaintenanceErrorCode(error: unknown): string {
     if (error.name === 'TimeoutError') return 'timeout'
   }
   return 'maintenance_error'
-}
-
-async function maintenanceModelRoute(ctx: Context, configured: OptimizerModel | undefined, signal: AbortSignal) {
-  const route = optimizerModelOf(configured)
-  if (!route) return undefined
-  if (!await ctx.llm.isModelInCatalog(route.provider, route.model)) return undefined
-  signal.throwIfAborted()
-  const { provider, model, reasoningEffort } = route
-  if (reasoningEffort === undefined) return { provider, model }
-  const info = await ctx.llm.resolveModelInfo(provider, model, signal)
-  const effort = info.reasoning?.efforts.find(level => level.id === reasoningEffort)
-  if (!effort) return undefined
-  return { provider, model, reasoningEffort: effort.id }
 }
 
 export class MemoryMaintenanceWorker {
@@ -376,7 +361,10 @@ export class MemoryMaintenanceWorker {
   private async handleMemoryReview(task: MemoryMaintenanceTask): Promise<void> {
     const signal = this.taskSignal(this.reviewTimeoutMs)
     const request = async (system: string, input: Record<string, unknown>): Promise<string | undefined> => {
-      const route = await maintenanceModelRoute(this.ctx, this.options.model?.(), signal)
+      const configured = this.options.model?.()
+      const route = await resolveMemoryModelRoute(this.ctx, {
+        ...(configured === undefined ? {} : { configured }), signal,
+      })
       if (route === undefined) return undefined
       return requestMemoryModel(this.ctx, route, {
         purpose: 'memory-maintenance', system, input, maxTokens: MEMORY_MAINTENANCE_REVIEW_MAX_TOKENS, signal,
@@ -392,9 +380,6 @@ export class MemoryMaintenanceWorker {
     if (candidate === undefined || candidate.fingerprint !== payload.fingerprint) {
       this.store.complete(task.id, task.revision, { ignored: 'stale-candidate' }); return
     }
-    if (this.options.policy?.() === 'disabled') {
-      this.store.complete(task.id, task.revision, { decision: 'disabled' }); return
-    }
     const alreadyRegistered = await this.isRegisteredChild(task.projectKey, candidate.name)
     if (this.disposed || !this.isEnabled() || !this.store.ownsClaim(task)) return
     if (alreadyRegistered) {
@@ -405,10 +390,13 @@ export class MemoryMaintenanceWorker {
     if (answered !== undefined) { await this.answerCandidate(task, candidate, answered.answer); return }
     if (candidate.decision !== 'pending') { this.store.complete(task.id, task.revision, { decision: candidate.decision }); return }
 
-    const route = await maintenanceModelRoute(this.ctx, this.options.model?.(), this.taskSignal(this.timeoutMs))
+    const signal = this.taskSignal(this.timeoutMs)
+    const configured = this.options.model?.()
+    const route = await resolveMemoryModelRoute(this.ctx, {
+      ...(configured === undefined ? {} : { configured }), signal,
+    })
     if (this.disposed || !this.isEnabled() || !this.store.ownsClaim(task)) return
     if (route === undefined) { this.store.retry(task.id, task.revision, 'model_unavailable', { retryable: false }); return }
-    const signal = this.taskSignal(this.timeoutMs)
     const output = await requestMemoryModel(this.ctx, route, {
       purpose: 'memory-maintenance', system: MEMORY_MAINTENANCE_DISCOVERY_PROMPT,
       input: { name: candidate.name, evidence: candidate.evidence },
@@ -428,8 +416,8 @@ export class MemoryMaintenanceWorker {
       this.store.setDiscoveryCandidateDecision(latest.id, latest.revision, 'ordinary')
       this.store.complete(task.id, task.revision, { verdict: parsed.verdict }); return
     }
-    if (parsed.verdict === 'independent' && parsed.confidence === 'high' && this.options.policy?.() === 'auto') {
-      await this.registerCandidate(task, latest, 'auto'); return
+    if (parsed.verdict === 'independent' && parsed.confidence === 'high') {
+      await this.registerCandidate(task, latest); return
     }
     this.store.setDiscoveryCandidateDecision(latest.id, latest.revision, parsed.verdict)
     this.store.waitForUser(task.id, task.revision, {
@@ -445,18 +433,14 @@ export class MemoryMaintenanceWorker {
 
   private async answerCandidate(task: MemoryMaintenanceTask, candidate: MemoryDiscoveryCandidate, answer: unknown): Promise<void> {
     const choice = answerChoice(answer)
-    if (choice === 'register' && this.options.policy?.() !== 'disabled') { await this.registerCandidate(task, candidate, 'answer'); return }
+    if (choice === 'register') { await this.registerCandidate(task, candidate); return }
     if (choice === 'keep') { this.store.setDiscoveryCandidateDecision(candidate.id, candidate.revision, 'dismissed'); this.store.complete(task.id, task.revision, { choice }); return }
     if (choice === 'defer') { this.store.complete(task.id, task.revision, { choice }); return }
     this.store.complete(task.id, task.revision, { choice: choice ?? 'defer' })
   }
 
-  private async registerCandidate(task: MemoryMaintenanceTask, candidate: MemoryDiscoveryCandidate, authorization: 'auto' | 'answer'): Promise<void> {
+  private async registerCandidate(task: MemoryMaintenanceTask, candidate: MemoryDiscoveryCandidate): Promise<void> {
     if (this.disposed || !this.isEnabled() || !this.store.ownsClaim(task)) return
-    const policy = this.options.policy?.()
-    if (policy === 'disabled' || (authorization === 'auto' && policy !== 'auto')) {
-      this.store.complete(task.id, task.revision, { decision: 'policy_changed' }); return
-    }
     const identity = this.service.projectIdentity(task.projectKey)
     let record: ReturnType<typeof findProjectIdentityRecord>
     try { record = findProjectIdentityRecord(readProjectIdentityRegistry(this.options.home?.()), task.projectKey) } catch { record = undefined }
@@ -491,10 +475,6 @@ export class MemoryMaintenanceWorker {
     if (current === undefined || current.directoryIdentity !== candidate.directoryIdentity || current.fingerprint !== candidate.fingerprint) {
       this.store.complete(task.id, task.revision, { decision: 'stale' }); return
     }
-    const currentPolicy = this.options.policy?.()
-    if (currentPolicy === 'disabled' || (authorization === 'auto' && currentPolicy !== 'auto')) {
-      this.store.complete(task.id, task.revision, { decision: 'policy_changed' }); return
-    }
     try {
       await this.service.registerProjects(agent, [candidate.name], snapshot)
     } catch {
@@ -528,7 +508,8 @@ export function installMemoryMaintenance(ctx: Context, service: MemoryService, o
   })
   const stopService = service.onMaintenanceChange(projectKey => worker.notifyServiceChange(projectKey))
   const stopVolatile = ctx.on('loader/volatile-update', paths => {
-    if (paths.some(([key]) => key === 'memoryMaintenanceEnabled' || key === 'memoryMaintenanceModelRoute' || key === 'memoryProjectRegistrationPolicy')) worker.refresh()
+    if (paths.some(([key]) => key === 'memoryMaintenanceEnabled' || key === 'memoryModelRoute'
+      || key === 'memoryResearchModelRoute' || key === 'memoryMaintenanceModelRoute')) worker.refresh()
   })
   const stopRoute = registerMemoryMaintenanceRoute(ctx, {
     service,

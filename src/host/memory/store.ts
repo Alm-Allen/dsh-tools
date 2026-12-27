@@ -65,6 +65,7 @@ export interface MemoryListOptions {
   readonly kind?: MemoryKind
   readonly tag?: string
   readonly limit?: number
+  readonly offset?: number
   readonly status?: MemoryStatus
   readonly knowledgeOnly?: boolean
 }
@@ -394,8 +395,13 @@ export class SqliteMemoryStore {
     return row ? JSON.parse(String(row.snapshot)) as MemoryRecord : undefined
   }
 
-  count(): number {
-    const row = this.db.prepare('SELECT COUNT(*) AS count FROM memories WHERE project_key = ? AND deleted_at IS NULL').get(this.projectKey) as { count: number }
+  count(options: MemoryListOptions = {}): number {
+    const where = ['deleted_at IS NULL', 'project_key = ?']
+    const params: (string | number)[] = [this.projectKey]
+    if (options.kind !== undefined) { where.push('kind = ?'); params.push(options.kind) }
+    if (options.tag !== undefined) { where.push('EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)'); params.push(options.tag) }
+    filterKnowledge(where, params, options)
+    const row = this.db.prepare(`SELECT COUNT(*) AS count FROM memories m WHERE ${where.join(' AND ')}`).get(...params) as { count: number }
     return Number(row.count)
   }
 
@@ -417,7 +423,8 @@ export class SqliteMemoryStore {
     if (options.tag !== undefined) { where.push('EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)'); params.push(options.tag) }
     filterKnowledge(where, params, options)
     params.push(Math.max(1, Math.min(options.limit ?? 100, 500)))
-    const rows = this.db.prepare(`SELECT * FROM memories m WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, created_at DESC, id ASC LIMIT ?`).all(...params) as unknown as MemoryRow[]
+    params.push(Math.max(0, Math.trunc(options.offset ?? 0)))
+    const rows = this.db.prepare(`SELECT * FROM memories m WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, created_at DESC, id ASC LIMIT ? OFFSET ?`).all(...params) as unknown as MemoryRow[]
     return rows.map(recordOf)
   }
 
@@ -697,7 +704,7 @@ export class SqliteMemoryStore {
     if (options.kind !== undefined) { where.push('m.kind = ?'); params.push(options.kind) }
     if (options.tag !== undefined) { where.push("EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)"); params.push(options.tag) }
     filterKnowledge(where, params, options)
-    const limit = Math.max(1, Math.min(options.limit ?? 20, 100))
+    const limit = Math.max(1, Math.min(options.limit ?? 20, 500))
     params.push(limit)
     const rows = this.db.prepare(`SELECT m.*, bm25(memory_fts) AS rank FROM memory_fts JOIN memories m ON m.id = memory_fts.memory_id WHERE ${where.join(' AND ')} ORDER BY rank, m.updated_at DESC, m.id ASC LIMIT ?`).all(...params) as unknown as Array<MemoryRow & { rank: number }>
     const hits = rows.map(row => ({ record: recordOf(row), score: -row.rank }))
@@ -705,7 +712,7 @@ export class SqliteMemoryStore {
     if (hits.length >= limit) return hits
     const seen = new Set(hits.map(hit => hit.record.id))
     const needles = tokens.map(token => token.toLocaleLowerCase())
-    for (const record of this.list({ ...options, limit: 500 })) {
+    for (const record of this.list({ ...options, limit: 500, offset: 0 })) {
       if (seen.has(record.id)) continue
       const haystack = [record.title, record.summary, record.content, record.tags.join(' ')].join('\n').toLocaleLowerCase()
       if (!needles.every(needle => haystack.includes(needle))) continue
@@ -719,7 +726,7 @@ export class SqliteMemoryStore {
     if (!this.vectorIndexMatchesCurrent()) return []
     const queryVector = this.embeddingVector(query)
     if (queryVector.every(value => value === 0)) return []
-    const limit = Math.max(1, Math.min(options.limit ?? 10, 100))
+    const limit = Math.max(1, Math.min(options.limit ?? 10, 500))
     const queryBytes = vectorBuffer(queryVector)
     if (options.tag === undefined && !options.knowledgeOnly && !options.status) {
       const where = ['embedding MATCH ?', 'k = CAST(? AS INTEGER)', 'project_key = ?', 'model = ?', 'version = CAST(? AS INTEGER)']
