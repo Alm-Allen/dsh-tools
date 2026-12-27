@@ -179,16 +179,13 @@ function requireRegistry(services: ArchivedSessionsServices): ArchivedSessionsRe
   return services.workspaceRegistry
 }
 
-/**
- * DSH 0.4.0-rc.1 的 session-controller 只保存 Agent，不保留 AgentHandle；按 id 释放只能找到
- * agent-loop 注册在 owner fiber 上的唯一生命周期 effect，调用它才会走完整的
- * cancel → whenIdle → scope → data.close → detachAgent → detachSession 清理。
- */
-export function findAgentLifecycleDisposer(agent: unknown, sessionId: string): (() => unknown) | undefined {
-  const ownerFiber = (agent as { ctx?: { fiber?: { parent?: { fiber?: { _disposables?: Iterable<unknown> } } } } })
-    .ctx?.fiber?.parent?.fiber
-  if (ownerFiber?._disposables === undefined) return undefined
-  for (const candidate of ownerFiber._disposables) {
+interface AgentLifecycleFiberLike {
+  readonly _disposables?: Iterable<unknown>
+}
+
+function findLifecycleEffectInFiber(fiber: AgentLifecycleFiberLike | undefined, sessionId: string): (() => unknown) | undefined {
+  if (fiber?._disposables === undefined) return undefined
+  for (const candidate of fiber._disposables) {
     if (typeof candidate !== 'function') continue
     for (const key of Object.getOwnPropertySymbols(candidate)) {
       const meta = Reflect.get(candidate, key) as { label?: unknown } | undefined
@@ -198,10 +195,33 @@ export function findAgentLifecycleDisposer(agent: unknown, sessionId: string): (
   return undefined
 }
 
+/**
+ * DSH 0.4.0-rc.1 的 session-controller 只保存 Agent，不保留 AgentHandle；按 id 释放只能找到
+ * agent-loop 注册在 owner fiber 上的唯一生命周期 effect，调用它才会走完整的
+ * cancel → whenIdle → scope → data.close → detachAgent → detachSession 清理。
+ * Web 会话的 owner fiber 是 session-controller，不是 agent scope 的父 fiber，因此还要扫描注册表。
+ */
+export function findAgentLifecycleDisposer(
+  agent: unknown, sessionId: string, registry?: Context['registry'],
+): (() => unknown) | undefined {
+  const ownerFiber = (agent as { ctx?: { fiber?: { parent?: { fiber?: AgentLifecycleFiberLike } } } })
+    .ctx?.fiber?.parent?.fiber
+  const direct = findLifecycleEffectInFiber(ownerFiber, sessionId)
+  if (direct !== undefined) return direct
+  if (registry === undefined) return undefined
+  for (const runtime of registry.values()) {
+    for (const fiber of runtime.fibers) {
+      const found = findLifecycleEffectInFiber(fiber, sessionId)
+      if (found !== undefined) return found
+    }
+  }
+  return undefined
+}
+
 export async function releaseLiveArchivedSession(ctx: Context, sessionId: string): Promise<void> {
   const agent = ctx.get('agents')?.get(SessionId(sessionId))
   if (agent !== undefined) {
-    const dispose = findAgentLifecycleDisposer(agent, sessionId)
+    const dispose = findAgentLifecycleDisposer(agent, sessionId, ctx.registry)
     if (dispose === undefined) throw new Error('找不到该会话的 Agent 生命周期，无法安全关闭。')
     await dispose()
   }

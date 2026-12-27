@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { symbols } from '@deepseek-ai/cordis'
+import { Context, symbols } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
@@ -431,5 +431,15 @@ describe('archived sessions mutation', () => {
     const agent = { ctx: { fiber: { parent: { fiber: { _disposables: [unrelated, lifecycle] } } } } }
     expect(findAgentLifecycleDisposer(agent, 's1')).toBe(lifecycle)
     expect(findAgentLifecycleDisposer(agent, 'missing')).toBeUndefined()
+  })
+
+  it('finds the lifecycle effect on the session-controller fiber', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const owner = await ctx.plugin(() => {})
+    const loop = await ctx.plugin(() => {})
+    const lifecycle = owner.ctx.effect(() => () => {}, 'agentLoop.lifecycle(s1)')
+    const agent = { ctx: { fiber: { parent: loop.ctx } } }
+    expect(findAgentLifecycleDisposer(agent, 's1', ctx.registry)).toBe(lifecycle)
   })
 })
