@@ -8,7 +8,7 @@ import { SqliteMemoryStore } from '../src/host/memory/store.ts'
 import { listManagedMemories, listMemoryProjectSummaries, parseMemoryManagementQuery, registerMemoryTransferRoute } from '../src/host/memory/management.ts'
 import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
 import { buildMemoryManagementUrl } from '../src/client/memory/management-api.ts'
-import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, memoryPageCount, memoryPageOffset, splitMemoryTags } from '../src/client/memory/view-model.ts'
+import { DEFAULT_MEMORY_KIND_FILTER, getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, memoryPageCount, memoryPageOffset, splitMemoryTags, toggleMemoryKindFilter } from '../src/client/memory/view-model.ts'
 import { MEMORY_MANAGEMENT_PAGE_SIZE, MEMORY_MANAGEMENT_PATH, WORK_HISTORY_TAG, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
 import { MEMORY_TRANSFER_PATH } from '../src/shared/memory-transfer.ts'
 
@@ -30,11 +30,15 @@ describe('memory management API contract', () => {
     expect(url.searchParams.get('limit')).toBe('20')
     expect(url.searchParams.get('offset')).toBe('20')
     expect(new URL(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), mode: 'list', offset: 0 }), 'http://dsh.local').searchParams.has('offset')).toBe(false)
+    const multiple = new URL(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), mode: 'list', kinds: ['fact', 'work-history'] }), 'http://dsh.local')
+    expect(multiple.searchParams.getAll('kind')).toEqual(['fact', 'work-history'])
   })
 
   it('parses and validates the management query', () => {
     expect(parseMemoryManagementQuery(new URLSearchParams('project=' + 'a'.repeat(64)))).toMatchObject({ mode: 'list', limit: 10, offset: 0 })
     expect(parseMemoryManagementQuery(new URLSearchParams('project=' + 'a'.repeat(64) + '&limit=20&offset=30'))).toMatchObject({ limit: 20, offset: 30 })
+    expect(parseMemoryManagementQuery(new URLSearchParams('project=' + 'a'.repeat(64) + '&kind=fact&kind=work-history'))).toMatchObject({ kinds: ['fact', 'work-history'] })
+    expect(parseMemoryManagementQuery(new URLSearchParams('project=' + 'a'.repeat(64) + '&kind=fact,note'))).toMatchObject({ kinds: ['fact', 'note'] })
     expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&mode=unknown'))).toThrow('检索模式')
     expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&mode=vector'))).toThrow('检索词')
     expect(() => parseMemoryManagementQuery(new URLSearchParams('project=x&kind=bad'))).toThrow('记忆类型')
@@ -133,6 +137,10 @@ describe('memory management API contract', () => {
     expect(listed.total).toBe(1)
     expect(listed.records[0]).toMatchObject({ id: record.id, tags: [WORK_HISTORY_TAG] })
     expect(listManagedMemories(service, { projectKey, mode: 'list', tag: WORK_HISTORY_TAG, limit: 100 }).records.map(item => item.id)).toEqual([record.id])
+    expect(listManagedMemories(service, { projectKey, mode: 'list', kinds: ['work-history'], limit: 100 }).records.map(item => item.id)).toEqual([record.id])
+    const note = await service.write(agent, { kind: 'note', title: '普通笔记', content: '不是工作历史。' })
+    expect(listManagedMemories(service, { projectKey, mode: 'list', kinds: ['note'], limit: 100 }).records.map(item => item.id)).toEqual([note.id])
+    expect(listManagedMemories(service, { projectKey, mode: 'list', kinds: ['note', 'work-history'], limit: 100 }).total).toBe(2)
     service.close()
   })
 })
@@ -142,6 +150,12 @@ describe('memory manager view model', () => {
   it('groups records by kind in stable display order', () => {
     const groups = groupMemoryRecordsByKind([record('n', 'note'), record('f', 'fact'), record('f2', 'fact')])
     expect(groups.map(group => [group.kind, group.records.map(item => item.id)])).toEqual([['fact', ['f', 'f2']], ['note', ['n']]])
+  })
+  it('defaults the kind multi-select to every kind except work history and toggles a kind', () => {
+    expect(DEFAULT_MEMORY_KIND_FILTER).toEqual(['fact', 'decision', 'preference', 'reference', 'note'])
+    expect(DEFAULT_MEMORY_KIND_FILTER).not.toContain('work-history')
+    expect(toggleMemoryKindFilter(DEFAULT_MEMORY_KIND_FILTER, 'work-history')).toContain('work-history')
+    expect(toggleMemoryKindFilter(['fact'], 'fact')).toEqual(['fact'])
   })
   it('splits tags on commas and newlines without duplicates', () => {
     expect(splitMemoryTags(' db, sqlite，性能\n db ')).toEqual(['db', 'sqlite', '性能'])

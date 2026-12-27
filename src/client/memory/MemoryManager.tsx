@@ -3,13 +3,14 @@ import {
   Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconEditOutlineRegular, IconSearchOutlineRegular, IconTrashOutlineRegular, Input, Menu, Modal, SegmentedControl, Tag, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
+  MEMORY_KIND_VALUES,
   MEMORY_MANAGEMENT_PAGE_SIZE,
   WORK_HISTORY_TAG,
   type MemoryKindDto, type MemoryManagementListDto, type MemoryManagementMutation, type MemoryRecordDto, type MemoryProjectSummaryDto, type MemorySearchMode,
 } from '../../shared/memory-contracts.ts'
 import { loadMemoryManagement, loadMemoryProjects, mutateMemory } from './management-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
-import { getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, memoryPageCount, memoryPageOffset, splitMemoryTags } from './view-model.ts'
+import { DEFAULT_MEMORY_KIND_FILTER, getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, memoryPageCount, memoryPageOffset, splitMemoryTags, toggleMemoryKindFilter } from './view-model.ts'
 import { MemoryTransferPanel } from './MemoryTransferPanel.tsx'
 
 type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => string
@@ -87,7 +88,7 @@ const STATUS_LABEL_KEYS: Record<MemoryRecordDto['status'], MemoryLocaleKey> = {
 }
 
 const KIND_LABEL_KEYS: Record<MemoryKindDto, MemoryLocaleKey> = {
-  fact: 'kindFact', decision: 'kindDecision', preference: 'kindPreference', reference: 'kindReference', note: 'kindNote',
+  fact: 'kindFact', decision: 'kindDecision', preference: 'kindPreference', reference: 'kindReference', note: 'kindNote', 'work-history': 'workHistoryTag',
 }
 
 export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProps): React.JSX.Element {
@@ -99,7 +100,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
   const [searchText, setSearchText] = useState('')
   const [query, setQuery] = useState('')
   const [searchMode, setSearchMode] = useState<MemorySearchMode>('fulltext')
-  const [kind, setKind] = useState<MemoryKindDto | ''>('')
+  const [kinds, setKinds] = useState<readonly MemoryKindDto[]>(DEFAULT_MEMORY_KIND_FILTER)
   const [snapshot, setSnapshot] = useState<MemoryManagementListDto | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -137,7 +138,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
       projectKey,
       ...(query === '' ? {} : { query }),
       mode: effectiveMode,
-      ...(kind === '' ? {} : { kind }),
+      kinds,
       limit: MEMORY_MANAGEMENT_PAGE_SIZE,
       offset: memoryPageOffset(page),
     }, controller.signal).then(value => {
@@ -148,7 +149,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
       if (!controller.signal.aborted) setLoading(false)
     })
     return () => { controller.abort() }
-  }, [projectKey, query, searchMode, kind, reloadToken, page])
+  }, [projectKey, query, searchMode, kinds, reloadToken, page])
 
   const groups = useMemo(() => groupMemoryRecordsByKind(snapshot?.records ?? []), [snapshot])
   const pageCount = snapshot === null ? 1 : memoryPageCount(snapshot.total)
@@ -158,11 +159,10 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
   }, [page, pageCount, snapshot])
   const currentProject = projects?.find(project => project.projectKey === projectKey)
   const projectLabel = currentProject === undefined ? t('project') : projectDisplayName(t, currentProject)
-  const kindLabel = kind === '' ? t('allKinds') : t(KIND_LABEL_KEYS[kind])
-  const kindItems = [
-    { id: '', label: t('allKinds') },
-    ...(['fact', 'decision', 'preference', 'reference', 'note'] as const).map(value => ({ id: value, label: t(KIND_LABEL_KEYS[value]) })),
-  ]
+  const allKindsSelected = kinds.length === MEMORY_KIND_VALUES.length
+  const defaultKindsSelected = kinds.length === DEFAULT_MEMORY_KIND_FILTER.length && DEFAULT_MEMORY_KIND_FILTER.every(value => kinds.includes(value))
+  const kindLabel = allKindsSelected ? t('allKinds') : defaultKindsSelected ? t('kindFilterDefault') : t('kindFilterCount', { count: String(kinds.length) })
+  const kindItems = MEMORY_KIND_VALUES.map(value => ({ id: value, label: t(KIND_LABEL_KEYS[value]) }))
   const projectItems = (projects ?? []).map(project => ({ id: project.projectKey, label: projectDisplayName(t, project) + ' · ' + String(project.count) }))
   const searchModeAvailable = hasMemorySearchQuery(searchText, query)
   const searchModeOptions = [
@@ -260,8 +260,8 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
                 <span>{t('project')}：{projectLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
             <Menu open={openMenu === 'kind'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
-              selectedId={kind} items={kindItems}
-              onSelect={id => { setKind(id as MemoryKindDto | ''); setPage(1); setExpandedId(null); setOpenMenu(null); setActionError(null) }}
+              selectedIds={kinds} items={kindItems}
+              onSelect={id => { setKinds(previous => toggleMemoryKindFilter(previous, id as MemoryKindDto)); setPage(1); setExpandedId(null); setActionError(null) }}
               anchor={<Button variant="outline" size="sm" aria-label={t('fieldKind')} aria-haspopup="menu" aria-expanded={openMenu === 'kind'} onClick={() => { setOpenMenu(openMenu === 'kind' ? null : 'kind') }}>
                 <span>{kindLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
@@ -311,7 +311,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
                   {expanded && record.reason && <p style={recordSummaryStyle}>{t('reason')}: {record.reason}</p>}
                   {expanded && <span style={recordTimeStyle}>{t('revision', { revision: String(record.revision) })} · {t('sourceSession')}: {record.sourceSessionId ?? '—'}</span>}
                   <div style={recordFooterStyle}>
-                    {record.tags.length > 0 && <div style={tagListStyle}>{record.tags.map(tag => <Tag key={tag} tone="neutral">{tag === WORK_HISTORY_TAG ? t('workHistoryTag') : tag}</Tag>)}</div>}
+                    {record.tags.some(tag => tag !== WORK_HISTORY_TAG || record.kind !== 'work-history') && <div style={tagListStyle}>{record.tags.filter(tag => tag !== WORK_HISTORY_TAG || record.kind !== 'work-history').map(tag => <Tag key={tag} tone="neutral">{tag === WORK_HISTORY_TAG ? t('workHistoryTag') : tag}</Tag>)}</div>}
                     <span style={spacerStyle} />
                     <span style={recordTimeStyle}>{t('updatedAt', { time: formatTime(record.updatedAt) })}</span>
                     <div style={recordActionsStyle}>
@@ -346,7 +346,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
         </>}>
         {editing !== null && <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldKind')}</label><select value={editing.kind} onChange={event => setEditing({ ...editing, kind: event.target.value as MemoryKindDto })}>
-            {(['fact', 'decision', 'preference', 'reference', 'note'] as const).map(value => <option key={value} value={value}>{t(KIND_LABEL_KEYS[value])}</option>)}
+            {MEMORY_KIND_VALUES.filter(value => value !== 'work-history' || editing.kind === 'work-history').map(value => <option key={value} value={value}>{t(KIND_LABEL_KEYS[value])}</option>)}
           </select></div>
           <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldTitle')}</label><Input value={editing.title} onChange={event => setEditing({ ...editing, title: event.target.value })} /></div>
           <div style={fieldStyle}><label style={fieldLabelStyle}>{t('fieldSummary')}</label><Input value={editing.summary} onChange={event => setEditing({ ...editing, summary: event.target.value })} /></div>

@@ -106,6 +106,16 @@ export class MemoryMaintenanceWorker {
 
   peekStore(): MemoryMaintenanceStore | undefined { return this.storeValue }
 
+  hasUpgradeMaintenance(): boolean {
+    try {
+      for (const project of this.service.listProjects()) {
+        const memoryStore = this.service.existingStore(project.projectKey)
+        if (memoryStore?.hasPendingUpgradeMaintenance() === true && memoryStore.hasPendingMaintenanceReview()) return true
+      }
+    } catch { /* 状态读取失败不能阻塞维护问题接口 */ }
+    return false
+  }
+
   private isEnabled(): boolean { return this.options.enabled?.() !== false }
 
   private warn(error: unknown): void {
@@ -515,6 +525,7 @@ export function installMemoryMaintenance(ctx: Context, service: MemoryService, o
     service,
     store: () => worker.peekStore(),
     onAnswered: () => worker.wake(),
+    maintaining: () => worker.hasUpgradeMaintenance(),
   })
   worker.start()
   return () => {

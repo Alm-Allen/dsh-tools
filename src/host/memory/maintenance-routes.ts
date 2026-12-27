@@ -26,6 +26,7 @@ export interface RegisterMemoryMaintenanceRouteOptions {
   readonly service: MemoryService
   readonly store: () => MemoryMaintenanceStore | undefined
   readonly onAnswered?: (taskId: string) => void
+  readonly maintaining?: () => boolean
 }
 
 export interface MemoryMaintenanceAnswerOutcome {
@@ -137,7 +138,10 @@ export function registerMemoryMaintenanceRoute(ctx: Context, options: RegisterMe
     if (request.method === 'GET') {
       try {
         const store = options.store()
-        const questions: MemoryMaintenanceQuestionsDto = { questions: store === undefined ? [] : await listMemoryMaintenanceQuestions(options.service, store) }
+        const questions: MemoryMaintenanceQuestionsDto = {
+          questions: store === undefined ? [] : await listMemoryMaintenanceQuestions(options.service, store),
+          ...(options.maintaining?.() === true ? { maintaining: true } : {}),
+        }
         sendJson(response, 200, questions)
       } catch {
         sendJson(response, 500, errorBody('无法读取维护问题。'))

@@ -1,6 +1,13 @@
-import { MEMORY_MANAGEMENT_PAGE_SIZE, type MemoryKindDto, type MemoryRecordDto } from '../../shared/memory-contracts.ts'
+import { MEMORY_KIND_VALUES, MEMORY_MANAGEMENT_PAGE_SIZE, WORK_HISTORY_KIND, type MemoryKindDto, type MemoryRecordDto } from '../../shared/memory-contracts.ts'
 
-export const MEMORY_KIND_ORDER: readonly MemoryKindDto[] = ['fact', 'decision', 'preference', 'reference', 'note']
+export const MEMORY_KIND_ORDER: readonly MemoryKindDto[] = MEMORY_KIND_VALUES
+export const DEFAULT_MEMORY_KIND_FILTER: readonly MemoryKindDto[] = MEMORY_KIND_VALUES.filter(kind => kind !== WORK_HISTORY_KIND)
+
+export function toggleMemoryKindFilter(selected: readonly MemoryKindDto[], kind: MemoryKindDto): readonly MemoryKindDto[] {
+  if (!selected.includes(kind)) return [...selected, kind]
+  if (selected.length <= 1) return selected
+  return selected.filter(item => item !== kind)
+}
 
 export interface MemoryRecordGroup {
   readonly kind: MemoryKindDto

@@ -1,7 +1,7 @@
 import { aborted } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
-import { WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
+import { isWorkHistoryRecord, WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
 import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import { requestMemoryModel, resolveMemoryModelRoute } from './memory-model.ts'
 import type { MemoryProjectContext, MemoryService } from './service.ts'
@@ -54,7 +54,7 @@ function candidates(store: SqliteMemoryStore, query: string, { kind, tag, includ
   for (const record of orderedList) {
     const clipped = record.content.length > 900 || record.reason.length > 300 || record.tags.length > 8 || record.tags.some(tag => tag.length > 40)
     const row = {
-      ref: snapshot.length + 1, kind: record.kind, history: record.tags.includes(WORK_HISTORY_TAG),
+      ref: snapshot.length + 1, kind: record.kind, history: isWorkHistoryRecord(record),
       status: record.status, updatedAt: record.updatedAt, tags: record.tags.slice(0, 8).map(tag => tag.slice(0, 40)),
       content: record.content.slice(0, 900), clipped, reason: record.reason.slice(0, 300),
     }
@@ -71,7 +71,7 @@ function candidates(store: SqliteMemoryStore, query: string, { kind, tag, includ
 function source(record: MemoryRecord, project: string) {
   return {
     id: record.id, revision: record.revision, kind: record.kind, status: record.status, project,
-    history: record.tags.includes(WORK_HISTORY_TAG), content: record.content.slice(0, 500),
+    history: isWorkHistoryRecord(record), content: record.content.slice(0, 500),
     clipped: record.content.length > 500, reason: record.reason.slice(0, 400),
   }
 }

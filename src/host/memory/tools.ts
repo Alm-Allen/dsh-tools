@@ -3,7 +3,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
-import { MEMORY_KIND_VALUES, MEMORY_STATUSES, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME, type MemoryStatus } from '../../shared/memory-contracts.ts'
+import { isWorkHistoryRecord, MEMORY_KIND_VALUES, MEMORY_STATUSES, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME, type MemoryStatus } from '../../shared/memory-contracts.ts'
 import { researchMemory } from './memory-research.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryHit, MemoryKind, MemoryListOptions, MemoryRecord, SqliteMemoryStore } from './store.ts'
@@ -233,8 +233,10 @@ export function registerMemoryTools(
         const content = stringArg(a, 'sentence').replace(/\s+/g, ' ')
         const status = statusArg(a) ?? 'active'
         if (status !== 'active' && status !== 'needs_review') throw new Error('新记忆只能是有效或待复核状态。')
+        const requestedKind = kindArg(a) ?? 'note'
+        if (requestedKind === 'work-history') throw new Error('工作历史只能通过 work_history_write 写入。')
         const record = await service.write(exec.agent, {
-          kind: kindArg(a) ?? 'note', title: content, summary: '', content, tags: tagListArg(a) ?? [], status, reason: stringArg(a, 'reason'),
+          kind: requestedKind, title: content, summary: '', content, tags: tagListArg(a) ?? [], status, reason: stringArg(a, 'reason'),
         }, target)
         return { status: 'saved', project: target ?? '.', memory: oneLineRecord(record, target ?? '.') } as unknown as JsonValue
       },
@@ -251,7 +253,7 @@ export function registerMemoryTools(
         const a = args as Record<string, unknown>
         const target = await resolveProjectArg(service, exec.agent, a)
         const content = normalizeWorkHistoryContent(stringArg(a, 'content'))
-        const record = await service.write(exec.agent, { kind: 'note', title: workHistoryMemoryTitle(content), summary: content.slice(0, 160), content, tags: [WORK_HISTORY_TAG] }, target)
+        const record = await service.write(exec.agent, { kind: 'work-history', title: workHistoryMemoryTitle(content), summary: content.slice(0, 160), content, tags: [WORK_HISTORY_TAG] }, target)
         onWorkHistoryWritten?.(record.projectKey, record.sourceSessionId ?? '')
         return { status: 'saved', project: target ?? '.', memory: oneLineRecord(record, target ?? '.'), message: WORK_HISTORY_SAVED_MESSAGE } as unknown as JsonValue
       },
@@ -288,7 +290,8 @@ export function registerMemoryTools(
         const context = await service.findContext(exec.agent, target)
         if (context === undefined) throw new Error(`项目记忆不可用：${target ?? '.'}`)
         const { store } = context
-        if (store.get(id)?.tags.includes(WORK_HISTORY_TAG)) throw new Error('不能将工作历史改写为当前知识。')
+        const previous = store.get(id)
+        if (previous !== undefined && isWorkHistoryRecord(previous)) throw new Error('不能将工作历史改写为当前知识。')
         const content = optionalStringArg(a, 'sentence')?.replace(/\s+/g, ' ')
         const kind = kindArg(a)
         const status = statusArg(a)
@@ -312,7 +315,8 @@ export function registerMemoryTools(
         const target = await resolveProjectArg(service, exec.agent, a)
         const context = await service.findContext(exec.agent, target)
         if (context === undefined) throw new Error(`项目记忆不可用：${target ?? '.'}`)
-        if (context.store.get(id)?.tags.includes(WORK_HISTORY_TAG)) throw new Error('不能通过记忆纠错移除工作历史。')
+        const previous = context.store.get(id)
+        if (previous !== undefined && isWorkHistoryRecord(previous)) throw new Error('不能通过记忆纠错移除工作历史。')
         return { project: context.project, deleted: context.store.delete(id, revisionArg(a)) } as unknown as JsonValue
       },
     }),

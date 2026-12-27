@@ -12,8 +12,14 @@ export interface MemoryMaintenanceApiOptions {
   readonly fetch?: MemoryMaintenanceFetch
 }
 
+export interface MemoryMaintenanceListState {
+  readonly questions: readonly MemoryMaintenanceQuestionDto[]
+  readonly maintaining: boolean
+}
+
 export interface MemoryMaintenanceApi {
   list(signal?: AbortSignal): Promise<readonly MemoryMaintenanceQuestionDto[]>
+  readState?(signal?: AbortSignal): Promise<MemoryMaintenanceListState>
   answer(answer: MemoryMaintenanceAnswerDto, signal?: AbortSignal): Promise<void>
 }
 
@@ -45,6 +51,7 @@ export interface MemoryMaintenanceProjectGroup {
 
 export interface MemoryMaintenanceSnapshot {
   readonly questions: readonly MemoryMaintenanceQuestionDto[]
+  readonly maintaining: boolean
   readonly loaded: boolean
   readonly loading: boolean
   readonly loadError: string | null
@@ -133,6 +140,11 @@ export function isMemoryMaintenanceQuestionDto(value: unknown): value is MemoryM
     && Array.isArray(value.options) && value.options.every(isQuestionOption)
 }
 
+export function parseMemoryMaintenanceStateResponse(value: unknown): MemoryMaintenanceListState {
+  const questions = parseMemoryMaintenanceQuestionsResponse(value)
+  return { questions, maintaining: isRecord(value) && value.maintaining === true }
+}
+
 export function parseMemoryMaintenanceQuestionsResponse(value: unknown): readonly MemoryMaintenanceQuestionDto[] {
   if (!isRecord(value) || !Array.isArray(value.questions)) throw new Error('记忆维护问题响应格式无效。')
   const seen = new Set<string>()
@@ -184,15 +196,16 @@ async function responseError(response: MemoryMaintenanceResponseLike): Promise<M
 
 export function createMemoryMaintenanceApi(options: MemoryMaintenanceApiOptions = {}): MemoryMaintenanceApi {
   const request = options.fetch ?? ((url: string, init?: RequestInit) => globalThis.fetch(url, init))
+  const readState = async (signal?: AbortSignal): Promise<MemoryMaintenanceListState> => {
+    const response = await request(MEMORY_MAINTENANCE_PATH, {
+      method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', ...(signal === undefined ? {} : { signal }),
+    })
+    if (!response.ok) throw await responseError(response)
+    return parseMemoryMaintenanceStateResponse(await response.json())
+  }
   return {
-    list: async signal => {
-      const response = await request(MEMORY_MAINTENANCE_PATH, {
-        method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', ...(signal === undefined ? {} : { signal }),
-      })
-      if (!response.ok) throw await responseError(response)
-      const body = await response.json()
-      return parseMemoryMaintenanceQuestionsResponse(body)
-    },
+    list: async signal => (await readState(signal)).questions,
+    readState,
     answer: async (answer, signal) => {
       const response = await request(MEMORY_MAINTENANCE_PATH, {
         method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, credentials: 'same-origin',
@@ -211,7 +224,7 @@ export function createMemoryMaintenanceController(options: MemoryMaintenanceCont
   const api = options.api ?? createMemoryMaintenanceApi()
   const listenerSet = new Set<() => void>()
   let snapshot: MemoryMaintenanceSnapshot = {
-    questions: [...(options.initialQuestions ?? [])], loaded: options.initialQuestions !== undefined, loading: false,
+    questions: [...(options.initialQuestions ?? [])], maintaining: false, loaded: options.initialQuestions !== undefined, loading: false,
     loadError: null, pendingIds: [], errors: {}, deferredIds: [],
   }
   let refreshPromise: Promise<void> | undefined
@@ -233,13 +246,16 @@ export function createMemoryMaintenanceController(options: MemoryMaintenanceCont
     update({ loading: true, loadError: null })
     const request = (async () => {
       try {
-        const questions = await api.list(abort.signal)
+        const state = api.readState === undefined
+          ? { questions: await api.list(abort.signal), maintaining: false }
+          : await api.readState(abort.signal)
         if (abort.signal.aborted || requestVersion !== stateVersion) return
+        const questions = state.questions
         const questionIds = new Set(questions.map(question => question.id))
         const errors: Record<string, string> = {}
         for (const [id, message] of Object.entries(snapshot.errors)) if (questionIds.has(id)) errors[id] = message
         update({
-          questions, loaded: true, loading: false, loadError: null, errors,
+          questions, maintaining: state.maintaining, loaded: true, loading: false, loadError: null, errors,
           deferredIds: snapshot.deferredIds.filter(id => questionIds.has(id)),
         })
       } catch (error) {

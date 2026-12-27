@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scrypt } from 'node:crypto'
 import path from 'node:path'
-import { MEMORY_KIND_VALUES, MEMORY_STATUSES, WORK_HISTORY_TAG, type MemoryKindDto, type MemoryStatus } from '../../shared/memory-contracts.ts'
+import { isWorkHistoryRecord, MEMORY_KIND_VALUES, MEMORY_STATUSES, WORK_HISTORY_TAG, type MemoryKindDto, type MemoryStatus } from '../../shared/memory-contracts.ts'
 import {
   MEMORY_TRANSFER_FILE_SUFFIX, MEMORY_TRANSFER_FORMAT, MEMORY_TRANSFER_MAX_ENVELOPE_CHARS, MEMORY_TRANSFER_MAX_PASSWORD_LENGTH,
   MEMORY_TRANSFER_MAX_PROJECTS, MEMORY_TRANSFER_MAX_RECORDS, MEMORY_TRANSFER_MAX_REVISIONS,
@@ -135,7 +135,7 @@ export function readMemoryTransferPayload(value: unknown): MemoryTransferPayload
     for (const record of records) {
       if (recordIdSet.has(record.id)) throw invalid('备份文件内容无效：记忆 id 重复。')
       recordIdSet.add(record.id)
-      if (!value.includeWorkHistory && (record.tags.includes(WORK_HISTORY_TAG) || record.revisions.some(item => item.tags.includes(WORK_HISTORY_TAG)))) throw invalid('备份文件内容无效：未包含工作历史。')
+      if (!value.includeWorkHistory && (isWorkHistoryRecord(record) || record.revisions.some(item => isWorkHistoryRecord(item)))) throw invalid('备份文件内容无效：未包含工作历史。')
       recordCount++
       revisionCount += record.revisions.length
     }
@@ -347,8 +347,8 @@ export async function previewMemoryTransfer(service: MemoryService, envelope: st
       sourceProjectId: project.projectId,
       ...(project.projectName && { projectName: project.projectName }),
       recordCount: project.records.length,
-      knowledgeCount: project.records.filter(record => !record.tags.includes(WORK_HISTORY_TAG)).length,
-      workHistoryCount: project.records.filter(record => record.tags.includes(WORK_HISTORY_TAG)).length,
+      knowledgeCount: project.records.filter(record => !isWorkHistoryRecord(record)).length,
+      workHistoryCount: project.records.filter(record => isWorkHistoryRecord(record)).length,
       revisionCount: revisionCountForProject,
       statusCounts: statusCountsOf(project.records),
       existingProject: local === undefined ? null : { projectKey: local.projectKey, rootPath: local.rootPath, count: local.count },

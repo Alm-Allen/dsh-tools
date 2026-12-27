@@ -8,7 +8,8 @@
 - 新增统一记忆模型 `memoryModelRoute`，Deep Research、自主维护、子目录发现和工作历史压缩共用；未配置时会话内跟随当前会话模型，后台任务使用默认模型。旧 `memoryResearchModelRoute`、`memoryMaintenanceModelRoute` 仅作读取兼容，`memoryResearchEnabled` 已移除。
 - `memoryMaintenanceEnabled` 默认开启。
 - `memoryResearchOnStart` 默认开启；设置页把记忆模型、新会话自动检索、自主维护和周期性记忆提示合并为一张“记忆设置”卡片，移除 Deep Research 独立分组。
-- 项目记忆管理页去掉搜索模式提示语，把搜索区与记忆列表合并为一张卡片并用分割线区分，记忆列表每页默认 10 条。
+- 项目记忆管理页去掉搜索模式提示语，把搜索区与记忆列表合并为一张卡片并用分割线区分，记忆列表每页默认 10 条；类型筛选改为多选，默认不含工作历史。
+- 工作历史改为独立的 `work-history` 记忆类型，旧版 `kind=note` + `work-history` 标签记录在打开旧库时自动迁移（含修订快照和向量索引）；升级后自动排队一次全量记忆维护，铃铛显示「正在维护记忆......」。
 - 移除 `memoryProjectRegistrationPolicy` 配置和设置页“AI 登记子项目”档位；`memory_register_projects` 新增 `askUser` 参数，由 AI 决定是否在铃铛询问用户确认，后台发现按模型把握度决定直接登记或询问。
 
 ### 已归档会话

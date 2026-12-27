@@ -26,7 +26,7 @@ interface RouteFixture {
   readonly handle: (request: unknown, response: unknown) => Promise<void>
 }
 
-async function createRouteFixture(): Promise<RouteFixture> {
+async function createRouteFixture(options: { readonly maintaining?: () => boolean } = {}): Promise<RouteFixture> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-tools-maintenance-route-'))
   tempDirs.push(dir)
   const store = new MemoryMaintenanceStore({ filePath: path.join(dir, 'maintenance.sqlite'), now: () => 1000 })
@@ -49,7 +49,7 @@ async function createRouteFixture(): Promise<RouteFixture> {
     maintenanceDirectChildren: async () => [{ name: 'lib' }],
   } as unknown as MemoryService
   const onAnswered = vi.fn()
-  registerMemoryMaintenanceRoute(context as never, { service, store: () => store, onAnswered })
+  registerMemoryMaintenanceRoute(context as never, { service, store: () => store, onAnswered, ...(options.maintaining === undefined ? {} : { maintaining: options.maintaining }) })
   return { store, taskId: task.id, questionId: waiting.question.id, onAnswered, handle: handle! }
 }
 
@@ -79,6 +79,14 @@ function requestOf(method: string, body?: Record<string, unknown>, origin?: stri
 }
 
 describe('memory maintenance question routes', () => {
+  it('reports the upgrade maintenance state in the same GET response', async () => {
+    const f = await createRouteFixture({ maintaining: () => true })
+    const response = responseCapture()
+    await f.handle(requestOf('GET'), response)
+    expect(response.status).toBe(200)
+    expect(response.body?.maintaining).toBe(true)
+  })
+
   it('lists open waiting questions with the shared DTO fields and project name', async () => {
     const f = await createRouteFixture()
     const response = responseCapture()

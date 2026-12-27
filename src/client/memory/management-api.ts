@@ -31,7 +31,9 @@ export function buildMemoryManagementUrl(query: MemoryManagementQueryDto): strin
   const search = new URLSearchParams({ project: query.projectKey })
   if (query.query !== undefined && query.query !== '') search.set('query', query.query)
   if (query.mode !== undefined && query.mode !== 'list') search.set('mode', query.mode)
-  if (query.kind !== undefined) search.set('kind', query.kind)
+  if (query.kinds !== undefined) {
+    for (const kind of query.kinds) search.append('kind', kind)
+  } else if (query.kind !== undefined) search.set('kind', query.kind)
   if (query.tag !== undefined && query.tag !== '') search.set('tag', query.tag)
   if (query.limit !== undefined) search.set('limit', String(query.limit))
   if (query.offset !== undefined && query.offset > 0) search.set('offset', String(query.offset))

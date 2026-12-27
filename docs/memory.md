@@ -65,7 +65,7 @@ await tools.memory_search({ query: '构建', project: 'app', scope: 'subtree', l
 
 **项目身份切换与数据库升级是两件事。** 旧版按路径哈希命名的 SQLite 文件仍在 `$DSH_HOME/storages/dsh-tools-memory/`。工具箱不把它们迁入新项目，也不删除它们。含未删除记录的旧库仍会列在管理页，但没有 `projectId`，不能直接参与 UUID 项目的导出、重新关联或复制。
 
-打开旧项目库时会升级到 v6，**即使未开启自主维护**。旧版插件无法读取升级后的库。升级前请关闭 DSH 并备份整个存储目录；不要让新旧插件共用同一份数据。
+打开旧项目库时会升级到 v7，**即使未开启自主维护**。旧版插件无法读取升级后的库。升级前请关闭 DSH 并备份整个存储目录；不要让新旧插件共用同一份数据。v7 会把旧版以 `kind=note` + `work-history` 标签保存的工作历史转换为 `kind=work-history`，同步修订快照和向量索引，并排队一次全量记忆维护；升级后的铃铛会显示「正在维护记忆......」。读取和导入仍兼容旧格式。
 
 ## 文件位置
 
@@ -83,7 +83,7 @@ await tools.memory_search({ query: '构建', project: 'app', scope: 'subtree', l
 
 ## 数据库结构
 
-当前 `MEMORY_SCHEMA_VERSION = 6`。每个项目库包含：
+当前 `MEMORY_SCHEMA_VERSION = 7`。每个项目库包含：
 
 | 对象 | 类型 | 作用 |
 | --- | --- | --- |
@@ -95,10 +95,11 @@ await tools.memory_search({ query: '构建', project: 'app', scope: 'subtree', l
 | `memory_fts` | FTS5 虚表 | 全文检索的派生索引 |
 | `memory_vec` | sqlite-vec `vec0` 虚表 | 向量检索的派生索引 |
 | `memory_vector_config` | 普通表，单行 | 当前向量索引的 model、dimension、version、generated_at |
+| `memory_upgrade_maintenance` | 普通表，单行 | 旧版工作历史迁移后待执行的一次全量记忆维护标记 |
 
-`memories` 的字段：`id`（稳定 UUID 主键）、`project_key`、`kind`（`fact` / `decision` / `preference` / `reference` / `note`）、`title`、`summary`、`content`、`tags`（JSON 字符串数组）、`source_session_id`、`created_at`、`updated_at`、`deleted_at`、`status`、`reason`、`revision`。`deleted_at` 非空表示软删除；列表、计数和检索都只读未删除记录。表上有 `(project_key, deleted_at, updated_at DESC)` 索引。
+`memories` 的字段：`id`（稳定 UUID 主键）、`project_key`、`kind`（`fact` / `decision` / `preference` / `reference` / `note` / `work-history`）、`title`、`summary`、`content`、`tags`（JSON 字符串数组）、`source_session_id`、`created_at`、`updated_at`、`deleted_at`、`status`、`reason`、`revision`。`deleted_at` 非空表示软删除；列表、计数和检索都只读未删除记录。表上有 `(project_key, deleted_at, updated_at DESC)` 索引。
 
-工作历史是带 `work-history` 标签的普通记忆记录：`id` 为新生成的 UUID，`kind` 为 `note`，`title` 取正文首行（最多 80 字），`summary` 取正文前 160 字，`content` 为完整正文，`tags` 含 `work-history`，`source_session_id` 为原会话。它同样参与全文检索、向量检索、计数和项目记忆管理页。
+工作历史是 `kind` 为 `work-history` 的普通记忆记录：`id` 为新生成的 UUID，`title` 取正文首行（最多 80 字），`summary` 取正文前 160 字，`content` 为完整正文，`tags` 仍含 `work-history`，`source_session_id` 为原会话。旧版 `kind=note` + `work-history` 标签的记录会被兼容并迁移为 `kind=work-history`。它同样参与全文检索、向量检索、计数和项目记忆管理页。
 
 `memory_fts` 的列是 `memory_id UNINDEXED, title, summary, content, tags`。`memory_vec` 的声明是 `vec0(memory_id TEXT PRIMARY KEY, embedding float[256] distance_metric=cosine, project_key TEXT, model TEXT, version INTEGER, kind TEXT)`。`memory_vector_config` 的 `id=1` 行记录当前向量索引的 model、dimension、version、generated_at；`searchVector()` 会先核对它与当前 store 的 embedding 配置，不一致时返回空结果，避免混查旧向量，需要 `reindexEmbeddings()` 后恢复。
 
@@ -158,7 +159,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 记忆工具
 
-所有 AI 工具都用调用会话工作目录的最近项目身份定位项目库。`memory_projects` 不接收参数，`memory_register_projects` 使用目录列表 `projects`，其余工具接受可选 `project` 相对路径（相对于当前项目根；省略或 `.` 为当前项目，只接受当前项目根的直接子项目，不能传多段路径）。日常列表和向量工具默认返回 12 条，最多 100 条；`memory_search` 和 `memory_vector_search` 默认跨当前项目及直接子项目检索，`memory_list` 默认仅查当前项目。传入 `project` 和 `scope: current` 可把搜索缩到单个项目，合并后的总条数仍受同一个 `limit` 限制。非法项目不会回退到当前目录。`work-history` 是保留标签，只能通过专门的工作历史工具新增，不能用普通纠错工具改写或删除。只读工具不创建 `.dsh/memory-id`。
+所有 AI 工具都用调用会话工作目录的最近项目身份定位项目库。`memory_projects` 不接收参数，`memory_register_projects` 使用目录列表 `projects`，其余工具接受可选 `project` 相对路径（相对于当前项目根；省略或 `.` 为当前项目，只接受当前项目根的直接子项目，不能传多段路径）。日常列表和向量工具默认返回 12 条，最多 100 条；`memory_search` 和 `memory_vector_search` 默认跨当前项目及直接子项目检索，`memory_list` 默认仅查当前项目。传入 `project` 和 `scope: current` 可把搜索缩到单个项目，合并后的总条数仍受同一个 `limit` 限制。非法项目不会回退到当前目录。`work-history` 是保留的记忆类型（旧格式的 `work-history` 标签仍兼容），只能通过专门的工作历史工具新增，不能用普通纠错工具改写或删除。只读工具不创建 `.dsh/memory-id`。
 
 | 工具 | 用途 | 参数 |
 |---|---|---|
@@ -177,12 +178,12 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 工作历史
 
-工作历史是 `memories` 表中的普通记录，只通过 `tags` 中的 `work-history` 标签区分，同样参与全文检索、向量检索、计数和项目记忆管理页。
+工作历史是 `memories` 表中 `kind=work-history` 的普通记录，同时保留 `tags` 中的 `work-history` 标签以兼容旧格式，同样参与全文检索、向量检索、计数和项目记忆管理页。
 
-- `work_history_write` 是唯一的工作历史写入工具，参数 `content` 必填，可选 `project` 相对路径。只在确有项目内容改动时记录：实际新增或修改了项目内容（如代码、配置、文档）时，才调用一次；只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次不要记录。它直接以 `work-history` 标签写入对应项目的 `memories` 表，不创建提案、不弹确认气泡。只记录内容所属的项目，不能跨项目混记。
+- `work_history_write` 是唯一的工作历史写入工具，参数 `content` 必填，可选 `project` 相对路径。只在确有项目内容改动时记录：实际新增或修改了项目内容（如代码、配置、文档）时，才调用一次；只是审查、阅读、讨论、运行检查或提交已有改动等没有改变项目内容的轮次不要记录。它直接以 `work-history` 记忆类型（同时保留 `work-history` 标签）写入对应项目的 `memories` 表，不创建提案、不弹确认气泡。只记录内容所属的项目，不能跨项目混记。
 - 写作要求：工作历史只写本轮实际修改的项目内容，固定格式为分点记录：每一点单独一行，以“- ”开头，每一点都是一条陈述句，可以稍长；重点写清本轮修改的内容：涉及哪些文件或功能、具体改了什么、为什么改、修改结果如何；其他工作简要带过，并写清还有什么未完成或下次要注意；不要总在结尾追加每次都会重复的验证结果、测试数量、文档或变更记录更新等例行内容，它们没有记录价值；可以多写几点，但语气冷淡、平实，不要口语化、流水账、原始日志或逐命令记录。
 - 每 30 个模型步只提醒主会话检查是否有尚未记录的实际改动。跨项目时按改动归属分别记录，父项目不重复记录子项目细节。
-- 写入时生成新的记录 `id`，`kind` 写 `note`，`title` 取正文首行（最多 80 字），`summary` 取正文前 160 字，`content` 写完整正文，`tags` 写 `[work-history]`，`source_session_id` 写原会话。
+- 写入时生成新的记录 `id`，`kind` 写 `work-history`，`title` 取正文首行（最多 80 字），`summary` 取正文前 160 字，`content` 写完整正文，`tags` 写 `[work-history]`，`source_session_id` 写原会话。
 
 ### 工作历史自动压缩
 
@@ -192,7 +193,7 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 项目记忆自主维护
 
-`memoryMaintenanceEnabled` 默认开启。新判定使用 `memoryModelRoute`，未配置时回退默认模型，不继承主会话的转录、工具或提示。模型不可用或返回无效结果时不按该结果改写记忆。已保存的回答可以直接复核执行，无须再调用模型。
+`memoryMaintenanceEnabled` 默认开启。新判定使用 `memoryModelRoute`，未配置时回退默认模型，不继承主会话的转录、工具或提示。模型不可用或返回无效结果时不按该结果改写记忆。已保存的回答可以直接复核执行，无须再调用模型。旧库升级到 v7 且迁移了旧格式工作历史时，会自动排队一次全量记忆维护，不要求用户确认，铃铛显示「正在维护记忆......」。
 
 - **候选发现**：只枚举当前项目根的直接子目录，不递归。符号链接、junction、越界目录、`.dsh`、`.git` 及 `node_modules` 等系统依赖目录跳过；候选证据只有目录名、目录身份、带类型的顶层文件名和计数，不读取文件内容。成功的 `read` 累计到 3 次或一次 `write`/`edit`、以及会话权威工作目录切换到直接子目录，都会记录发现信号并排队；终端 workdir、用户消息和失败操作不算信号。
 - **判定与登记**：发现请求只发送候选目录名和有限的目录证据。高把握的独立项目直接登记，其余通过铃铛询问。普通文件夹不登记。目录身份或顶层结构变化后可重新判定。
@@ -205,10 +206,10 @@ embedding 的输入文本统一为 `title + "\n" + summary + "\n" + content + "\
 
 ## 管理页面、备份与 HTTP 接口
 
-**设置 → 插件 → 工具箱 → 配置 → 项目记忆** 页面通过 `/api/dsh-tools/memory/management` 访问管理数据。页面按本机注册表列出已登记项目，也展示仍有未删除记录的旧库。记录包含带 `work-history` 标签的工作历史；支持按项目、类型筛选，全文或向量检索，展开正文，编辑 kind/title/summary/content/tags，删除单条，清空项目记忆和重建向量索引。搜索框为空时按更新时间列出；输入 query 后用全文或向量模式。记忆列表每页默认 10 条，可用上一页、下一页翻页。
+**设置 → 插件 → 工具箱 → 配置 → 项目记忆** 页面通过 `/api/dsh-tools/memory/management` 访问管理数据。页面按本机注册表列出已登记项目，也展示仍有未删除记录的旧库。记录包含 `work-history` 类型的工作历史；支持按项目、类型多选筛选（默认不含工作历史），全文或向量检索，展开正文，编辑 kind/title/summary/content/tags，删除单条，清空项目记忆和重建向量索引。搜索框为空时按更新时间列出；输入 query 后用全文或向量模式。记忆列表每页默认 10 条，可用上一页、下一页翻页。
 
 - `GET /api/dsh-tools/memory/management`：返回 `{ ok: true, value: { projects: [{ projectKey, projectId, rootPath, count, updatedAt }] } }`。
-- `GET /api/dsh-tools/memory/management?project=<projectKey>&mode=list|fulltext|vector&query=<q>&kind=<kind>&tag=<tag>&limit=<n>&offset=<n>`：默认 `mode=list`、`limit=10`（1–500）、`offset=0`；fulltext 与 vector 的 `query` 必填。返回 `{ projectKey, rootPath, mode, records, total }`，`records` 是当前页，`total` 是当前筛选条件下的记录总数。
+- `GET /api/dsh-tools/memory/management?project=<projectKey>&mode=list|fulltext|vector&query=<q>&kind=<kind>...&tag=<tag>&limit=<n>&offset=<n>`：`kind` 可重复传多个（也支持逗号分隔）；默认 `mode=list`、`limit=10`（1–500）、`offset=0`；fulltext 与 vector 的 `query` 必填。返回 `{ projectKey, rootPath, mode, records, total }`，`records` 是当前页，`total` 是当前筛选条件下的记录总数。
 - `POST /api/dsh-tools/memory/management`（同源）：body 含 `projectKey` 和 `action`。`action` 可为 `update`（`id`、`revision` + 可选 kind/title/summary/content/tags，返回 `record`）、`delete`（`id`、`revision`，返回 `deleted`）、`clear`（返回 `cleared`）、`reindex`（返回 `reindexed`）。错误统一是 `{ ok: false, error }`。
 
 ### 加密备份与迁移

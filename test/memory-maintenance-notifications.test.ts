@@ -3,7 +3,7 @@ import { MEMORY_MAINTENANCE_PATH, type MemoryMaintenanceQuestionDto } from '../s
 import { en, zh } from '../src/client/notifications/locales.ts'
 import {
   MemoryMaintenanceRequestError, createMemoryMaintenanceApi, createMemoryMaintenanceController, groupMemoryMaintenanceQuestions,
-  MEMORY_MAINTENANCE_VISIBLE_REFRESH_MS, parseMemoryMaintenanceQuestionsResponse, startMemoryMaintenanceVisibleRefresh,
+  MEMORY_MAINTENANCE_VISIBLE_REFRESH_MS, parseMemoryMaintenanceQuestionsResponse, parseMemoryMaintenanceStateResponse, startMemoryMaintenanceVisibleRefresh,
 } from '../src/client/notifications/memory-maintenance-notifications.ts'
 
 function question(id: string, projectKey = 'p1', projectName = '项目一', revision = 1): MemoryMaintenanceQuestionDto {
@@ -32,6 +32,11 @@ describe('memory maintenance notification controller', () => {
     expect(parseMemoryMaintenanceQuestionsResponse({ questions: [first, first] })).toEqual([first])
     expect(() => parseMemoryMaintenanceQuestionsResponse({ questions: [{ ...first, revision: 0 }] })).toThrow('格式无效')
     expect(() => parseMemoryMaintenanceQuestionsResponse({ questions: [{ ...first, options: [{ label: '', value: 'x' }] }] })).toThrow('格式无效')
+  })
+
+  it('解析维护状态响应中的 maintaining 标记，缺省时为 false', () => {
+    expect(parseMemoryMaintenanceStateResponse({ questions: [question('q1')], maintaining: true })).toMatchObject({ maintaining: true })
+    expect(parseMemoryMaintenanceStateResponse({ questions: [] })).toEqual({ questions: [], maintaining: false })
   })
 
   it('通过同源 GET 读取问题，通过同源 JSON POST 回复，并读取非 2xx 的 error', async () => {

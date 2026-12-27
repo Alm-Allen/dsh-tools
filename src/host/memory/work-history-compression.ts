@@ -89,7 +89,7 @@ export class WorkHistoryCompressor {
     const revisions = new Map(records.map(record => [record.id, record.revision]))
     if (current.length !== records.length || current.some(record => revisions.get(record.id) !== record.revision)) return false
     const inputs: MemoryWriteInput[] = compressed.map(content => ({
-      kind: 'note', title: workHistoryMemoryTitle(content), summary: content.slice(0, 160), content, tags: [WORK_HISTORY_TAG], sourceSessionId: sessionId,
+      kind: 'work-history', title: workHistoryMemoryTitle(content), summary: content.slice(0, 160), content, tags: [WORK_HISTORY_TAG], sourceSessionId: sessionId,
     }))
     store.replaceWorkHistories(inputs)
     return true

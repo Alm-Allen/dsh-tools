@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
+import { isWorkHistoryRecord, WORK_HISTORY_TAG } from '../../shared/memory-contracts.ts'
 import {
   applyMemoryMaintenanceActions, checkMemoryMaintenanceReviewAction, memoryMaintenanceReviewOutputSchema, parseMemoryMaintenanceReviewOutput, recordIdsOf,
   type MemoryMaintenanceReviewAction,
@@ -73,7 +73,7 @@ async function reviewBatchOf(service: MemoryService, projectKey: string): Promis
   for (const item of queueItems) {
     if (focusRecords.length >= MEMORY_REVIEW_MAX_RECORDS) break
     const record = memoryStore.get(item.recordId)
-    if (record === undefined || record.tags.includes(WORK_HISTORY_TAG) || record.status === 'superseded') {
+    if (record === undefined || isWorkHistoryRecord(record) || record.status === 'superseded') {
       memoryStore.removeMaintenanceReviewQueue([item.seq])
       continue
     }
@@ -153,6 +153,7 @@ function retryCurrentTask(store: MemoryMaintenanceStore, task: MemoryMaintenance
 function finishReview(service: MemoryService, store: MemoryMaintenanceStore, task: MemoryMaintenanceTask, memoryStore: SqliteMemoryStore, batch: MemoryReviewBatch, result: Record<string, unknown>): void {
   memoryStore.removeMaintenanceReviewQueue(batch.queueSeqs)
   store.complete(task.id, task.revision, result as MemoryMaintenanceJson)
+  if (!memoryStore.hasPendingMaintenanceReview()) memoryStore.clearPendingUpgradeMaintenance()
   nextEnqueue(service, store, task.projectKey)
 }
 
@@ -216,6 +217,7 @@ export async function handleMemoryReviewTask(input: {
     assertReviewActive(input)
     if (batch === undefined) {
       store.complete(task.id, task.revision, { skipped: 'no-changes' })
+      memoryStore.clearPendingUpgradeMaintenance()
       return
     }
     if (batch.records.length === 0) {
@@ -275,6 +277,7 @@ export async function handleMemoryReviewTask(input: {
     if (low.length > 0) {
       store.waitForUser(task.id, task.revision, buildQuestion(low, batch.records, batch.directChildren), { releaseDedupe: true })
       memoryStore.removeMaintenanceReviewQueue(batch.queueSeqs)
+      memoryStore.clearPendingUpgradeMaintenance()
       nextEnqueue(service, store, task.projectKey)
       return
     }

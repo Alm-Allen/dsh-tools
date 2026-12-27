@@ -31,6 +31,17 @@ function readKind(value: unknown): MemoryKindDto | undefined {
   return value as MemoryKindDto
 }
 
+function readKinds(searchParams: URLSearchParams): MemoryKindDto[] | undefined {
+  const values = searchParams.getAll('kind').flatMap(value => value.split(',')).map(value => value.trim()).filter(Boolean)
+  if (values.length === 0) return undefined
+  const kinds: MemoryKindDto[] = []
+  for (const value of values) {
+    if (!(MEMORY_KIND_VALUES as readonly string[]).includes(value)) throw new MemoryManagementError('记忆类型无效。')
+    if (!kinds.includes(value as MemoryKindDto)) kinds.push(value as MemoryKindDto)
+  }
+  return kinds
+}
+
 function readLimit(value: unknown): number {
   if (value === undefined || value === null || value === '') return MEMORY_MANAGEMENT_PAGE_SIZE
   const limit = typeof value === 'number' ? value : Number(value)
@@ -52,9 +63,9 @@ export function parseMemoryManagementQuery(searchParams: URLSearchParams): Memor
   if (rawMode !== 'list' && rawMode !== 'fulltext' && rawMode !== 'vector') throw new MemoryManagementError('检索模式无效。')
   const query = (searchParams.get('query') ?? '').trim()
   if ((rawMode === 'fulltext' || rawMode === 'vector') && query === '') throw new MemoryManagementError('请输入检索词。')
-  const kind = readKind(searchParams.get('kind') ?? undefined)
+  const kinds = readKinds(searchParams)
   const tag = (searchParams.get('tag') ?? '').trim() || undefined
-  return { projectKey, mode: rawMode as MemorySearchMode, ...(query === '' ? {} : { query }), ...(kind === undefined ? {} : { kind }), ...(tag === undefined ? {} : { tag }), limit: readLimit(searchParams.get('limit') ?? undefined), offset: readOffset(searchParams.get('offset') ?? undefined) }
+  return { projectKey, mode: rawMode as MemorySearchMode, ...(query === '' ? {} : { query }), ...(kinds === undefined ? {} : { kinds }), ...(tag === undefined ? {} : { tag }), limit: readLimit(searchParams.get('limit') ?? undefined), offset: readOffset(searchParams.get('offset') ?? undefined) }
 }
 
 export function listMemoryProjectSummaries(service: MemoryService): MemoryProjectSummaryDto[] {
@@ -65,7 +76,8 @@ export function listManagedMemories(service: MemoryService, query: MemoryManagem
   const store = service.getStore(query.projectKey)
   const limit = readLimit(query.limit)
   const offset = readOffset(query.offset)
-  const filter = { ...(query.kind === undefined ? {} : { kind: query.kind }), ...(query.tag === undefined ? {} : { tag: query.tag }) }
+  const kinds = query.kinds ?? (query.kind === undefined ? undefined : [query.kind])
+  const filter = { ...(kinds === undefined ? {} : { kinds }), ...(query.tag === undefined ? {} : { tag: query.tag }) }
   let records: readonly MemoryRecord[]
   let total: number
   if (query.mode === 'fulltext') {

@@ -463,6 +463,8 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   </div>, document.body)
 }
 
+export const MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID = 'dsh-tools:memory-upgrade-maintenance'
+
 export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, cancelQuestion, memoryMaintenance, t }: NotificationBellProps): React.JSX.Element | null {
   const notifications = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getSnapshot)
   const bubbleNotifications = useSyncExternalStore(center.subscribe, center.getBubbleSnapshot, center.getBubbleSnapshot)
@@ -471,6 +473,16 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   const activeMemoryMaintenance = memoryMaintenance ?? defaultMemoryMaintenance
   const memoryMaintenanceState = useSyncExternalStore(activeMemoryMaintenance.subscribe, activeMemoryMaintenance.getSnapshot, activeMemoryMaintenance.getSnapshot)
   const memoryMaintenanceLoading = !memoryMaintenanceState.loaded && memoryMaintenanceState.loading
+  useEffect(() => {
+    if (memoryMaintenanceState.maintaining) {
+      center.publishBubble({
+        id: MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID, source: 'memory-upgrade', title: t('memoryMaintenanceTitle'),
+        message: t('memoryUpgradeMaintaining'), bubble: { persistent: true },
+      })
+    } else {
+      center.dismiss(MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID)
+    }
+  }, [center, memoryMaintenanceState.maintaining, t])
   const memoryMaintenanceAttentionCount = memoryMaintenanceState.questions
     .filter(question => !memoryMaintenanceState.deferredIds.includes(question.id)).length
   const [open, setOpen] = useState(false)
