@@ -159,9 +159,6 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
   }, [page, pageCount, snapshot])
   const currentProject = projects?.find(project => project.projectKey === projectKey)
   const projectLabel = currentProject === undefined ? t('project') : projectDisplayName(t, currentProject)
-  const allKindsSelected = kinds.length === MEMORY_KIND_VALUES.length
-  const defaultKindsSelected = kinds.length === DEFAULT_MEMORY_KIND_FILTER.length && DEFAULT_MEMORY_KIND_FILTER.every(value => kinds.includes(value))
-  const kindLabel = allKindsSelected ? t('allKinds') : defaultKindsSelected ? t('kindFilterDefault') : t('kindFilterCount', { count: String(kinds.length) })
   const kindItems = MEMORY_KIND_VALUES.map(value => ({ id: value, label: t(KIND_LABEL_KEYS[value]) }))
   const projectItems = (projects ?? []).map(project => ({ id: project.projectKey, label: projectDisplayName(t, project) + ' · ' + String(project.count) }))
   const searchModeAvailable = hasMemorySearchQuery(searchText, query)
@@ -263,7 +260,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
               selectedIds={kinds} items={kindItems}
               onSelect={id => { setKinds(previous => toggleMemoryKindFilter(previous, id as MemoryKindDto)); setPage(1); setExpandedId(null); setActionError(null) }}
               anchor={<Button variant="outline" size="sm" aria-label={t('fieldKind')} aria-haspopup="menu" aria-expanded={openMenu === 'kind'} onClick={() => { setOpenMenu(openMenu === 'kind' ? null : 'kind') }}>
-                <span>{kindLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+                <span>{t('kindFilterLabel')}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
             <SegmentedControl id={searchModeId} label={t('searchMode')} value={searchMode} disabled={loading || busy || !searchModeAvailable}
               options={searchModeOptions}

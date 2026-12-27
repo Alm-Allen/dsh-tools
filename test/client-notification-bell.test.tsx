@@ -20,7 +20,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 }))
 vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }))
 
-import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, bubbleTailPlacement, notificationBellPinsToCorner, sidebarWidthForAnchor, sidebarRightForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, nextBubbleQueue, isQuestionNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention } from '../src/client/notifications/NotificationBell.tsx'
+import { ArrivalBubble, NotificationBell, NOTIFICATION_BUBBLE_COOLDOWN_MS, NOTIFICATION_BUBBLE_FONT_SIZE, NOTIFICATION_BUBBLE_LIFETIME_MS, NOTIFICATION_BUBBLE_TAIL_SELECTOR, MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID, bubbleCooldownRemaining, bubbleMaxWidthForSidebar, bubbleTailPlacement, notificationBellPinsToCorner, sidebarWidthForAnchor, sidebarRightForAnchor, bubbleFrameLeft, initiallyAnnouncedNotificationIds, isArrivalBubbleSuppressed, isPersistentNotificationBubble, nextBubbleQueue, isQuestionNotificationBubble, newestUnannouncedNotification, notificationBubbleShowsClose, notificationBubbleTimeout, notificationNeedsAttention, memoryUpgradeNoticeTransition } from '../src/client/notifications/NotificationBell.tsx'
 import { NOTIFICATION_BELL_FOOTER_SEAT_SIZE, notificationBellWidePlacement } from '../src/client/notifications/NotificationBell.tsx'
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
@@ -114,6 +114,32 @@ describe('notification bell', () => {
     expect(bubbleFrameLeft(20, 300, 1200)).toBe(8)
     expect(bubbleFrameLeft(1000, 360, 1200)).toBe(820)
     expect(bubbleFrameLeft(1100, 360, 1100)).toBe(732)
+  })
+
+  it('无操作摘要气泡不显示查看详情，也不再宣告为可点击按钮', () => {
+    vi.stubGlobal('document', { body: {} })
+    try {
+      const record = { id: MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID, source: 'memory-upgrade', title: '项目记忆', message: zh.memoryUpgradeMaintaining, createdAt: 1, bubble: { persistent: true } }
+      const html = renderToStaticMarkup(createElement(ArrivalBubble, {
+        anchor: {} as HTMLButtonElement, record, t: translate, onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(),
+        updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
+      }))
+      expect(html).toContain('正在维护记忆......')
+      expect(html).not.toContain('点击查看详情')
+      expect(html).not.toContain('role="button"')
+      expect(html).not.toContain('aria-haspopup')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('维护从进行中变为结束且无待答问题时才产生一次完成提醒', () => {
+    expect(memoryUpgradeNoticeTransition(false, true, true, 0)).toEqual({ wasMaintaining: true, notice: 'maintaining' })
+    expect(memoryUpgradeNoticeTransition(true, false, true, 1)).toEqual({ wasMaintaining: true, notice: undefined })
+    expect(memoryUpgradeNoticeTransition(true, false, true, 0)).toEqual({ wasMaintaining: false, notice: 'completed' })
+    expect(memoryUpgradeNoticeTransition(false, false, true, 0)).toEqual({ wasMaintaining: false, notice: undefined })
+    expect(zh.memoryUpgradeCompleted).toBe('记忆维护已完成')
+    expect(zh.memorySubprojectMaintaining).toBe('正在关联子项目记忆......')
   })
 
   it('最后一条已读后只去掉蓝点，已读记录仍可打开', () => {

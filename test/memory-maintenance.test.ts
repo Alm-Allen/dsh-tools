@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryMaintenanceStore } from '../src/host/memory/maintenance-store.ts'
 import { listMemoryMaintenanceQuestions } from '../src/host/memory/maintenance-routes.ts'
@@ -285,11 +286,39 @@ describe('MemoryMaintenanceWorker restart, scheduler and lifecycle', () => {
     const tasks = h.store.list({ kind: MEMORY_MAINTENANCE_REVIEW_KIND })
     expect(tasks).toHaveLength(1)
     expect(tasks[0]).toMatchObject({ state: 'pending', payload: { projectKey: h.context.projectKey } })
+    expect(h.worker.hasMaintenanceActivity()).toBe(true)
     await h.worker.drain()
+    expect(h.worker.hasMaintenanceActivity()).toBe(false)
     expect(h.stream).toHaveBeenCalledTimes(1)
     expect(h.stream.mock.calls[0]![0]).toMatchObject({ purpose: 'memory-maintenance' })
     expect(JSON.stringify(h.stream.mock.calls[0]![0])).toContain('hello memory body')
     expect(h.store.get(tasks[0]!.id)).toMatchObject({ state: 'completed', result: { reviewed: 1 } })
+  })
+
+  it('requeues an upgrade review after a model-unavailable failure once the model route becomes available', async () => {
+    let model: { provider: string; model: string } | undefined
+    const h = await setup({ output: JSON.stringify({ actions: [] }), model: () => model })
+    await h.service.write(h.agent, { kind: 'note', title: '待复核', summary: '', content: '需要复核的记忆', tags: [] })
+    const raw = new DatabaseSync(h.context.store.filePath)
+    raw.prepare('INSERT INTO memory_upgrade_maintenance(id, pending) VALUES (1, 1) ON CONFLICT(id) DO UPDATE SET pending = 1').run()
+    raw.close()
+    h.context.store.requestMaintenanceFullReview()
+    h.worker.start()
+    await h.worker.drain()
+    const first = h.store.list({ kind: MEMORY_MAINTENANCE_REVIEW_KIND })[0]!
+    expect(first).toMatchObject({ state: 'failed', retryable: false, lastError: 'model_unavailable' })
+    expect(h.context.store.hasPendingUpgradeMaintenance()).toBe(true)
+    expect(h.worker.hasMaintenanceActivity()).toBe(false)
+
+    model = { provider: 'maintenance-provider', model: 'maintenance-model' }
+    h.worker.refresh()
+    expect(h.worker.hasMaintenanceActivity()).toBe(true)
+    const requeued = h.store.list({ kind: MEMORY_MAINTENANCE_REVIEW_KIND })
+    expect(requeued).toHaveLength(2)
+    expect(requeued[1]).toMatchObject({ state: 'pending' })
+    await h.worker.drain()
+    expect(h.context.store.hasPendingUpgradeMaintenance()).toBe(false)
+    expect(h.worker.hasMaintenanceActivity()).toBe(false)
   })
 
   it('dispatches an answered review without consulting the model route', async () => {
@@ -512,7 +541,9 @@ describe('MemoryMaintenanceWorker drain', () => {
   it('calls the isolated memory-maintenance model and auto-registers an independent high-confidence candidate', async () => {
     const h = await setup()
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    expect(h.worker.hasSubprojectMaintenanceActivity()).toBe(true)
     await h.worker.drain()
+    expect(h.worker.hasSubprojectMaintenanceActivity()).toBe(false)
     expect(h.stream).toHaveBeenCalledTimes(1)
     const request = h.stream.mock.calls[0]![0] as {
       provider: string; model: string; purpose: string; tools: unknown[]; system: string; maxTokens: number

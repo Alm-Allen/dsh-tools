@@ -15,6 +15,7 @@ export interface MemoryMaintenanceApiOptions {
 export interface MemoryMaintenanceListState {
   readonly questions: readonly MemoryMaintenanceQuestionDto[]
   readonly maintaining: boolean
+  readonly subprojectMaintaining: boolean
 }
 
 export interface MemoryMaintenanceApi {
@@ -52,6 +53,7 @@ export interface MemoryMaintenanceProjectGroup {
 export interface MemoryMaintenanceSnapshot {
   readonly questions: readonly MemoryMaintenanceQuestionDto[]
   readonly maintaining: boolean
+  readonly subprojectMaintaining: boolean
   readonly loaded: boolean
   readonly loading: boolean
   readonly loadError: string | null
@@ -142,7 +144,7 @@ export function isMemoryMaintenanceQuestionDto(value: unknown): value is MemoryM
 
 export function parseMemoryMaintenanceStateResponse(value: unknown): MemoryMaintenanceListState {
   const questions = parseMemoryMaintenanceQuestionsResponse(value)
-  return { questions, maintaining: isRecord(value) && value.maintaining === true }
+  return { questions, maintaining: isRecord(value) && value.maintaining === true, subprojectMaintaining: isRecord(value) && value.subprojectMaintaining === true }
 }
 
 export function parseMemoryMaintenanceQuestionsResponse(value: unknown): readonly MemoryMaintenanceQuestionDto[] {
@@ -224,7 +226,7 @@ export function createMemoryMaintenanceController(options: MemoryMaintenanceCont
   const api = options.api ?? createMemoryMaintenanceApi()
   const listenerSet = new Set<() => void>()
   let snapshot: MemoryMaintenanceSnapshot = {
-    questions: [...(options.initialQuestions ?? [])], maintaining: false, loaded: options.initialQuestions !== undefined, loading: false,
+    questions: [...(options.initialQuestions ?? [])], maintaining: false, subprojectMaintaining: false, loaded: options.initialQuestions !== undefined, loading: false,
     loadError: null, pendingIds: [], errors: {}, deferredIds: [],
   }
   let refreshPromise: Promise<void> | undefined
@@ -247,7 +249,7 @@ export function createMemoryMaintenanceController(options: MemoryMaintenanceCont
     const request = (async () => {
       try {
         const state = api.readState === undefined
-          ? { questions: await api.list(abort.signal), maintaining: false }
+          ? { questions: await api.list(abort.signal), maintaining: false, subprojectMaintaining: false }
           : await api.readState(abort.signal)
         if (abort.signal.aborted || requestVersion !== stateVersion) return
         const questions = state.questions
@@ -255,7 +257,7 @@ export function createMemoryMaintenanceController(options: MemoryMaintenanceCont
         const errors: Record<string, string> = {}
         for (const [id, message] of Object.entries(snapshot.errors)) if (questionIds.has(id)) errors[id] = message
         update({
-          questions, maintaining: state.maintaining, loaded: true, loading: false, loadError: null, errors,
+          questions, maintaining: state.maintaining, subprojectMaintaining: state.subprojectMaintaining, loaded: true, loading: false, loadError: null, errors,
           deferredIds: snapshot.deferredIds.filter(id => questionIds.has(id)),
         })
       } catch (error) {

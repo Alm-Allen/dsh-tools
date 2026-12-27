@@ -27,6 +27,7 @@ export interface RegisterMemoryMaintenanceRouteOptions {
   readonly store: () => MemoryMaintenanceStore | undefined
   readonly onAnswered?: (taskId: string) => void
   readonly maintaining?: () => boolean
+  readonly subprojectMaintaining?: () => boolean
 }
 
 export interface MemoryMaintenanceAnswerOutcome {
@@ -141,6 +142,7 @@ export function registerMemoryMaintenanceRoute(ctx: Context, options: RegisterMe
         const questions: MemoryMaintenanceQuestionsDto = {
           questions: store === undefined ? [] : await listMemoryMaintenanceQuestions(options.service, store),
           ...(options.maintaining?.() === true ? { maintaining: true } : {}),
+          ...(options.subprojectMaintaining?.() === true ? { subprojectMaintaining: true } : {}),
         }
         sendJson(response, 200, questions)
       } catch {

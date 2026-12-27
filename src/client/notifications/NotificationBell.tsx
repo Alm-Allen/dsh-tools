@@ -298,8 +298,9 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   const desktopActionLabel = desktopPhase === undefined ? undefined : desktopUpdateBubbleAction(desktopPhase, t)
   const hasRichContent = question !== undefined || pluginUpdate !== undefined || pluginRestart !== undefined || desktopPhase !== undefined
   const sessionLink = record.action?.type === 'open-session'
-  const hint = t(sessionLink ? 'openSession' : 'notificationBubbleHint')
+  const hint = sessionLink ? t('openSession') : record.action === undefined ? undefined : t('notificationBubbleHint')
   const showClose = notificationBubbleShowsClose(record)
+  const clickable = !hasRichContent && record.action !== undefined
   useClientLayoutEffect(() => {
     const el = bubble.current
     if (!el) return
@@ -341,21 +342,21 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
       setReplying(false)
     }
   }
-  return createPortal(<div ref={bubble} role={hasRichContent ? 'dialog' : 'button'} tabIndex={hasRichContent ? -1 : 0} data-notification-arrival-bubble=""
-    aria-label={hasRichContent ? record.title : `${t('notificationBubbleSummary', { title: record.title, message: record.message })} ${hint}`}
-    aria-haspopup={hasRichContent || sessionLink ? undefined : 'menu'} onClick={hasRichContent ? undefined : onOpen}
+  return createPortal(<div ref={bubble} role={hasRichContent ? 'dialog' : clickable ? 'button' : undefined} tabIndex={hasRichContent ? -1 : clickable ? 0 : undefined} data-notification-arrival-bubble=""
+    aria-label={hasRichContent ? record.title : [t('notificationBubbleSummary', { title: record.title, message: record.message }), hint].filter(Boolean).join(' ')}
+    aria-haspopup={clickable && !sessionLink ? 'menu' : undefined} onClick={clickable ? onOpen : undefined}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     onFocusCapture={() => setFocused(true)} onBlurCapture={event => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
     }}
     onKeyDown={event => {
-      if (hasRichContent) return
+      if (!clickable) return
       if (event.key !== 'Enter' && event.key !== ' ') return
       event.preventDefault()
       onOpen()
     }}
     style={{
-      background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-xl)', color: 'inherit', cursor: hasRichContent ? 'default' : 'pointer',
+      background: 'transparent', border: 0, borderRadius: 'var(--dsw-radius-xl)', color: 'inherit', cursor: clickable ? 'pointer' : 'default',
       font: 'inherit', padding: 0, pointerEvents: 'auto', position: 'fixed', textAlign: 'start',
       width: 'max-content', maxWidth: maxWidth ?? 'min(560px, calc(100vw - 16px))', zIndex: 1100,
     }}>
@@ -374,9 +375,9 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
         <span style={{ display: 'block', overflowWrap: 'anywhere', paddingRight: 18 }}>
           {t('notificationBubbleSummary', { title: record.title, message: record.message })}
         </span>
-        <span style={{ color: 'var(--dsw-alias-label-tertiary)', display: 'block', paddingRight: 18 }}>
+        {hint !== undefined && <span style={{ color: 'var(--dsw-alias-label-tertiary)', display: 'block', paddingRight: 18 }}>
           {hint}
-        </span>
+        </span>}
       </>}
       {hasRichContent && question === undefined && <>
         <span style={bubbleTitleStyle}>{record.title}</span>
@@ -464,6 +465,15 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
 }
 
 export const MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID = 'dsh-tools:memory-upgrade-maintenance'
+export const MEMORY_UPGRADE_MAINTENANCE_COMPLETED_NOTICE_ID = 'dsh-tools:memory-upgrade-maintenance-completed'
+
+export function memoryUpgradeNoticeTransition(
+  wasMaintaining: boolean, maintaining: boolean, loaded: boolean, questionCount: number,
+): { readonly wasMaintaining: boolean; readonly notice: 'maintaining' | 'completed' | undefined } {
+  if (maintaining) return { wasMaintaining: true, notice: 'maintaining' }
+  if (wasMaintaining && loaded && questionCount === 0) return { wasMaintaining: false, notice: 'completed' }
+  return { wasMaintaining, notice: undefined }
+}
 
 export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, cancelQuestion, memoryMaintenance, t }: NotificationBellProps): React.JSX.Element | null {
   const notifications = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getSnapshot)
@@ -473,16 +483,31 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
   const activeMemoryMaintenance = memoryMaintenance ?? defaultMemoryMaintenance
   const memoryMaintenanceState = useSyncExternalStore(activeMemoryMaintenance.subscribe, activeMemoryMaintenance.getSnapshot, activeMemoryMaintenance.getSnapshot)
   const memoryMaintenanceLoading = !memoryMaintenanceState.loaded && memoryMaintenanceState.loading
+  const memoryMaintenanceActive = memoryMaintenanceState.maintaining || memoryMaintenanceState.subprojectMaintaining
+  const memoryMaintenanceMessage = memoryMaintenanceState.subprojectMaintaining ? t('memorySubprojectMaintaining') : t('memoryUpgradeMaintaining')
+  const memoryUpgradeWasMaintaining = useRef(false)
   useEffect(() => {
-    if (memoryMaintenanceState.maintaining) {
+    const transition = memoryUpgradeNoticeTransition(
+      memoryUpgradeWasMaintaining.current, memoryMaintenanceActive,
+      memoryMaintenanceState.loaded, memoryMaintenanceState.questions.length,
+    )
+    memoryUpgradeWasMaintaining.current = transition.wasMaintaining
+    if (transition.notice === 'maintaining') {
+      center.dismiss(MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID)
       center.publishBubble({
         id: MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID, source: 'memory-upgrade', title: t('memoryMaintenanceTitle'),
-        message: t('memoryUpgradeMaintaining'), bubble: { persistent: true },
+        message: memoryMaintenanceMessage, bubble: { persistent: true },
       })
-    } else {
-      center.dismiss(MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID)
+      return
     }
-  }, [center, memoryMaintenanceState.maintaining, t])
+    center.dismiss(MEMORY_UPGRADE_MAINTENANCE_NOTICE_ID)
+    if (transition.notice === 'completed') {
+      center.publishBubble({
+        id: MEMORY_UPGRADE_MAINTENANCE_COMPLETED_NOTICE_ID, source: 'memory-upgrade', title: t('memoryMaintenanceTitle'),
+        message: t('memoryUpgradeCompleted'), transient: true,
+      })
+    }
+  }, [center, memoryMaintenanceActive, memoryMaintenanceState.subprojectMaintaining, memoryMaintenanceState.loaded, memoryMaintenanceState.questions.length, t])
   const memoryMaintenanceAttentionCount = memoryMaintenanceState.questions
     .filter(question => !memoryMaintenanceState.deferredIds.includes(question.id)).length
   const [open, setOpen] = useState(false)

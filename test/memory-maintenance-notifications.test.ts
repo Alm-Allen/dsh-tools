@@ -34,9 +34,9 @@ describe('memory maintenance notification controller', () => {
     expect(() => parseMemoryMaintenanceQuestionsResponse({ questions: [{ ...first, options: [{ label: '', value: 'x' }] }] })).toThrow('格式无效')
   })
 
-  it('解析维护状态响应中的 maintaining 标记，缺省时为 false', () => {
-    expect(parseMemoryMaintenanceStateResponse({ questions: [question('q1')], maintaining: true })).toMatchObject({ maintaining: true })
-    expect(parseMemoryMaintenanceStateResponse({ questions: [] })).toEqual({ questions: [], maintaining: false })
+  it('解析维护状态响应中的 maintaining 与 subprojectMaintaining 标记，缺省时为 false', () => {
+    expect(parseMemoryMaintenanceStateResponse({ questions: [question('q1')], maintaining: true, subprojectMaintaining: true })).toMatchObject({ maintaining: true, subprojectMaintaining: true })
+    expect(parseMemoryMaintenanceStateResponse({ questions: [] })).toEqual({ questions: [], maintaining: false, subprojectMaintaining: false })
   })
 
   it('通过同源 GET 读取问题，通过同源 JSON POST 回复，并读取非 2xx 的 error', async () => {

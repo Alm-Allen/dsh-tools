@@ -106,15 +106,19 @@ export class MemoryMaintenanceWorker {
 
   peekStore(): MemoryMaintenanceStore | undefined { return this.storeValue }
 
-  hasUpgradeMaintenance(): boolean {
+  private hasActiveTask(kind: string): boolean {
     try {
-      for (const project of this.service.listProjects()) {
-        const memoryStore = this.service.existingStore(project.projectKey)
-        if (memoryStore?.hasPendingUpgradeMaintenance() === true && memoryStore.hasPendingMaintenanceReview()) return true
-      }
-    } catch { /* 状态读取失败不能阻塞维护问题接口 */ }
-    return false
+      if (this.store.list({ kind, state: ['pending', 'running'], limit: 1 }).length > 0) return true
+      return this.store.list({ kind, state: 'failed', limit: 500 })
+        .some(task => task.retryable && task.attempts < task.maxAttempts)
+    } catch { return false }
   }
+
+  /** 是否有正在排队或执行的记忆复核。 */
+  hasMaintenanceActivity(): boolean { return this.isEnabled() && this.hasActiveTask(MEMORY_MAINTENANCE_REVIEW_KIND) }
+
+  /** 是否有正在排队或执行的子项目记忆发现任务。 */
+  hasSubprojectMaintenanceActivity(): boolean { return this.isEnabled() && this.hasActiveTask(MEMORY_MAINTENANCE_DISCOVERY_KIND) }
 
   private isEnabled(): boolean { return this.options.enabled?.() !== false }
 
@@ -136,8 +140,9 @@ export class MemoryMaintenanceWorker {
     if (!this.activated) {
       this.activated = true
       try { this.store.recoverExpired(this.now()) } catch (error) { this.warn(error) }
-      this.restoreProjectReviews()
     }
+    // 配置变化或启动都重新排队未完成的复核；模型不可用等原因留下的 pending 标记可借此重试。
+    this.restoreProjectReviews()
     this.wake()
   }
 
@@ -525,7 +530,8 @@ export function installMemoryMaintenance(ctx: Context, service: MemoryService, o
     service,
     store: () => worker.peekStore(),
     onAnswered: () => worker.wake(),
-    maintaining: () => worker.hasUpgradeMaintenance(),
+    maintaining: () => worker.hasMaintenanceActivity(),
+    subprojectMaintaining: () => worker.hasSubprojectMaintenanceActivity(),
   })
   worker.start()
   return () => {

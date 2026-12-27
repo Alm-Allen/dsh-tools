@@ -8,6 +8,7 @@ import { SqliteMemoryStore } from '../src/host/memory/store.ts'
 import { listManagedMemories, listMemoryProjectSummaries, parseMemoryManagementQuery, registerMemoryTransferRoute } from '../src/host/memory/management.ts'
 import { normalizeProjectRoot } from '../src/host/memory/project-root.ts'
 import { buildMemoryManagementUrl } from '../src/client/memory/management-api.ts'
+import { en as memoryLocaleEn, zh as memoryLocaleZh } from '../src/client/memory/locales.ts'
 import { DEFAULT_MEMORY_KIND_FILTER, getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, memoryPageCount, memoryPageOffset, splitMemoryTags, toggleMemoryKindFilter } from '../src/client/memory/view-model.ts'
 import { MEMORY_MANAGEMENT_PAGE_SIZE, MEMORY_MANAGEMENT_PATH, WORK_HISTORY_TAG, type MemoryRecordDto } from '../src/shared/memory-contracts.ts'
 import { MEMORY_TRANSFER_PATH } from '../src/shared/memory-transfer.ts'
@@ -21,6 +22,11 @@ afterEach(async () => {
 async function tempDir(label: string): Promise<string> { const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-tools-mm-' + label + '-')); tempDirs.push(dir); return dir }
 
 describe('memory management API contract', () => {
+  it('shows a fixed type-filter anchor label regardless of the current selection', () => {
+    expect(memoryLocaleZh.kindFilterLabel).toBe('类型选择')
+    expect(memoryLocaleEn.kindFilterLabel).toBeTruthy()
+  })
+
   it('builds list, fulltext and vector URLs without empty query parameters', () => {
     expect(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), mode: 'list' })).toBe(MEMORY_MANAGEMENT_PATH + '?project=' + 'a'.repeat(64))
     const url = new URL(buildMemoryManagementUrl({ projectKey: 'a'.repeat(64), query: '季度 报告', mode: 'vector', kind: 'decision', limit: 20, offset: 20 }), 'http://dsh.local')

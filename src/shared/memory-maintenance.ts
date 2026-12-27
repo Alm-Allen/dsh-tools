@@ -22,6 +22,7 @@ export interface MemoryMaintenanceQuestionDto {
 export interface MemoryMaintenanceQuestionsDto {
   readonly questions: MemoryMaintenanceQuestionDto[]
   readonly maintaining?: boolean
+  readonly subprojectMaintaining?: boolean
 }
 
 export interface MemoryMaintenanceAnswerDto {
