@@ -176,4 +176,16 @@ describe('notification center', () => {
     center.clearAll()
     expect(center.getSnapshot().map(record => record.id)).toEqual(['dsh'])
   })
+
+  it('持久维护待确认问题不进入通知中心记录或本地存储，清除通知中心也不影响它', () => {
+    const storage = memoryStorage()
+    const center = createNotificationCenter({ storage })
+    center.publish({ id: 'a', source: 'test', title: 'A', message: '', createdAt: 1 })
+    center.clearAll()
+    const maintenance = { id: 'mq1', taskId: 't1', projectKey: 'alpha', projectName: 'Alpha 项目', prompt: '要登记吗？', detail: null, revision: 1,
+      options: [{ label: '登记', value: 'register' }] }
+    expect(center.getSnapshot()).toEqual([])
+    expect(storage.value).toBe('[]')
+    expect(JSON.parse(storage.value ?? '[]')).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: maintenance.id })]))
+  })
 })

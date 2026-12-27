@@ -3,11 +3,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryMaintenanceStore } from '../src/host/memory/maintenance-store.ts'
+import { listMemoryMaintenanceQuestions } from '../src/host/memory/maintenance-routes.ts'
 import {
   MEMORY_MAINTENANCE_DISCOVERY_KIND,
   MEMORY_MAINTENANCE_DISCOVERY_PROMPT,
   MEMORY_MAINTENANCE_READ_THRESHOLD,
+  MEMORY_MAINTENANCE_REVIEW_KIND,
   MemoryMaintenanceWorker,
+  installMemoryMaintenance,
+  memoryMaintenanceErrorCode,
   parseMemoryMaintenanceClassification,
 } from '../src/host/memory/memory-maintenance.ts'
 import { MemoryService } from '../src/host/memory/service.ts'
@@ -57,10 +61,11 @@ async function setup(options: SetupOptions = {}) {
   const isModelInCatalog = vi.fn(async () => options.inCatalog ?? true)
   const resolveModelInfo = vi.fn(async () => ({ reasoning: { efforts: [{ id: 'high' }, { id: 'low' }] } }))
   const workingDirectory = { get: (session: { header?: { cwd?: string } } | undefined) => session?.header?.cwd }
+  const warn = vi.fn()
   const ctx = {
     get: (name: string) => name === 'workingDirectory' ? workingDirectory : undefined,
     llm: { stream, isModelInCatalog, resolveModelInfo },
-    logger: { warn: vi.fn() },
+    logger: { warn },
   } as never
   const service = new MemoryService(ctx, { home: () => home })
   const agent = {
@@ -81,7 +86,7 @@ async function setup(options: SetupOptions = {}) {
   }, store)
   cleanups.push(() => worker.dispose())
   cleanups.push(() => service.close())
-  return { home, root, clock, ctx, service, agent, context, store, worker, stream, isModelInCatalog, resolveModelInfo }
+  return { home, root, clock, ctx, service, agent, context, store, worker, stream, isModelInCatalog, resolveModelInfo, warn }
 }
 
 describe('parseMemoryMaintenanceClassification', () => {
@@ -108,6 +113,388 @@ describe('parseMemoryMaintenanceClassification', () => {
     ]
     for (const value of values) expect(parseMemoryMaintenanceClassification(value)).toBeUndefined()
     expect(parseMemoryMaintenanceClassification(JSON.stringify({ ...valid, reason: 'x'.repeat(300) }))).toBeDefined()
+  })
+})
+
+describe('MemoryMaintenanceWorker restart, scheduler and lifecycle', () => {
+  it('keeps another live instance lease and waits for its expiry', async () => {
+    const h = await setup({ policy: () => 'ask' })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    h.stream.mockImplementationOnce(async function* () {
+      await gate
+      yield { type: 'text-delta', index: 0, text: classification }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    const first = h.worker.drain()
+    await vi.waitFor(() => { expect(h.stream).toHaveBeenCalledTimes(1) })
+    const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
+    expect(task).toMatchObject({ state: 'running', attempts: 1 })
+    const secondStore = new MemoryMaintenanceStore({ filePath: h.store.filePath, now: () => h.clock.now })
+    const second = new MemoryMaintenanceWorker(h.ctx, h.service, {
+      enabled: () => true, model: () => ({ provider: 'maintenance-provider', model: 'maintenance-model' }),
+      policy: () => 'ask', timeoutMs: 5_000, leaseMs: 10_000, now: () => h.clock.now, home: () => h.home,
+    }, secondStore)
+    try {
+      second.start()
+      expect(h.store.get(task.id)).toMatchObject({ state: 'running', leaseOwner: task.leaseOwner, leaseUntil: task.leaseUntil })
+      await second.drain()
+      expect(h.store.get(task.id)?.state).toBe('running')
+      h.clock.now = task.leaseUntil!
+      await second.drain()
+      const expired = h.store.get(task.id)!
+      expect(expired).toMatchObject({ state: 'failed', attempts: 1, retryable: true, lastError: 'lease_expired', leaseOwner: null, leaseUntil: null })
+      expect(expired.dueAt).toBe(task.leaseUntil! + 30_000)
+      h.clock.now = expired.dueAt!
+      await second.drain()
+      expect(h.store.get(task.id)?.state).toBe('waiting_user')
+    } finally {
+      release()
+      await first
+      second.dispose()
+    }
+  })
+
+  it('releases its own live lease immediately on dispose', async () => {
+    const h = await setup()
+    let reached!: () => void
+    const reachedPromise = new Promise<void>(resolve => { reached = resolve })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    h.stream.mockImplementationOnce(async function* () {
+      reached()
+      await gate
+      yield { type: 'text-delta', index: 0, text: classification }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    const running = h.worker.drain()
+    await reachedPromise
+    const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
+    expect(task).toMatchObject({ state: 'running', attempts: 1 })
+    h.worker.dispose()
+    const reopened = new MemoryMaintenanceStore({ filePath: h.store.filePath, now: () => h.clock.now })
+    try {
+      expect(reopened.get(task.id)).toMatchObject({ state: 'pending', attempts: 1, leaseOwner: null, leaseUntil: null, lastError: 'worker_disposed' })
+    } finally {
+      reopened.close()
+    }
+    release()
+    await running
+    expect(h.worker.peekStore()).toBeUndefined()
+  })
+
+  it('does not submit or reopen its store when disposed while a registration snapshot is pending', async () => {
+    const h = await setup({ policy: () => 'auto' })
+    let reached!: () => void
+    const reachedPromise = new Promise<void>(resolve => { reached = resolve })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const originalSnapshot = h.service.snapshotProjectRegistration.bind(h.service)
+    let blocked = false
+    h.service.snapshotProjectRegistration = async (agentInput, projects) => {
+      if (!blocked) {
+        blocked = true
+        reached()
+        await gate
+      }
+      return originalSnapshot(agentInput, projects)
+    }
+    const register = vi.spyOn(h.service, 'registerProjects')
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    const running = h.worker.drain()
+    await reachedPromise
+    h.worker.dispose()
+    release()
+    await running
+    expect(register).not.toHaveBeenCalled()
+    await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).rejects.toThrow()
+    expect(h.worker.peekStore()).toBeUndefined()
+  })
+
+  it('preempts an existing long due timer when new work arrives', async () => {
+    const h = await setup()
+    vi.useFakeTimers()
+    try {
+      const far = h.store.enqueue({
+        kind: 'unknown-work', projectKey: h.context.projectKey, dedupeKey: 'far', dueAt: h.clock.now + 60_000,
+      }).task
+      await h.worker.drain()
+      expect(h.store.get(far.id)?.state).toBe('pending')
+      const near = h.store.enqueue({ kind: 'unknown-work', projectKey: h.context.projectKey, dedupeKey: 'near', dueAt: h.clock.now }).task
+      h.worker.wake()
+      await vi.advanceTimersByTimeAsync(1)
+      await h.worker.drain()
+      expect(h.store.get(near.id)?.state).toBe('completed')
+      expect(h.store.get(far.id)?.state).toBe('pending')
+    } finally {
+      h.worker.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not lose a wake or a second drain while a task is already in flight', async () => {
+    const h = await setup({ policy: () => 'auto' })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    h.stream.mockImplementationOnce(async function* () {
+      await gate
+      yield { type: 'text-delta', index: 0, text: classification }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    const first = h.worker.drain()
+    await vi.waitFor(() => { expect(h.stream).toHaveBeenCalledTimes(1) })
+    const extra = h.store.enqueue({ kind: 'unknown-work', projectKey: h.context.projectKey, dedupeKey: 'extra', dueAt: h.clock.now }).task
+    const second = h.worker.drain()
+    h.worker.wake()
+    release()
+    await Promise.all([first, second])
+    expect(h.store.get(extra.id)?.state).toBe('completed')
+    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]?.state).toBe('completed')
+  })
+
+  it('cancels an in-flight model request when disabled and puts its task back to pending', async () => {
+    let enabled = true
+    const h = await setup({ enabled: () => enabled })
+    h.worker.start()
+    let reach!: () => void
+    const reached = new Promise<void>(resolve => { reach = resolve })
+    h.stream.mockImplementationOnce(async function* (request: { signal: AbortSignal }) {
+      reach()
+      await new Promise<void>((_, reject) => {
+        request.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    const running = h.worker.drain()
+    await reached
+    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]?.state).toBe('running')
+    enabled = false
+    h.worker.refresh()
+    await running
+    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]).toMatchObject({ state: 'pending', attempts: 1, lastError: 'worker_disabled' })
+    expect(h.stream).toHaveBeenCalledTimes(1)
+  })
+
+  it('restores a pending project review at startup and dispatches it through the maintenance model callback', async () => {
+    const h = await setup({ output: JSON.stringify({ actions: [] }) })
+    await h.service.write(h.agent, { kind: 'note', title: 'Review me', summary: 'Review me', content: 'hello memory body', tags: [] })
+    const stop = h.service.onMaintenanceChange(projectKey => h.worker.notifyServiceChange(projectKey))
+    try { h.worker.start() } finally { stop() }
+    const tasks = h.store.list({ kind: MEMORY_MAINTENANCE_REVIEW_KIND })
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]).toMatchObject({ state: 'pending', payload: { projectKey: h.context.projectKey } })
+    await h.worker.drain()
+    expect(h.stream).toHaveBeenCalledTimes(1)
+    expect(h.stream.mock.calls[0]![0]).toMatchObject({ purpose: 'memory-maintenance' })
+    expect(JSON.stringify(h.stream.mock.calls[0]![0])).toContain('hello memory body')
+    expect(h.store.get(tasks[0]!.id)).toMatchObject({ state: 'completed', result: { reviewed: 1 } })
+  })
+
+  it('dispatches an answered review without consulting the model route', async () => {
+    const h = await setup({ model: () => undefined })
+    const task = h.store.enqueue({
+      kind: MEMORY_MAINTENANCE_REVIEW_KIND, projectKey: h.context.projectKey, dedupeKey: 'review-answered', payload: { projectKey: h.context.projectKey },
+    }).task
+    const claimed = h.store.claimNext({ leaseOwner: 'seed', leaseMs: 1_000 })!
+    const waiting = h.store.waitForUser(task.id, claimed.revision, { prompt: '保留原样吗？' })
+    h.store.answerQuestion(waiting.question.id, waiting.question.revision, { choice: 'keep' })
+
+    await h.worker.drain()
+
+    expect(h.store.get(task.id)).toMatchObject({ state: 'completed', result: { choice: 'keep' } })
+    expect(h.stream).not.toHaveBeenCalled()
+    expect(h.isModelInCatalog).not.toHaveBeenCalled()
+  })
+
+  it('only lets failTask update the original claimed revision from its own owner', async () => {
+    const h = await setup()
+    const internal = h.worker as unknown as { owner: string; failTask(task: unknown, error: unknown): void }
+    const owned = h.store.enqueue({ kind: 'unknown-work', projectKey: h.context.projectKey, dedupeKey: 'fail-own', maxAttempts: 1 }).task
+    const claimed = h.store.claimNext({ leaseOwner: internal.owner, leaseMs: 10_000 })!
+    internal.failTask(claimed, new Error('secret provider text'))
+    expect(h.store.get(owned.id)).toMatchObject({ state: 'failed', retryable: false, lastError: 'maintenance_error' })
+
+    const stale = h.store.enqueue({ kind: 'unknown-work', projectKey: h.context.projectKey, dedupeKey: 'fail-stale' }).task
+    const original = h.store.claimNext({ leaseOwner: internal.owner, leaseMs: 10_000 })!
+    h.clock.now += 10_000
+    h.store.recoverExpired()
+    h.clock.now = h.store.get(stale.id)!.dueAt!
+    const current = h.store.claimNext({ leaseOwner: 'other-worker' })!
+    internal.failTask(original, new Error('late'))
+    expect(h.store.get(stale.id)).toMatchObject({ state: 'running', leaseOwner: 'other-worker', revision: current.revision })
+  })
+
+  it('maps thrown error text to a fixed code for logs and task state', () => {
+    expect(memoryMaintenanceErrorCode(new Error('secret token from provider'))).toBe('maintenance_error')
+    const aborted = new Error('secret')
+    aborted.name = 'AbortError'
+    expect(memoryMaintenanceErrorCode(aborted)).toBe('aborted')
+  })
+})
+
+describe('MemoryMaintenanceWorker stale candidate replacement', () => {
+  it('cancels the old task and open question when a same-name directory is replaced', async () => {
+    const h = await setup({ policy: () => 'ask' })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    await h.worker.drain()
+    const oldTask = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
+    const oldQuestion = h.store.listQuestions({ taskId: oldTask.id })[0]!
+    expect(oldTask.state).toBe('waiting_user')
+    expect(oldQuestion.state).toBe('open')
+
+    await fs.rm(path.join(h.root, 'docs'), { recursive: true, force: true })
+    await fs.mkdir(path.join(h.root, 'docs'), { recursive: true })
+    await fs.writeFile(path.join(h.root, 'docs', 'new.txt'), 'new directory', 'utf8')
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'new.txt'))
+
+    expect(h.store.get(oldTask.id)?.state).toBe('cancelled')
+    expect(h.store.getQuestion(oldQuestion.id)?.state).toBe('cancelled')
+    const active = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND }).filter(task => task.id !== oldTask.id)
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({ state: 'pending' })
+    const cancelledQuestion = h.store.getQuestion(oldQuestion.id)!
+    expect(() => h.store.answerQuestion(cancelledQuestion.id, cancelledQuestion.revision, { choice: 'register' })).toThrow('不是待回答状态')
+
+    await h.worker.drain()
+    const newQuestion = h.store.listQuestions({ taskId: active[0]!.id, state: 'open' })[0]!
+    expect(newQuestion.id).not.toBe(oldQuestion.id)
+    await h.store.answerQuestion(newQuestion.id, newQuestion.revision, { choice: 'register' })
+    await h.worker.drain()
+    expect(h.store.get(active[0]!.id)).toMatchObject({ state: 'completed', result: { decision: 'registered' } })
+  })
+
+  it('rejects an answered candidate after a same-name directory replacement without another signal', async () => {
+    const h = await setup({ policy: () => 'ask' })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    await h.worker.drain()
+    const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
+    const question = h.store.listQuestions({ taskId: task.id })[0]!
+    expect(task.state).toBe('waiting_user')
+
+    await fs.rm(path.join(h.root, 'docs'), { recursive: true, force: true })
+    await fs.mkdir(path.join(h.root, 'docs'), { recursive: true })
+    await fs.writeFile(path.join(h.root, 'docs', 'new.txt'), 'same name new directory', 'utf8')
+    await h.store.answerQuestion(question.id, question.revision, { choice: 'register' })
+    await h.worker.drain()
+
+    expect(h.store.get(task.id)).toMatchObject({ state: 'completed', result: { decision: 'stale' } })
+    expect(h.store.listDiscoveryCandidates({ projectKey: h.context.projectKey })[0]?.decision).not.toBe('registered')
+    await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).rejects.toThrow()
+  })
+
+  it('rejects auto registration when the candidate changes while the model request is running', async () => {
+    const h = await setup({ policy: () => 'auto' })
+    h.stream.mockImplementationOnce(async function* () {
+      await fs.rm(path.join(h.root, 'docs'), { recursive: true, force: true })
+      await fs.mkdir(path.join(h.root, 'docs'), { recursive: true })
+      await fs.writeFile(path.join(h.root, 'docs', 'new.txt'), 'same name new directory', 'utf8')
+      yield { type: 'text-delta', index: 0, text: classification }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    await h.worker.drain()
+
+    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]).toMatchObject({ state: 'completed', result: { decision: 'stale' } })
+    await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).rejects.toThrow()
+  })
+
+  it('does not ask again for an already registered directory after its contents change', async () => {
+    const h = await setup({ policy: () => 'auto' })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    await h.worker.drain()
+    expect(h.stream).toHaveBeenCalledTimes(1)
+    expect(h.store.listDiscoveryCandidates({ projectKey: h.context.projectKey })[0]?.decision).toBe('registered')
+
+    await fs.writeFile(path.join(h.root, 'docs', 'another.txt'), 'changed after registration', 'utf8')
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'another.txt'))
+    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })).toHaveLength(1)
+    expect(h.stream).toHaveBeenCalledTimes(1)
+    expect(h.store.listDiscoveryCandidates({ projectKey: h.context.projectKey })[0]?.decision).toBe('registered')
+  })
+
+  it('rejects an answered candidate when the parent root identity is missing', async () => {
+    const h = await setup({ policy: () => 'ask' })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    await h.worker.drain()
+    const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
+    const question = h.store.listQuestions({ taskId: task.id })[0]!
+    await fs.rm(path.join(h.root, '.dsh', 'memory-id'))
+
+    await h.store.answerQuestion(question.id, question.revision, { choice: 'register' })
+    await h.worker.drain()
+
+    expect(h.store.get(task.id)).toMatchObject({ state: 'completed', result: { decision: 'stale' } })
+    await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).rejects.toThrow()
+  })
+
+  it('rechecks the registration policy after a pending registration snapshot', async () => {
+    let policy: 'ask' | 'disabled' = 'ask'
+    const h = await setup({ policy: () => policy })
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    await h.worker.drain()
+    const task = h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]!
+    const question = h.store.listQuestions({ taskId: task.id })[0]!
+    await h.store.answerQuestion(question.id, question.revision, { choice: 'register' })
+    let reached!: () => void
+    const reachedPromise = new Promise<void>(resolve => { reached = resolve })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const originalSnapshot = h.service.snapshotProjectRegistration.bind(h.service)
+    let blocked = false
+    h.service.snapshotProjectRegistration = async (agentInput, projects) => {
+      if (!blocked) {
+        blocked = true
+        reached()
+        await gate
+      }
+      return originalSnapshot(agentInput, projects)
+    }
+    const running = h.worker.drain()
+    await reachedPromise
+    policy = 'disabled'
+    release()
+    await running
+
+    expect(h.store.get(task.id)).toMatchObject({ state: 'completed', result: { decision: 'policy_changed' } })
+    await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).rejects.toThrow()
+  })
+})
+
+describe('MemoryMaintenanceWorker installation hooks', () => {
+  it('wires the RC.1 tool-result hook without awaiting background work', async () => {
+    const h = await setup()
+    const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
+    Object.assign(h.ctx as object, {
+      on: (name: string, listener: (...args: unknown[]) => unknown) => {
+        const entries = listeners.get(name) ?? []
+        entries.push(listener)
+        listeners.set(name, entries)
+        return () => { listeners.set(name, entries.filter(item => item !== listener)) }
+      },
+      webServer: { register: () => () => undefined },
+    })
+    const stop = installMemoryMaintenance(h.ctx, h.service, {
+      enabled: () => true, model: () => ({ provider: 'maintenance-provider', model: 'maintenance-model' }),
+      policy: () => 'auto', timeoutMs: 5_000, leaseMs: 10_000, now: () => h.clock.now, home: () => h.home,
+    })
+    try {
+      expect(listeners.get('tools/result')).toHaveLength(1)
+      expect(listeners.get('session/event')).toHaveLength(1)
+      const listener = listeners.get('tools/result')![0]!
+      const returned = listener(
+        { name: 'write', arguments: { file_path: path.join(h.root, 'docs', 'src', 'README.md') }, agent: h.agent, signal: new AbortController().signal },
+        { isError: false },
+      )
+      expect(returned).toBeUndefined()
+      await vi.waitFor(() => { expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })).toHaveLength(1) })
+      await vi.waitFor(() => { expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]?.state).toBe('completed') })
+    } finally {
+      stop()
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
   })
 })
 
@@ -206,6 +593,17 @@ describe('MemoryMaintenanceWorker drain', () => {
     await expect(fs.stat(path.join(h.root, 'docs', '.dsh', 'memory-id'))).resolves.toBeTruthy()
   })
 
+  it('从其他入口登记后不再提示原来的目录问题，查看通知不会提交答案', async () => {
+    const h = await setup()
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    await h.worker.drain()
+    const [question] = await listMemoryMaintenanceQuestions(h.service, h.store)
+    expect(question?.directoryName).toBe('docs')
+    await h.service.registerProjects(h.agent, ['docs'])
+    expect(await listMemoryMaintenanceQuestions(h.service, h.store)).toEqual([])
+    expect(h.store.getQuestion(question!.id)).toMatchObject({ state: 'open', answer: null })
+  })
+
   it('records invalid model output as a retryable failure without throwing', async () => {
     const h = await setup({ output: 'not json' })
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
@@ -228,12 +626,14 @@ describe('MemoryMaintenanceWorker drain', () => {
   })
 
   it('records a thrown model request as a retryable failure without throwing', async () => {
-    const h = await setup({ streamThrows: new Error('provider exploded') })
+    const h = await setup({ streamThrows: new Error('provider exploded SECRET-TOKEN-123') })
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await expect(h.worker.drain()).resolves.toBeUndefined()
     expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0]).toMatchObject({
-      state: 'failed', attempts: 1, retryable: true, lastError: 'provider exploded',
+      state: 'failed', attempts: 1, retryable: true, lastError: 'maintenance_error',
     })
+    expect(JSON.stringify(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })[0])).not.toContain('SECRET-TOKEN-123')
+    expect(JSON.stringify(h.warn.mock.calls)).not.toContain('SECRET-TOKEN-123')
   })
 
   it('does not call the model or register when the registration policy is disabled', async () => {

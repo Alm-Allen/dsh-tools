@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../../shared/memory-contracts.ts'
 
 export const WORK_HISTORY_PROMPT_SECTION = 'dsh-tools:work-history'
@@ -19,7 +20,7 @@ export function workHistoryMemoryTitle(content: string): string {
   return line.length <= 80 ? line : `${line.slice(0, 79)}…`
 }
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'dsh-tools-work-history-reminder': { readonly kind: 'dsh-tools-work-history-reminder' } & ContextFormed
   }

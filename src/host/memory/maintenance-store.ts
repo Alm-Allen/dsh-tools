@@ -127,6 +127,7 @@ export interface MemoryMaintenanceAnswerResult {
 
 export interface MemoryMaintenanceQuestionListFilter {
   readonly taskId?: string
+  readonly after?: Pick<MemoryMaintenanceQuestion, 'createdAt' | 'id'>
   readonly projectKey?: string
   readonly state?: MemoryMaintenanceQuestionState | readonly MemoryMaintenanceQuestionState[]
   readonly limit?: number
@@ -234,6 +235,23 @@ function jsonText(value: unknown, label: string): string {
   try { text = JSON.stringify(value) } catch { throw new MemoryMaintenanceStoreError(label + ' 无法序列化为 JSON。') }
   if (text === undefined) throw new MemoryMaintenanceStoreError(label + ' 必须是可序列化的 JSON 值。')
   return text
+}
+
+function sameJson(left: MemoryMaintenanceJson, right: MemoryMaintenanceJson): boolean {
+  if (left === right) return true
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    return left.every((value, index) => sameJson(value, right[index]!))
+  }
+  if (typeof left === 'object' && left !== null && typeof right === 'object' && right !== null) {
+    const leftRecord = left as { readonly [key: string]: MemoryMaintenanceJson }
+    const rightRecord = right as { readonly [key: string]: MemoryMaintenanceJson }
+    const leftKeys = Object.keys(leftRecord)
+    const rightKeys = Object.keys(rightRecord)
+    if (leftKeys.length !== rightKeys.length) return false
+    return leftKeys.every(key => Object.prototype.hasOwnProperty.call(rightRecord, key) && sameJson(leftRecord[key]!, rightRecord[key]!))
+  }
+  return false
 }
 
 function requireText(value: unknown, field: string): string {
@@ -382,6 +400,13 @@ export class MemoryMaintenanceStore {
 
   get(id: string): MemoryMaintenanceTask | undefined { return this.taskById(id) }
 
+  ownsClaim(task: MemoryMaintenanceTask): boolean {
+    if (this.closed || task.leaseUntil === null || task.leaseUntil <= this.now()) return false
+    const current = this.get(task.id)
+    return current?.state === 'running' && current.revision === task.revision
+      && current.leaseOwner === task.leaseOwner && current.leaseUntil === task.leaseUntil
+  }
+
   getQuestion(id: string): MemoryMaintenanceQuestion | undefined { return this.questionById(id) }
 
   findActiveByDedupeKey(dedupeKey: string): MemoryMaintenanceTask | undefined {
@@ -450,15 +475,17 @@ export class MemoryMaintenanceStore {
     })
   }
 
-  waitForUser(id: string, expectedRevision: number, question: MemoryMaintenanceQuestionInput): MemoryMaintenanceWaitResult {
+  waitForUser(id: string, expectedRevision: number, question: MemoryMaintenanceQuestionInput, options: { releaseDedupe?: boolean } = {}): MemoryMaintenanceWaitResult {
     const prompt = requireText(question.prompt, 'prompt')
     return this.transaction(() => {
       const task = this.requireTask(id, expectedRevision)
       if (task.state !== 'running') throw new MemoryMaintenanceStateError('记忆维护任务 ' + id + ' 不是运行中，不能进入等待用户状态（当前 ' + task.state + '）。')
       const now = this.now()
       const questionId = question.id ?? randomUUID()
-      this.db.prepare("UPDATE memory_maintenance_tasks SET state = 'waiting_user', lease_until = NULL, lease_owner = NULL, updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?")
-        .run(now, id, expectedRevision)
+      // 复核的回答只针对已经保存的建议，不占用下一批记录的项目去重键。
+      const dedupeKey = options.releaseDedupe ? 'question:' + questionId : task.dedupeKey
+      this.db.prepare("UPDATE memory_maintenance_tasks SET state = 'waiting_user', dedupe_key = ?, lease_until = NULL, lease_owner = NULL, updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?")
+        .run(dedupeKey, now, id, expectedRevision)
       this.db.prepare('INSERT INTO memory_maintenance_questions(id, task_id, project_key, prompt, detail, options, state, created_at, updated_at, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)')
         .run(questionId, id, task.projectKey, prompt, question.detail ?? null, jsonText(question.options ?? [], 'question options'), 'open', now, now)
       const savedQuestion = this.questionById(questionId)
@@ -471,6 +498,9 @@ export class MemoryMaintenanceStore {
     return this.transaction(() => {
       const question = this.questionById(questionId)
       if (question === undefined) throw new MemoryMaintenanceNotFoundError('记忆维护问题 ' + questionId + ' 不存在。')
+      if (question.state === 'answered' && question.answer !== null && sameJson(question.answer, answer)) {
+        return { task: this.requireTask(question.taskId), question }
+      }
       if (question.revision !== expectedRevision) throw new MemoryMaintenanceConflictError('记忆维护问题 ' + questionId + ' 已变化，请重新读取（当前修订 ' + question.revision + '）。')
       if (question.state !== 'open') throw new MemoryMaintenanceStateError('记忆维护问题 ' + questionId + ' 不是待回答状态（当前 ' + question.state + '）。')
       const task = this.requireTask(question.taskId)
@@ -512,6 +542,29 @@ export class MemoryMaintenanceStore {
     })
   }
 
+  /** 停用或卸载时把本工作器持有的租约放回待运行；不消耗新的重试次数。 */
+  releaseLeases(leaseOwner: string, reason: string = 'worker_released'): number {
+    const owner = requireText(leaseOwner, 'leaseOwner')
+    const now = this.now()
+    const result = this.db.prepare("UPDATE memory_maintenance_tasks SET state = 'pending', retryable = 1, due_at = ?, lease_until = NULL, lease_owner = NULL, last_error = ?, updated_at = ?, revision = revision + 1 WHERE state = 'running' AND lease_owner = ?")
+      .run(now, reason, now, owner)
+    return Number(result.changes)
+  }
+
+  /** 最近的持久唤醒时间，包含待运行任务、可重试失败任务和遗留 running 租约的到期时间。 */
+  nextWakeAt(): number | null {
+    const row = this.db.prepare([
+      'SELECT MIN(value) AS value FROM (',
+      "  SELECT due_at AS value FROM memory_maintenance_tasks WHERE state = 'pending' AND due_at IS NOT NULL",
+      '  UNION ALL',
+      "  SELECT due_at AS value FROM memory_maintenance_tasks WHERE state = 'failed' AND retryable = 1 AND attempts < max_attempts AND due_at IS NOT NULL",
+      '  UNION ALL',
+      "  SELECT lease_until AS value FROM memory_maintenance_tasks WHERE state = 'running' AND lease_until IS NOT NULL",
+      ')',
+    ].join('\n')).get() as { value: number | null }
+    return row.value === null ? null : Number(row.value)
+  }
+
   list(filter: MemoryMaintenanceTaskListFilter = {}): MemoryMaintenanceTask[] {
     const where = ['1 = 1']
     const params: (string | number)[] = []
@@ -540,6 +593,10 @@ export class MemoryMaintenanceStore {
       if (states.length === 0) return []
       where.push('state IN (' + states.map(() => '?').join(',') + ')')
       for (const state of states) params.push(state)
+    }
+    if (filter.after) {
+      where.push('(created_at, id) > (?, ?)')
+      params.push(filter.after.createdAt, filter.after.id)
     }
     const limit = Math.max(1, Math.min(filter.limit ?? 100, 500))
     params.push(limit)

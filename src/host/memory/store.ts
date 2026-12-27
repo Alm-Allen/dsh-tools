@@ -6,7 +6,7 @@ import * as sqliteVec from 'sqlite-vec'
 import { MEMORY_STATUSES, WORK_HISTORY_TAG, type MemoryStatus } from '../../shared/memory-contracts.ts'
 import type { MemoryTransferPreviewRecordSampleDto, MemoryTransferRecordDto, MemoryTransferRecordSnapshotDto } from '../../shared/memory-transfer.ts'
 
-export const MEMORY_SCHEMA_VERSION = 5
+export const MEMORY_SCHEMA_VERSION = 6
 export const MEMORY_EMBEDDING_MODEL = 'dsh-tools-hash-embedding-v1'
 export const MEMORY_EMBEDDING_DIMENSION = 256
 export const MEMORY_EMBEDDING_VERSION = 1
@@ -73,6 +73,66 @@ export interface MemorySearchOptions extends MemoryListOptions { readonly query:
 export type MemoryVectorSearchOptions = MemoryListOptions
 export interface MemoryTagCount { readonly tag: string; readonly count: number }
 export interface MemoryOverview { readonly reviewCount?: number; readonly total: number; readonly tagCounts: readonly MemoryTagCount[]; readonly untaggedCount: number }
+
+export interface MemoryMaintenanceChange {
+  readonly seq: number
+  readonly kind: 'record' | 'full'
+  readonly recordId: string | null
+  readonly revision: number | null
+  readonly createdAt: number
+}
+
+export interface MemoryMaintenanceReviewState {
+  readonly cursor: number
+  readonly initialized: boolean
+}
+
+export interface MemoryMaintenanceReviewQueueItem {
+  readonly seq: number
+  readonly recordId: string
+  readonly revision: number
+  readonly source: 'initial' | 'full' | 'record'
+  readonly createdAt: number
+}
+
+export const MEMORY_MAINTENANCE_LINK_KINDS = ['moved_to', 'duplicate_of', 'superseded_by', 'conflict_with'] as const
+export type MemoryMaintenanceLinkKind = typeof MEMORY_MAINTENANCE_LINK_KINDS[number]
+
+export interface MemoryMaintenanceLink {
+  readonly id: string
+  readonly kind: MemoryMaintenanceLinkKind
+  readonly sourceRecordId: string
+  readonly sourceRevision: number
+  readonly targetProjectKey: string
+  readonly targetRecordId: string
+  readonly targetRevision: number
+  readonly taskId: string
+  readonly reason: string
+  readonly createdAt: number
+}
+
+export interface MemoryMaintenanceLinkInput {
+  readonly id?: string
+  readonly kind: MemoryMaintenanceLinkKind
+  readonly sourceRecordId: string
+  readonly sourceRevision: number
+  readonly targetProjectKey: string
+  readonly targetRecordId: string
+  readonly targetRevision: number
+  readonly taskId: string
+  readonly reason: string
+}
+
+export interface MemoryMaintenanceRecordUpdate {
+  readonly recordId: string
+  readonly revision: number
+  readonly patch: Omit<MemoryUpdateInput, 'revision'>
+}
+
+export interface MemoryMaintenanceChanges {
+  readonly updates?: readonly MemoryMaintenanceRecordUpdate[]
+  readonly links?: readonly MemoryMaintenanceLinkInput[]
+}
 
 export interface MemoryExport {
   readonly schemaVersion: number
@@ -194,15 +254,17 @@ export class SqliteMemoryStore {
   private readonly dimension: number
   private readonly embed: MemoryEmbeddingProvider
   private readonly embeddingModel: string
+  private readonly onChange: ((projectKey: string) => void) | undefined
   private closed = false
 
-  constructor(options: { filePath: string; projectKey: string; now?: () => number; embeddingDimension?: number; embeddingModel?: string; embedding?: MemoryEmbeddingProvider }) {
+  constructor(options: { filePath: string; projectKey: string; now?: () => number; embeddingDimension?: number; embeddingModel?: string; embedding?: MemoryEmbeddingProvider; onChange?: (projectKey: string) => void }) {
     this.filePath = options.filePath
     this.projectKey = options.projectKey
     this.now = options.now ?? Date.now
     this.dimension = options.embeddingDimension ?? MEMORY_EMBEDDING_DIMENSION
     this.embed = options.embedding ?? hashEmbedding
     this.embeddingModel = options.embeddingModel ?? MEMORY_EMBEDDING_MODEL
+    this.onChange = options.onChange
     if (!Number.isInteger(this.dimension) || this.dimension < 8) throw new MemoryStoreError('向量维度必须是至少为 8 的整数。')
     mkdirSync(path.dirname(options.filePath), { recursive: true, mode: 0o700 })
     const db = new DatabaseSync(options.filePath, { allowExtension: true })
@@ -229,7 +291,10 @@ export class SqliteMemoryStore {
     const row = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
     const current = Number(row.user_version)
     if (current > MEMORY_SCHEMA_VERSION) throw new MemoryStoreError(`项目记忆数据库版本 ${current} 高于当前支持版本 ${MEMORY_SCHEMA_VERSION}。`)
-    if (current === MEMORY_SCHEMA_VERSION) return current
+    if (current === MEMORY_SCHEMA_VERSION) {
+      this.ensureMaintenanceReviewQueueSchema()
+      return current
+    }
     this.transaction(() => {
       // 工作历史已并入 memories，旧的开发期独立表不再保留
       if (current < 4) this.db.exec('DROP TABLE IF EXISTS work_histories')
@@ -259,9 +324,38 @@ export class SqliteMemoryStore {
         const rows = this.db.prepare('SELECT * FROM memories WHERE project_key = ? AND deleted_at IS NULL').all(this.projectKey) as unknown as MemoryRow[]
         for (const record of rows.map(recordOf)) this.writeEmbedding(record)
       }
+      this.db.exec(`CREATE TABLE IF NOT EXISTS memory_maintenance_changes (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('record', 'full')),
+        record_id TEXT,
+        revision INTEGER,
+        created_at INTEGER NOT NULL)`)
+      this.db.exec('CREATE INDEX IF NOT EXISTS memory_maintenance_changes_seq ON memory_maintenance_changes(seq)')
+      this.db.exec(`CREATE TABLE IF NOT EXISTS memory_maintenance_review_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1), cursor INTEGER NOT NULL DEFAULT 0,
+        initialized INTEGER NOT NULL DEFAULT 0 CHECK (initialized IN (0, 1)))`)
+      this.db.exec('INSERT OR IGNORE INTO memory_maintenance_review_state(id, cursor, initialized) VALUES (1, 0, 0)')
+      this.ensureMaintenanceReviewQueueSchema()
+      this.db.exec(`CREATE TABLE IF NOT EXISTS memory_maintenance_links (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('moved_to', 'duplicate_of', 'superseded_by', 'conflict_with')),
+        source_record_id TEXT NOT NULL, source_revision INTEGER NOT NULL, target_project_key TEXT NOT NULL,
+        target_record_id TEXT NOT NULL, target_revision INTEGER NOT NULL, task_id TEXT NOT NULL,
+        reason TEXT NOT NULL, created_at INTEGER NOT NULL,
+        UNIQUE(kind, source_record_id, target_project_key, target_record_id))`)
+      this.db.exec('CREATE INDEX IF NOT EXISTS memory_maintenance_links_source ON memory_maintenance_links(source_record_id)')
       this.db.exec(`PRAGMA user_version = ${MEMORY_SCHEMA_VERSION}`)
     })
     return MEMORY_SCHEMA_VERSION
+  }
+
+  private ensureMaintenanceReviewQueueSchema(): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS memory_maintenance_review_queue (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      record_id TEXT NOT NULL UNIQUE,
+      revision INTEGER NOT NULL,
+      source TEXT NOT NULL CHECK (source IN ('initial', 'full', 'record')),
+      created_at INTEGER NOT NULL)`)
+    this.db.exec('CREATE INDEX IF NOT EXISTS memory_maintenance_review_queue_seq ON memory_maintenance_review_queue(seq)')
   }
 
   private createVectorTable(): void {
@@ -381,15 +475,21 @@ export class SqliteMemoryStore {
   }
 
   write(input: MemoryWriteInput): MemoryRecord {
-    return this.transaction(() => {
+    let inserted = false
+    const record = this.transaction(() => {
       if (!input.id && !input.tags?.includes(WORK_HISTORY_TAG)) {
         const row = this.db.prepare(`SELECT * FROM memories m WHERE project_key = ? AND deleted_at IS NULL AND kind = ? AND content = ? AND title = ?
           AND NOT EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?) ORDER BY updated_at DESC LIMIT 1`)
           .get(this.projectKey, input.kind, input.content.trim(), input.title.trim(), WORK_HISTORY_TAG) as MemoryRow | undefined
         if (row) return recordOf(row)
       }
-      return this.writeRecord(input)
+      const written = this.writeRecord(input)
+      inserted = true
+      this.noteRecordMaintenanceChange(written)
+      return written
     })
+    if (inserted) this.notifyMaintenanceChange()
+    return record
   }
 
   replaceWorkHistories(inputs: readonly MemoryWriteInput[]): MemoryRecord[] {
@@ -406,10 +506,12 @@ export class SqliteMemoryStore {
   }
 
   update(id: string, patch: MemoryUpdateInput): MemoryRecord {
-    return this.transaction(() => this.updateRecord(id, patch))
+    const record = this.transaction(() => this.updateRecord(id, patch))
+    this.notifyMaintenanceChange()
+    return record
   }
 
-  private updateRecord(id: string, patch: MemoryUpdateInput): MemoryRecord {
+  private updateRecord(id: string, patch: MemoryUpdateInput, trackReviewChange = true): MemoryRecord {
     const previous = this.get(id)
     if (!previous) throw new MemoryStoreError(`项目记忆 ${id} 不存在。`)
     if (patch.revision !== undefined && patch.revision !== previous.revision) throw new MemoryStoreError(`项目记忆 ${id} 已变化，请重新读取。`)
@@ -440,12 +542,13 @@ export class SqliteMemoryStore {
       this.writeFts(record)
       this.writeEmbedding(record)
     }
+    if (trackReviewChange) this.noteRecordMaintenanceChange(record)
     return record
   }
 
   // 研究期间任何一条依据有变化都放弃整批结论，不能只标记冲突的一方
   applyResearch(snapshot: readonly MemoryRecord[], conflicts: ReadonlyMap<string, string>): MemoryRecord[] | undefined {
-    return this.transaction(() => {
+    const result = this.transaction(() => {
       const current: MemoryRecord[] = []
       for (const original of snapshot) {
         const record = this.get(original.id)
@@ -458,10 +561,13 @@ export class SqliteMemoryStore {
         return this.updateRecord(record.id, { status: 'conflicted', reason })
       })
     })
+    if (result !== undefined) this.notifyMaintenanceChange()
+    return result
   }
 
   delete(id: string, revision?: number): boolean {
-    return this.transaction(() => {
+    let deleted = false
+    const result = this.transaction(() => {
       const previous = this.get(id)
       if (!previous) return false
       if (revision !== undefined && revision !== previous.revision) throw new MemoryStoreError(`项目记忆 ${id} 已变化，请重新读取。`)
@@ -469,8 +575,12 @@ export class SqliteMemoryStore {
       this.db.prepare('UPDATE memories SET deleted_at = ?, updated_at = ? WHERE id = ?').run(timestamp, timestamp, id)
       this.db.prepare('DELETE FROM memory_fts WHERE memory_id = ?').run(id)
       this.db.prepare('DELETE FROM memory_vec WHERE memory_id = ?').run(id)
+      this.noteMaintenanceChange('record', previous.id, previous.revision)
+      deleted = true
       return true
     })
+    if (deleted) this.notifyMaintenanceChange()
+    return result
   }
 
   clear(): number {
@@ -479,7 +589,9 @@ export class SqliteMemoryStore {
       this.db.prepare('DELETE FROM memory_vec WHERE project_key = ?').run(this.projectKey)
       this.db.prepare('DELETE FROM memory_fts WHERE memory_id IN (SELECT id FROM memories WHERE project_key = ?)').run(this.projectKey)
       this.db.prepare('DELETE FROM memories WHERE project_key = ?').run(this.projectKey)
+      if (count > 0) this.noteMaintenanceChange('full')
     })
+    if (count > 0) this.notifyMaintenanceChange()
     return count
   }
 
@@ -533,7 +645,7 @@ export class SqliteMemoryStore {
   }
 
   importTransferRecords(records: readonly MemoryTransferRecordDto[]): MemoryTransferRecordImportResult {
-    return this.transaction(() => {
+    const result = this.transaction(() => {
       const existingById = new Map(this.listTransferRecords(true).map(record => [record.id, record]))
       const toInsert: MemoryTransferRecordDto[] = []
       let skippedDuplicates = 0
@@ -550,9 +662,14 @@ export class SqliteMemoryStore {
         conflicts++
         conflictRecordIds.push(record.id)
       }
-      for (const record of toInsert) this.insertTransferRecord(record)
+      for (const record of toInsert) {
+        this.insertTransferRecord(record)
+        if (!record.deletedAt && !record.tags.includes(WORK_HISTORY_TAG)) this.noteMaintenanceChange('record', record.id, record.revision)
+      }
       return { added: toInsert.length, skippedDuplicates, conflicts, conflictRecordIds }
     })
+    if (result.added > 0) this.notifyMaintenanceChange()
+    return result
   }
 
   private insertTransferRecord(record: MemoryTransferRecordDto): void {
@@ -638,6 +755,207 @@ export class SqliteMemoryStore {
       let reindexed = 0
       for (const record of records) if (this.writeEmbedding(record)) reindexed++
       return reindexed
+    })
+  }
+
+  private noteMaintenanceChange(kind: 'record' | 'full', recordId: string | null = null, revision: number | null = null): void {
+    this.db.prepare("INSERT INTO memory_maintenance_changes(kind, record_id, revision, created_at) VALUES (?, ?, ?, ?)")
+      .run(kind, recordId, revision, this.now())
+  }
+
+  private noteRecordMaintenanceChange(record: MemoryRecord): void {
+    if (record.tags.includes(WORK_HISTORY_TAG)) return
+    this.noteMaintenanceChange('record', record.id, record.revision)
+  }
+
+  private notifyMaintenanceChange(): void {
+    if (this.onChange === undefined) return
+    try { this.onChange(this.projectKey) } catch { /* 订阅方的错误不能破坏记忆写入 */ }
+  }
+
+  getMaintenanceReviewState(): MemoryMaintenanceReviewState {
+    const row = this.db.prepare("SELECT cursor, initialized FROM memory_maintenance_review_state WHERE id = 1").get() as { cursor: number; initialized: number } | undefined
+    if (row === undefined) return { cursor: 0, initialized: false }
+    return { cursor: Number(row.cursor), initialized: Number(row.initialized) === 1 }
+  }
+
+  hasPendingMaintenanceReview(): boolean {
+    const state = this.getMaintenanceReviewState()
+    if (!state.initialized) {
+      const legacy = this.db.prepare("SELECT 1 AS found FROM memories m WHERE m.project_key = ? AND m.deleted_at IS NULL AND m.status <> 'superseded' AND NOT EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?) LIMIT 1")
+        .get(this.projectKey, WORK_HISTORY_TAG)
+      if (legacy !== undefined) return true
+    }
+    const queued = this.db.prepare('SELECT 1 AS found FROM memory_maintenance_review_queue LIMIT 1').get()
+    if (queued !== undefined) return true
+    const pending = this.db.prepare("SELECT 1 AS found FROM memory_maintenance_changes WHERE seq > ? LIMIT 1").get(state.cursor)
+    return pending !== undefined
+  }
+
+  /** 把初次全量、显式全量和未消费的 record 变更物化为持久队列；同一条记录只保留一项 */
+  prepareMaintenanceReviewQueue(): void {
+    this.transaction(() => {
+      const state = this.getMaintenanceReviewState()
+      if (!state.initialized) this.queueAllMaintenanceReviewRecords('initial')
+      const changes = this.db.prepare('SELECT seq, kind, record_id FROM memory_maintenance_changes WHERE seq > ? ORDER BY seq ASC')
+        .all(state.cursor) as unknown as Array<{ seq: number; kind: string; record_id: string | null }>
+      const latestSeq = changes.length === 0 ? state.cursor : Number(changes[changes.length - 1]!.seq)
+      if (changes.some(change => change.kind === 'full')) {
+        this.queueAllMaintenanceReviewRecords('full')
+      } else {
+        for (const change of changes) {
+          if (change.kind !== 'record' || change.record_id === null) continue
+          const record = this.get(change.record_id)
+          if (record === undefined || record.tags.includes(WORK_HISTORY_TAG) || record.status === 'superseded') {
+            this.db.prepare('DELETE FROM memory_maintenance_review_queue WHERE record_id = ?').run(change.record_id)
+            continue
+          }
+          this.db.prepare(`INSERT INTO memory_maintenance_review_queue(record_id, revision, source, created_at) VALUES (?, ?, 'record', ?)
+            ON CONFLICT(record_id) DO UPDATE SET revision = excluded.revision,
+              source = CASE WHEN memory_maintenance_review_queue.source IN ('initial', 'full') THEN memory_maintenance_review_queue.source ELSE 'record' END`)
+            .run(record.id, record.revision, this.now())
+        }
+      }
+      this.db.prepare('UPDATE memory_maintenance_review_state SET cursor = ?, initialized = 1 WHERE id = 1').run(latestSeq)
+    })
+  }
+
+  private queueAllMaintenanceReviewRecords(source: 'initial' | 'full'): void {
+    this.db.prepare('DELETE FROM memory_maintenance_review_queue').run()
+    this.db.prepare(`INSERT INTO memory_maintenance_review_queue(record_id, revision, source, created_at)
+      SELECT id, revision, ?, ? FROM memories m
+      WHERE m.project_key = ? AND m.deleted_at IS NULL AND m.status <> 'superseded'
+        AND NOT EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)
+      ORDER BY m.created_at ASC, m.id ASC`).run(source, this.now(), this.projectKey, WORK_HISTORY_TAG)
+  }
+
+  listMaintenanceReviewQueue(limit: number = 80): MemoryMaintenanceReviewQueueItem[] {
+    const safeLimit = Math.max(1, Math.min(Math.trunc(limit), 500))
+    const rows = this.db.prepare('SELECT seq, record_id, revision, source, created_at FROM memory_maintenance_review_queue ORDER BY seq ASC LIMIT ?')
+      .all(safeLimit) as unknown as Array<{ seq: number; record_id: string; revision: number; source: string; created_at: number }>
+    return rows.map(row => ({
+      seq: Number(row.seq), recordId: row.record_id, revision: Number(row.revision),
+      source: row.source as MemoryMaintenanceReviewQueueItem['source'], createdAt: Number(row.created_at),
+    }))
+  }
+
+  removeMaintenanceReviewQueue(seqList: readonly number[]): void {
+    if (seqList.length === 0) return
+    this.transaction(() => {
+      const statement = this.db.prepare('DELETE FROM memory_maintenance_review_queue WHERE seq = ?')
+      for (const seq of seqList) {
+        if (!Number.isSafeInteger(seq)) throw new MemoryStoreError('维护队列条目标识无效。')
+        statement.run(seq)
+      }
+    })
+  }
+
+  /** 供增量批次挑选少量对照；不经过按展示排序并截断 500 条的 list */
+  listMaintenanceReviewContextRecords(): MemoryRecord[] {
+    const rows = this.db.prepare(`SELECT m.* FROM memories m
+      WHERE m.project_key = ? AND m.deleted_at IS NULL AND m.status <> 'superseded'
+        AND NOT EXISTS (SELECT 1 FROM json_each(m.tags) WHERE json_each.value = ?)
+      ORDER BY m.updated_at DESC, m.created_at DESC, m.id ASC`).all(this.projectKey, WORK_HISTORY_TAG) as unknown as MemoryRow[]
+    return rows.map(recordOf)
+  }
+
+  listMaintenanceReviewChanges(afterSeq: number, limit: number = 200): MemoryMaintenanceChange[] {
+    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new MemoryStoreError('维护游标必须是非负整数。')
+    const safeLimit = Math.max(1, Math.min(Math.trunc(limit), 500))
+    const rows = this.db.prepare("SELECT seq, kind, record_id, revision, created_at FROM memory_maintenance_changes WHERE seq > ? ORDER BY seq ASC LIMIT ?")
+      .all(afterSeq, safeLimit) as unknown as Array<{ seq: number; kind: string; record_id: string | null; revision: number | null; created_at: number }>
+    return rows.map(row => ({
+      seq: Number(row.seq), kind: row.kind as 'record' | 'full', recordId: row.record_id,
+      revision: row.revision === null ? null : Number(row.revision), createdAt: Number(row.created_at),
+    }))
+  }
+
+  latestMaintenanceChangeSeq(): number {
+    const row = this.db.prepare("SELECT MAX(seq) AS seq FROM memory_maintenance_changes").get() as { seq: number | null } | undefined
+    return Number(row?.seq ?? 0)
+  }
+
+  advanceMaintenanceReviewCursor(cursor: number): void {
+    if (!Number.isSafeInteger(cursor) || cursor < 0) throw new MemoryStoreError('维护游标必须是非负整数。')
+    const latest = this.latestMaintenanceChangeSeq()
+    const bounded = Math.min(cursor, latest)
+    this.transaction(() => {
+      this.db.prepare("UPDATE memory_maintenance_review_state SET cursor = CASE WHEN cursor < ? THEN ? ELSE cursor END, initialized = 1 WHERE id = 1")
+        .run(bounded, bounded)
+    })
+  }
+
+  requestMaintenanceFullReview(): number {
+    const result = this.db.prepare("INSERT INTO memory_maintenance_changes(kind, record_id, revision, created_at) VALUES ('full', NULL, NULL, ?)").run(this.now())
+    return Number(result.lastInsertRowid)
+  }
+
+  writeMaintenanceRecord(input: MemoryWriteInput): MemoryRecord {
+    return this.transaction(() => this.writeRecord(input))
+  }
+
+  applyMaintenanceChanges(changes: MemoryMaintenanceChanges): MemoryRecord[] {
+    return this.transaction(() => {
+      const updated: MemoryRecord[] = []
+      for (const change of changes.updates ?? []) {
+        updated.push(this.updateRecord(change.recordId, { ...change.patch, revision: change.revision }, false))
+      }
+      for (const link of changes.links ?? []) this.insertMaintenanceLink(link)
+      return updated
+    })
+  }
+
+  private insertMaintenanceLink(input: MemoryMaintenanceLinkInput): MemoryMaintenanceLink {
+    if (!MEMORY_MAINTENANCE_LINK_KINDS.includes(input.kind)) throw new MemoryStoreError('维护关联类型无效。')
+    if (input.reason.trim() === '') throw new MemoryStoreError('维护关联必须说明依据。')
+    const id = input.id ?? randomUUID()
+    this.db.prepare("INSERT OR IGNORE INTO memory_maintenance_links(id, kind, source_record_id, source_revision, target_project_key, target_record_id, target_revision, task_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+      id, input.kind, input.sourceRecordId, input.sourceRevision, input.targetProjectKey, input.targetRecordId,
+      input.targetRevision, input.taskId, input.reason.trim(), this.now(),
+    )
+    const row = this.db.prepare("SELECT * FROM memory_maintenance_links WHERE kind = ? AND source_record_id = ? AND target_project_key = ? AND target_record_id = ?").get(input.kind, input.sourceRecordId, input.targetProjectKey, input.targetRecordId) as unknown as {
+      id: string; kind: MemoryMaintenanceLinkKind; source_record_id: string; source_revision: number; target_project_key: string
+      target_record_id: string; target_revision: number; task_id: string; reason: string; created_at: number
+    }
+    return {
+      id: row.id, kind: row.kind, sourceRecordId: row.source_record_id, sourceRevision: Number(row.source_revision),
+      targetProjectKey: row.target_project_key, targetRecordId: row.target_record_id, targetRevision: Number(row.target_revision),
+      taskId: row.task_id, reason: row.reason, createdAt: Number(row.created_at),
+    }
+  }
+
+  addMaintenanceLink(input: MemoryMaintenanceLinkInput): MemoryMaintenanceLink {
+    return this.transaction(() => this.insertMaintenanceLink(input))
+  }
+
+  listMaintenanceLinks(filter: { recordId?: string; kind?: MemoryMaintenanceLinkKind } = {}): MemoryMaintenanceLink[] {
+    const where = ['1 = 1']
+    const params: string[] = []
+    if (filter.recordId !== undefined) { where.push("source_record_id = ?"); params.push(filter.recordId) }
+    if (filter.kind !== undefined) { where.push("kind = ?"); params.push(filter.kind) }
+    const rows = this.db.prepare("SELECT * FROM memory_maintenance_links WHERE " + where.join(" AND ") + " ORDER BY created_at ASC, id ASC").all(...params) as unknown as Array<{
+      id: string; kind: MemoryMaintenanceLinkKind; source_record_id: string; source_revision: number; target_project_key: string
+      target_record_id: string; target_revision: number; task_id: string; reason: string; created_at: number
+    }>
+    return rows.map(row => ({
+      id: row.id, kind: row.kind, sourceRecordId: row.source_record_id, sourceRevision: Number(row.source_revision),
+      targetProjectKey: row.target_project_key, targetRecordId: row.target_record_id, targetRevision: Number(row.target_revision),
+      taskId: row.task_id, reason: row.reason, createdAt: Number(row.created_at),
+    }))
+  }
+
+  /** 只撤销维护动作刚创建、未被修改的副本，用于目标先写后来源 CAS 失败的补偿。 */
+  rollbackMaintenanceInsert(id: string, expectedRevision: number): boolean {
+    return this.transaction(() => {
+      const row = this.row(id)
+      if (row === undefined || Number(row.revision) !== expectedRevision) return false
+      const linked = this.db.prepare("SELECT 1 AS found FROM memory_maintenance_links WHERE source_record_id = ? LIMIT 1").get(id)
+      if (linked !== undefined) return false
+      this.db.prepare("DELETE FROM memory_fts WHERE memory_id = ?").run(id)
+      this.db.prepare("DELETE FROM memory_vec WHERE memory_id = ?").run(id)
+      this.db.prepare("DELETE FROM memory_revisions WHERE memory_id = ?").run(id)
+      this.db.prepare("DELETE FROM memories WHERE id = ? AND project_key = ?").run(id, this.projectKey)
+      return true
     })
   }
 

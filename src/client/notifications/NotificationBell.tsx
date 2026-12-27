@@ -6,6 +6,8 @@ import { isPendingUpdateNotification, isPinnedNotificationRecord, type Notificat
 import { DesktopUpdateProgress } from './DesktopUpdateProgress.tsx'
 import { BellIcon } from './BellIcon.tsx'
 import { NotificationItem } from './NotificationItem.tsx'
+import { MemoryMaintenanceNotifications } from './MemoryMaintenanceNotifications.tsx'
+import { createMemoryMaintenanceController, startMemoryMaintenanceVisibleRefresh, type MemoryMaintenanceController } from './memory-maintenance-notifications.ts'
 import { desktopUpdateBubbleAction } from './desktop-updates.ts'
 import type { NotificationLocaleKey } from './locales.ts'
 import { questionReplyDraft, toggleQuestionOption, type QuestionReplyDraft } from './question-replies.ts'
@@ -24,6 +26,7 @@ export interface NotificationBellProps {
   readonly openDesktopUpdate?: () => void
   readonly answerQuestion?: (record: NotificationRecord, reply: string | readonly QuestionReplyDraft[]) => Promise<void>
   readonly cancelQuestion?: (record: NotificationRecord) => Promise<void>
+  readonly memoryMaintenance?: MemoryMaintenanceController
   readonly t: (key: NotificationLocaleKey, params?: Record<string, string>) => string
 }
 
@@ -43,8 +46,9 @@ const dotStyle: React.CSSProperties = {
 }
 const panelStyle: React.CSSProperties = {
   boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 2px 2px', width: 336, maxWidth: '100%',
+  maxHeight: 'min(680px, calc(100dvh - 96px))',
 }
-const headerStyle: React.CSSProperties = { alignItems: 'baseline', display: 'flex', justifyContent: 'space-between', padding: '2px 6px 4px' }
+const headerStyle: React.CSSProperties = { alignItems: 'baseline', display: 'flex', flex: 'none', flexWrap: 'wrap', justifyContent: 'space-between', padding: '2px 6px 4px' }
 const titleStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-primary)', fontSize: 15, fontWeight: 600, lineHeight: '22px' }
 const countStyle: React.CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12 }
 const streamStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 330, overflowY: 'auto' }
@@ -459,10 +463,16 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   </div>, document.body)
 }
 
-export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, cancelQuestion, t }: NotificationBellProps): React.JSX.Element | null {
+export function NotificationBell({ wide, center, openBundle, openSession, updatePlugin, openDesktopUpdate, answerQuestion, cancelQuestion, memoryMaintenance, t }: NotificationBellProps): React.JSX.Element | null {
   const notifications = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getSnapshot)
   const bubbleNotifications = useSyncExternalStore(center.subscribe, center.getBubbleSnapshot, center.getBubbleSnapshot)
   const allNotifications = useMemo(() => [...notifications, ...bubbleNotifications].sort((left, right) => right.createdAt - left.createdAt), [notifications, bubbleNotifications])
+  const [defaultMemoryMaintenance] = useState(() => createMemoryMaintenanceController())
+  const activeMemoryMaintenance = memoryMaintenance ?? defaultMemoryMaintenance
+  const memoryMaintenanceState = useSyncExternalStore(activeMemoryMaintenance.subscribe, activeMemoryMaintenance.getSnapshot, activeMemoryMaintenance.getSnapshot)
+  const memoryMaintenanceLoading = !memoryMaintenanceState.loaded && memoryMaintenanceState.loading
+  const memoryMaintenanceAttentionCount = memoryMaintenanceState.questions
+    .filter(question => !memoryMaintenanceState.deferredIds.includes(question.id)).length
   const [open, setOpen] = useState(false)
   const [feedback, setFeedback] = useState<string>()
   const [emptyPulse, setEmptyPulse] = useState(0)
@@ -491,16 +501,29 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     else openDesktopUpdate?.()
   }, [openBundle, goToSession, openDesktopUpdate])
   const hasNotifications = notifications.length > 0 || bubbleNotifications.some(record => !isQuestionNotificationBubble(record))
+    || memoryMaintenanceState.questions.length > 0 || memoryMaintenanceState.loadError !== null || memoryMaintenanceLoading
   const unread = allNotifications.filter(record => !isQuestionNotificationBubble(record) && notificationNeedsAttention(record))
+  const attentionCount = unread.length + memoryMaintenanceAttentionCount
   const announced = useRef(initiallyAnnouncedNotificationIds(notifications))
   const newestArrival = newestUnannouncedNotification(allNotifications, announced.current)
-  const label = unread.length ? t('bellWithNotifications', { count: String(unread.length) }) : t('bell')
+  const label = attentionCount ? t('bellWithNotifications', { count: String(attentionCount) }) : t('bell')
   const showEmpty = !hasNotifications && bubbleNotifications.length === 0 && emptyPulse > 0
   const announcement = showEmpty ? t('empty') : newestArrival
     ? t('notificationAnnouncement', { title: newestArrival.title, count: String(allNotifications.length) }) : ''
   useEffect(() => {
     if (open) center.archiveBubbles()
   }, [open, center, bubbleNotifications])
+  useEffect(() => {
+    const stop = activeMemoryMaintenance.start()
+    const stopVisibleRefresh = startMemoryMaintenanceVisibleRefresh(activeMemoryMaintenance)
+    return () => {
+      stopVisibleRefresh()
+      stop()
+    }
+  }, [activeMemoryMaintenance])
+  useEffect(() => {
+    if (open) void activeMemoryMaintenance.refresh()
+  }, [open, activeMemoryMaintenance])
   useEffect(() => {
     const fresh = allNotifications.filter(record => !announced.current.has(record.id))
     announced.current = new Set(allNotifications.map(record => record.id))
@@ -528,7 +551,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
     if (hasNotifications) {
       center.archiveBubbles()
       setOpen(value => !value)
-    } else if (bubbleNotifications.length === 0) setEmptyPulse(value => value + 1)
+    } else if (bubbleNotifications.length === 0 && !memoryMaintenanceLoading) setEmptyPulse(value => value + 1)
   }
   useEffect(() => {
     if (!hasNotifications) setOpen(false)
@@ -610,7 +633,7 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
           onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
         >
           <BellIcon ringOn={allNotifications} emptyPulse={showEmpty ? emptyPulse : 0} />
-          {unread.length > 0 && <span style={dotStyle} data-plugin-notification-dot="" aria-hidden="true" />}
+          {attentionCount > 0 && <span style={dotStyle} data-plugin-notification-dot="" aria-hidden="true" />}
         </button>
       </Tooltip>}
     >
@@ -618,14 +641,17 @@ export function NotificationBell({ wide, center, openBundle, openSession, update
         <div style={headerStyle}>
           <span style={titleStyle}>{t('centerTitle')}</span>
           <span style={headerActionsStyle}>
-            <span style={countStyle}>{t('notificationCount', { count: String(notifications.length) })}</span>
-            <button type="button" style={headerActionStyle} onClick={onClearAll}>{t('clearAll')}</button>
+            {notifications.length > 0 && <span style={countStyle}>{t('notificationCount', { count: String(notifications.length) })}</span>}
+            {notifications.some(record => !isPinnedNotificationRecord(record)) && <button type="button" style={headerActionStyle} onClick={onClearAll}>
+              {memoryMaintenanceState.questions.length > 0 ? t('clearHistory') : t('clearAll')}
+            </button>}
           </span>
         </div>
-        <div ref={setStream} style={streamStyle} role="group" aria-label={t('centerTitle')}>
+        <MemoryMaintenanceNotifications controller={activeMemoryMaintenance} t={t} />
+        {notifications.length > 0 && <div ref={setStream} style={streamStyle} role="group" aria-label={t('centerTitle')}>
           {notifications.map((record, index) => <NotificationItem key={record.id} record={record} index={index}
             markRead={center.markRead} onActivate={onActivate} updatePlugin={updatePlugin} openDesktopUpdate={openDesktopUpdate} t={t} />)}
-        </div>
+        </div>}
       </div>}
     </Menu>
     {arrivalBubble !== null && !open && bellRef.current && <ArrivalBubble key={arrivalBubble.id}

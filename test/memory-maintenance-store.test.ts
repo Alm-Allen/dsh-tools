@@ -226,3 +226,58 @@ describe('memory maintenance store', () => {
     expect(store.listDiscoverySignals({ projectKey: key })).toHaveLength(2)
   })
 })
+
+  it('leaves an unexpired lease to its owner and recovers it only after expiry', async () => {
+    const { store, clock } = await fixture('restart-lease')
+    const task = store.enqueue({ kind: 'a', projectKey: key, dedupeKey: 'restart-lease' }).task
+    const running = store.claimNext({ leaseOwner: 'old-worker', leaseMs: 60_000 })!
+    expect(running).toMatchObject({ state: 'running', leaseUntil: 61_000, leaseOwner: 'old-worker', attempts: 1 })
+    clock.now = 1001
+    expect(store.recoverExpired()).toEqual([])
+    expect(store.get(task.id)).toMatchObject({ state: 'running', leaseUntil: 61_000, leaseOwner: 'old-worker', attempts: 1 })
+    clock.now = 61_000
+    const recovered = store.recoverExpired()
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]).toMatchObject({ id: task.id, state: 'failed', retryable: true, dueAt: 91_000, leaseUntil: null, leaseOwner: null, lastError: 'lease_expired', attempts: 1 })
+    expect(store.nextWakeAt()).toBe(91_000)
+    clock.now = 91_000
+    expect(store.claimNext({ leaseOwner: 'new-worker', leaseMs: 60_000 })?.id).toBe(task.id)
+  })
+
+  it('reports the next persisted wake time across pending and leased tasks', async () => {
+    const { store, clock } = await fixture('next-wake')
+    expect(store.nextWakeAt()).toBeNull()
+    const task = store.enqueue({ kind: 'a', projectKey: key, dedupeKey: 'next-wake', dueAt: 5_000 }).task
+    expect(store.nextWakeAt()).toBe(5_000)
+    clock.now = 5_000
+    store.claimNext({ leaseOwner: 'worker', leaseMs: 100 })
+    expect(store.nextWakeAt()).toBe(5_100)
+    store.complete(task.id, store.get(task.id)!.revision)
+    expect(store.nextWakeAt()).toBeNull()
+  })
+
+  it('releases only the named owner leases when work is disabled or unloaded', async () => {
+    const { store, clock } = await fixture('release')
+    const task = store.enqueue({ kind: 'a', projectKey: key, dedupeKey: 'release' }).task
+    store.claimNext({ leaseOwner: 'owner-a', leaseMs: 500 })
+    expect(store.releaseLeases('owner-b', 'worker_disabled')).toBe(0)
+    expect(store.get(task.id)?.state).toBe('running')
+    clock.now = 1200
+    expect(store.releaseLeases('owner-a', 'worker_disabled')).toBe(1)
+    expect(store.get(task.id)).toMatchObject({ state: 'pending', dueAt: 1200, leaseUntil: null, leaseOwner: null, lastError: 'worker_disabled', attempts: 1 })
+    expect(store.claimNext({ leaseOwner: 'owner-a' })?.attempts).toBe(2)
+  })
+
+  it('makes an identical answer retry idempotent while rejecting a different answer', async () => {
+    const { store } = await fixture('answer-retry')
+    const task = store.enqueue({ kind: 'scope', projectKey: key, dedupeKey: 'answer-retry' }).task
+    const running = store.claimNext({ leaseOwner: 'worker' })!
+    const waiting = store.waitForUser(task.id, running.revision, { prompt: '这条记忆属于哪个项目？', options: [{ label: '子项目', value: 'child' }] })
+    const first = store.answerQuestion(waiting.question.id, waiting.question.revision, { choice: 'child' })
+    expect(first.question).toMatchObject({ state: 'answered', revision: 2 })
+    const retry = store.answerQuestion(waiting.question.id, waiting.question.revision, { choice: 'child' })
+    expect(retry.question).toMatchObject({ state: 'answered', revision: 2, answeredAt: 1000 })
+    expect(retry.task).toMatchObject({ state: 'pending', revision: first.task.revision })
+    expect(() => store.answerQuestion(waiting.question.id, waiting.question.revision, { choice: 'other' })).toThrow(MemoryMaintenanceConflictError)
+    expect(store.getQuestion(waiting.question.id)?.answer).toEqual({ choice: 'child' })
+  })

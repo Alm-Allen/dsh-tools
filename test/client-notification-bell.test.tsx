@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   ICON_REGULAR_STROKE: 1,
   Button: 'button',
+  Checkbox: ({ label, checked, disabled }: { label: string; checked: boolean; disabled: boolean }) =>
+    createElement('label', null, createElement('input', { type: 'checkbox', checked, disabled, readOnly: true }), label),
   FishLogo: () => createElement('span', { 'data-mock-fish-logo': '' }),
   IconCheckOutlineRegular: () => createElement('span', { 'data-mock-check': '' }),
   IconDownloadOutlineRegular: () => null,
@@ -23,6 +25,8 @@ import { NOTIFICATION_BELL_FOOTER_SEAT_SIZE, notificationBellWidePlacement } fro
 import { NotificationItem, notificationItemActionable } from '../src/client/notifications/NotificationItem.tsx'
 import { createNotificationCenter, isPendingUpdateNotification, isPinnedNotificationRecord, isRestartRequiredNotification } from '../src/client/notifications/center.ts'
 import { zh } from '../src/client/notifications/locales.ts'
+import { MemoryMaintenanceNotifications } from '../src/client/notifications/MemoryMaintenanceNotifications.tsx'
+import { createMemoryMaintenanceController } from '../src/client/notifications/memory-maintenance-notifications.ts'
 import { MEMORY_PROJECT_REGISTRATION_QUESTION_ID } from '../src/shared/memory-registration.ts'
 
 const translate = (key: keyof typeof zh, params: Record<string, string> = {}) =>
@@ -533,5 +537,163 @@ describe('notification bell', () => {
     expect(html).not.toContain('data-plugin-notification-dot')
     expect(html).not.toContain('data-plugin-notification-center')
     expect(html).not.toContain('共 1 条通知')
+  })
+
+  it('九个目录共用一组操作，默认不勾选，不铺开模型理由或完整问句', () => {
+    const directories = Array.from({ length: 9 }, (_, index) => ({
+      id: 'q' + index, taskId: 't' + index, projectKey: 'alpha', projectName: '工作区', revision: 1,
+      directoryName: 'tools-' + index, prompt: '是否保存独立项目记忆？', detail: 'This is a long model explanation.',
+      options: [{ label: '登记', value: 'register' }, { label: '保留', value: 'keep' }, { label: '稍后', value: 'defer' }],
+    }))
+    const controller = createMemoryMaintenanceController({ initialQuestions: directories })
+    const html = renderToStaticMarkup(createElement(MemoryMaintenanceNotifications, { controller, t: translate }))
+    expect(html).toContain('9 项待确认')
+    expect(html).toContain('已选 0 / 9')
+    expect(html).toContain('全选目录')
+    expect(html).toContain('tools-8')
+    expect(html.match(/type="checkbox"/g)).toHaveLength(10)
+    expect(html).not.toContain('checked=')
+    expect(html.match(/aria-expanded="false"/g)).toHaveLength(9)
+    expect(html).not.toContain('This is a long model explanation.')
+    expect(html).not.toContain('是否保存独立项目记忆？')
+    expect(html.match(/data-memory-maintenance-directory-actions=/g)).toHaveLength(1)
+    expect(html.match(/disabled=""/g)).toHaveLength(3)
+    expect(html).toContain('登记所选')
+    expect(html).toContain('不登记')
+    expect(html).toContain('暂缓')
+  })
+
+  it('同名项目分组，普通通知单计，知识建议和自定义选项不混入目录清单', () => {
+    const first = { id: 'q1', taskId: 't1', projectKey: 'a', projectName: 'docs', revision: 1,
+      directoryName: 'app', prompt: '单独登记？', detail: null, options: [{ label: '登记', value: 'register' }, { label: '保留', value: 'keep' }] }
+    const second = { ...first, id: 'q2', taskId: 't2', projectKey: 'b' }
+    const custom = { ...first, id: 'q3', options: [...first.options, { label: '其他方式', value: 'other' }] }
+    const review = { ...first, id: 'q4', prompt: '采纳建议？', options: [{ label: '接受', value: 'accept' }, { label: '保留', value: 'keep' }] }
+    const controller = createMemoryMaintenanceController({ initialQuestions: [first, second, custom, review] })
+    const center = createNotificationCenter()
+    center.publish({ id: 'plugin-update:a', source: 'plugin-update', title: '消息', message: '更新', createdAt: 10 })
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center, openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(), memoryMaintenance: controller, t: translate,
+    }))
+    expect(html).toContain('共 1 条通知')
+    expect(html).toContain('清除普通通知')
+    expect(html).toContain('4 项待确认')
+    expect(html.match(/data-memory-maintenance-directory-actions=/g)).toHaveLength(2)
+    expect(html.match(/type="checkbox"/g)).toHaveLength(2)
+    expect(html).not.toContain('全选目录')
+    expect(html).toContain('其他方式')
+    expect(html).toContain('采纳建议？')
+    expect(html).toContain('保留原样')
+  })
+
+  it('非目录问题保留问句与可展开的影响说明，暂缓可从铃铛恢复', () => {
+    const first = { id: 'mq1', taskId: 't1', projectKey: 'alpha', projectName: 'Alpha 项目', prompt: '要把 docs 单独保存吗？',
+      detail: 'docs 有独立资料。', revision: 2, options: [
+        { label: '登记为独立项目', value: 'register' }, { label: '保留原位置', value: 'keep' }, { label: '暂缓处理', value: 'defer' },
+      ] }
+    const second = { ...first, id: 'mq2', prompt: '另一个项目的问题？' }
+    const controller = createMemoryMaintenanceController({ initialQuestions: [first, second] })
+    controller.defer(second.id)
+    const html = renderToStaticMarkup(createElement(MemoryMaintenanceNotifications, { controller, t: translate }))
+    expect(html).toContain('data-memory-maintenance-notifications=""')
+    expect(html).toContain('data-memory-maintenance-project="alpha"')
+    expect(html).toContain('Alpha 项目')
+    expect(html).toContain('data-memory-maintenance-impact=""')
+    expect(html).toContain('影响：docs 有独立资料。')
+    expect(html).toContain('data-memory-maintenance-option="register"')
+    expect(html).toContain('aria-label="处理选项"')
+    expect(html).toContain('留在铃铛里，稍后再处理。')
+    expect(html).toContain('已暂缓（1）')
+    expect(html).toContain('data-memory-maintenance-deferred-question="mq2"')
+    expect(html).toContain('重新查看')
+    expect(html).not.toContain('data-question-option=')
+    expect(html).not.toContain('data-question-reply-input')
+    expect(html).not.toContain('data-notification-arrival-bubble')
+  })
+
+  it('持久维护问题的加载和提交错误在主区域用 alert 显示，不写入通知中心历史', async () => {
+    const initial = { id: 'mq1', taskId: 't1', projectKey: 'alpha', projectName: 'Alpha 项目', prompt: '要登记吗？', detail: null,
+      revision: 1, options: [{ label: '登记', value: 'register' }] }
+    const api = { list: vi.fn(async () => { throw new Error('无法读取') }), answer: vi.fn(async () => { throw new Error('网络失败') }) }
+    const controller = createMemoryMaintenanceController({ api, initialQuestions: [initial] })
+    await controller.refresh()
+    expect(renderToStaticMarkup(createElement(MemoryMaintenanceNotifications, { controller, t: translate })))
+      .toContain('data-memory-maintenance-load-error')
+    await controller.answer(initial, 'register')
+    const html = renderToStaticMarkup(createElement(MemoryMaintenanceNotifications, { controller, t: translate }))
+    expect(html).toContain('data-memory-maintenance-error=""')
+    expect(html).toContain('提交失败：网络失败')
+    expect(html).toContain('role="alert"')
+    const center = createNotificationCenter()
+    expect(center.getSnapshot()).toEqual([])
+  })
+
+  it('只有持久维护待确认时，铃铛也显示蓝点和可用的通知中心入口', () => {
+    const controller = createMemoryMaintenanceController({ initialQuestions: [
+      { id: 'mq1', taskId: 't1', projectKey: 'alpha', projectName: 'Alpha 项目', prompt: '要登记吗？', detail: null, revision: 1,
+        options: [{ label: '登记', value: 'register' }, { label: '保留', value: 'keep' }] },
+    ] })
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(),
+      memoryMaintenance: controller, t: translate,
+    }))
+    expect(html).toContain('data-notifications="true"')
+    expect(html).toContain('data-plugin-notification-dot=""')
+    expect(html).toContain('aria-label="通知，1 条未读"')
+    expect(html).toContain('data-plugin-notification-center=""')
+    expect(html).toContain('data-memory-maintenance-notifications=""')
+    expect(html).toContain('Alpha 项目')
+    expect(html).toContain('1 项待确认')
+    expect(html).not.toContain('共 1 条通知')
+    expect(html).not.toContain('全部清除')
+  })
+
+  it('维护问题包含 accept 选项时显示本地化的按建议处理与描述，并保留详情换行', () => {
+    const controller = createMemoryMaintenanceController({ initialQuestions: [
+      { id: 'mq1', taskId: 't1', projectKey: 'alpha', projectName: 'Alpha 项目', prompt: '要按建议处理吗？',
+        detail: '第一条建议\n第二条建议', revision: 1, options: [{ label: '按全部建议处理', value: 'accept' }, { label: '保留原样', value: 'keep' }] },
+    ] })
+    const html = renderToStaticMarkup(createElement(MemoryMaintenanceNotifications, { controller, t: translate }))
+    expect(html).toContain('data-memory-maintenance-option="accept"')
+    expect(html).toContain('按建议处理')
+    expect(html).not.toContain('按全部建议处理')
+    expect(html).toContain('按上方建议处理相关记忆，原记录会保留以便追溯。')
+    expect(html).toContain('第一条建议\n第二条建议')
+    expect(html).toContain('white-space:pre-wrap')
+  })
+
+  it('只有暂缓的维护问题时仍保留铃铛入口，但不显示未读蓝点', () => {
+    const controller = createMemoryMaintenanceController({ initialQuestions: [
+      { id: 'mq1', taskId: 't1', projectKey: 'alpha', projectName: 'Alpha 项目', prompt: '要登记吗？', detail: null, revision: 1,
+        options: [{ label: '登记', value: 'register' }, { label: '暂缓处理', value: 'defer' }] },
+    ] })
+    controller.defer('mq1')
+    const html = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(),
+      memoryMaintenance: controller, t: translate,
+    }))
+    expect(html).toContain('data-notifications="true"')
+    expect(html).not.toContain('data-plugin-notification-dot')
+    expect(html).not.toContain('条未读')
+    expect(html).toContain('aria-label="通知"')
+  })
+
+  it('首次读取维护问题时显示读取反馈，读取完没有待办后不保留铃铛入口', async () => {
+    const pending = createMemoryMaintenanceController({ api: { list: () => new Promise<never>(() => {}), answer: vi.fn() } })
+    void pending.refresh()
+    const loadingHtml = renderToStaticMarkup(createElement(MemoryMaintenanceNotifications, { controller: pending, t: translate }))
+    expect(loadingHtml).toContain('data-memory-maintenance-loading=""')
+    expect(loadingHtml).toContain('正在读取待确认问题…')
+    pending.dispose()
+
+    const empty = createMemoryMaintenanceController({ api: { list: vi.fn(async () => []), answer: vi.fn() } })
+    await empty.refresh()
+    const emptyHtml = renderToStaticMarkup(createElement(NotificationBell, {
+      wide: true, center: createNotificationCenter(), openBundle: vi.fn(), openSession: vi.fn(), updatePlugin: vi.fn(),
+      memoryMaintenance: empty, t: translate,
+    }))
+    expect(emptyHtml).toContain('data-notifications="false"')
+    expect(emptyHtml).not.toContain('data-plugin-notification-center')
+    expect(emptyHtml).not.toContain('data-plugin-notification-dot')
   })
 })

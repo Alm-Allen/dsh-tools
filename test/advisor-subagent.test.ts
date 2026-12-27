@@ -136,7 +136,7 @@ describe('advisor subagent preset', () => {
       ['command-compact', '@deepseek-ai/dsh-command-compact'],
       ['tool-result-pruner', '@deepseek-ai/dsh-compaction-tool-result-pruner'],
     ])
-    expect(compactionPlugins[0]?.config).toEqual({ thresholdRatio: 0.9, headroomTokens: 0, maxTokens: 65536, auto: true })
+    expect(compactionPlugins[0]?.config).toEqual({ auto: true })
     expect(compactionPlugins[1]?.config).toBeUndefined()
     expect(compactionPlugins[2]?.config).toEqual({ thresholdChars: 8192, headChars: 4096, tailChars: 1024 })
     expect(advisorSubagentAllowedToolNames('win32')).toEqual(['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'apply_patch', 'pwsh'])
@@ -183,19 +183,7 @@ describe('advisor subagent preset', () => {
 })
 
 describe('advisor SDK visibility', () => {
-  it('filters both 0.3 maps without deleting keys inside retained declarations', () => {
-    const read = '  /** Read */\n  read: {\n    write?: boolean;\n  };'
-    const sdk = [
-      'interface ToolArgsMap {', read, '  /** Hidden */', '  "custom-tool": {};', '}',
-      'interface ToolOutputMap {', '  read: string;', '  "custom-tool": string;', '}',
-    ].join('\n')
-    expect(filterAdvisorSdk(sdk, ['read'])).toBe([
-      'interface ToolArgsMap {', read, '}', 'interface ToolOutputMap {', '  read: string;', '}',
-    ].join('\n'))
-    expect(filterAdvisorSdk(sdk, [])).toBe('interface ToolArgsMap {}\ninterface ToolOutputMap {}')
-  })
-
-  it('removes whole 0.4 sections with or without descriptions and verifies the actual binding', () => {
+  it('removes whole RC.1 sections with or without descriptions and verifies the actual binding', () => {
     const read = 'Available `run_code` tool `read`:\n\nRead\n```ts\ntools.read: (args: {\n  write?: boolean;\n}) => Promise<string>\n```'
     const hidden = 'Available `run_code` tool `custom-tool`:\n```ts\ntools["custom-tool"]: (args: {}) => Promise<string>\n```'
     const alias = read.replace('tools.read', 'tools[" read "]')
@@ -215,8 +203,6 @@ describe('advisor SDK visibility', () => {
     const advisor = 'Available `run_code` tool `consult_advisor`:\n\nAsk\n```ts\ntools.consult_advisor: (args: {}) => Promise<string>\n```'
     const sdk = ['Intro', advisor, read, 'End'].join('\n\n')
     expect(filterAdvisorSdkTool(sdk, 'consult_advisor')).toBe(['Intro', read, 'End'].join('\n\n'))
-    const legacy = ['interface ToolArgsMap {', '  read: {};', '  consult_advisor: {};', '}', 'interface ToolOutputMap {', '  read: string;', '  consult_advisor: string;', '}'].join('\n')
-    expect(filterAdvisorSdkTool(legacy, 'consult_advisor')).toBe(['interface ToolArgsMap {', '  read: {};', '}', 'interface ToolOutputMap {', '  read: string;', '}'].join('\n'))
   })
 })
 

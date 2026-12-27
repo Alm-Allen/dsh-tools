@@ -7,6 +7,7 @@ import { REASONING_SEED_MODELS_PATH } from '../src/shared/seed-contracts.ts'
 import { ARCHIVED_SESSIONS_PATH } from '../src/shared/archived-sessions.ts'
 import { MEMORY_MANAGEMENT_PATH } from '../src/shared/memory-contracts.ts'
 import { MEMORY_TRANSFER_PATH } from '../src/shared/memory-transfer.ts'
+import { MEMORY_MAINTENANCE_PATH } from '../src/shared/memory-maintenance.ts'
 import { registerMemoryManagementRoute } from '../src/host/memory/management.ts'
 import { ROUTE_PREFIX } from '../src/compat.ts'
 
@@ -41,6 +42,7 @@ describe('dsh-tools host entry', () => {
       `${ROUTE_PREFIX}/advisor/settings`,
       MEMORY_MANAGEMENT_PATH,
       MEMORY_TRANSFER_PATH,
+      MEMORY_MAINTENANCE_PATH,
       OPTIMIZER_PATH,
       ARCHIVED_SESSIONS_PATH,
     ])

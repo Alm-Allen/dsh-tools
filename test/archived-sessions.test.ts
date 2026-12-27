@@ -82,9 +82,11 @@ describe('archived sessions query', () => {
     const registry = {
       archivedSessionIds: ['a', 'b', 'ghost'],
       list: () => [
-        { id: 'w1', title: 'Workspace One', path: 'C:/one', sessionIds: ['a'], getSessionHeaders: () => [], detachSession: async () => undefined },
+        { id: 'w1', title: 'Workspace One', defaultEnvironmentId: 'e1', sessionIds: ['a'], getSessionHeaders: () => [], detachSession: async () => undefined },
       ],
+      environments: { mainDirectory: (id: string) => id === 'e1' ? 'C:/one' : '' },
       unarchiveSession: async () => undefined,
+      deleteSession: async () => [],
     } satisfies ArchivedSessionsRegistryLike
     const services: ArchivedSessionsServices = {
       workspaceRegistry: registry,
@@ -119,13 +121,13 @@ describe('归档会话索引', () => {
     const cache = new ArchivedSessionsCache()
     const header = sessionRecord('a', 100, '/work').header
     const workspace = {
-      id: 'w', title: 'Workspace', path: '/work', sessionIds: ['a'],
+      id: 'w', title: 'Workspace', defaultEnvironmentId: 'e1', sessionIds: ['a'],
       getSessionHeaders: vi.fn(() => [header]), detachSession: vi.fn(),
     }
     const listSessions = vi.fn(async () => [])
     const readTitleSnapshots = vi.fn()
     const services: ArchivedSessionsServices = {
-      workspaceRegistry: { archivedSessionIds: ['a'], list: () => [workspace], unarchiveSession: vi.fn() },
+      workspaceRegistry: { archivedSessionIds: ['a'], environments: { mainDirectory: () => '/work' }, list: () => [workspace], unarchiveSession: vi.fn(), deleteSession: async () => [] },
       sessionQuery: { listSessions, readTitleSnapshots },
       sessionProjections: {
         getProjections: vi.fn(),
@@ -154,7 +156,7 @@ describe('归档会话索引', () => {
     const titles = Promise.withResolvers<SessionTitleObservationResult[]>()
     const readTitleSnapshots = vi.fn(() => titles.promise)
     const services: ArchivedSessionsServices = {
-      workspaceRegistry: { archivedSessionIds, list: () => [], unarchiveSession: vi.fn() },
+      workspaceRegistry: { archivedSessionIds, list: () => [], unarchiveSession: vi.fn(), deleteSession: async () => [], environments: { mainDirectory: () => '' } },
       sessions: { get: id => id === live.id ? live : undefined },
       sessionQuery: { listSessions, readTitleSnapshots },
       sessionProjections: { getProjections, getProjectionsFromCache },
@@ -193,11 +195,11 @@ describe('归档会话索引', () => {
   it('归档减少和工作区更名无需重读，会话重新归档和手动刷新时更新索引', async () => {
     const cache = new ArchivedSessionsCache()
     const archivedSessionIds = ['a', 'b']
-    const workspace = { id: 'w', path: '/work', title: 'One', sessionIds: ['a'], getSessionHeaders: () => [], detachSession: vi.fn() }
+    const workspace = { id: 'w', defaultEnvironmentId: 'e1', title: 'One', sessionIds: ['a'], getSessionHeaders: () => [], detachSession: vi.fn() }
     const listSessions = vi.fn(async () => archivedSessionIds.map(id => sessionRecord(id, 1)))
     let title = 'Original'
     const services: ArchivedSessionsServices = {
-      workspaceRegistry: { archivedSessionIds, list: () => [workspace], unarchiveSession: vi.fn() },
+      workspaceRegistry: { archivedSessionIds, environments: { mainDirectory: () => '/work' }, list: () => [workspace], unarchiveSession: vi.fn(), deleteSession: async () => [] },
       sessionQuery: { listSessions, readTitleSnapshots: vi.fn() },
       sessionProjections: { getProjections: vi.fn(), getProjectionsFromCache: () => ({ values: { title }, asOfSeq: -1, meta: {} }) },
     }
@@ -226,7 +228,7 @@ describe('归档会话索引', () => {
     const listSessions = vi.fn(async () => [sessionRecord('a', 10)])
     const readTitleSnapshots = vi.fn((_ids: readonly SessionId[], _signal?: AbortSignal) => pendingTitles.promise)
     const services: ArchivedSessionsServices = {
-      workspaceRegistry: { archivedSessionIds: ['a'], list: () => [], unarchiveSession: vi.fn() },
+      workspaceRegistry: { archivedSessionIds: ['a'], list: () => [], unarchiveSession: vi.fn(), deleteSession: async () => [], environments: { mainDirectory: () => '' } },
       sessionQuery: { listSessions, readTitleSnapshots },
       sessionProjections: {
         getProjections: vi.fn(),
@@ -253,7 +255,7 @@ describe('归档会话索引', () => {
     try {
       const listSessions = vi.fn(async () => [sessionRecord('a', 10)]).mockRejectedValueOnce(new Error('unavailable'))
       const services: ArchivedSessionsServices = {
-        workspaceRegistry: { archivedSessionIds: ['a'], list: () => [], unarchiveSession: vi.fn() },
+        workspaceRegistry: { archivedSessionIds: ['a'], list: () => [], unarchiveSession: vi.fn(), deleteSession: async () => [], environments: { mainDirectory: () => '' } },
         sessionQuery: { listSessions, readTitleSnapshots: vi.fn().mockRejectedValue(new Error('failed')) },
       }
       const load = () => readArchivedSessionsPage(services, EMPTY_ARCHIVED_SESSIONS_QUERY, cache)
@@ -273,10 +275,13 @@ describe('归档会话索引', () => {
 
 describe('全部删除归档会话', () => {
   function setup(archivedSessionIds: string[]) {
-    const reservation = { delete: vi.fn(async () => undefined), release: vi.fn(async () => undefined) }
-    const reserveDeletion = vi.fn(async (_id: string) => reservation)
+    const deleteSession = vi.fn(async (id: string) => {
+      const index = archivedSessionIds.indexOf(id)
+      if (index >= 0) archivedSessionIds.splice(index, 1)
+      return [id]
+    })
     const registry = {
-      archivedSessionIds, list: () => [],
+      archivedSessionIds, list: () => [], environments: { mainDirectory: () => '' }, deleteSession,
       unarchiveSession: async (id: string) => {
         const index = archivedSessionIds.indexOf(id)
         if (index >= 0) archivedSessionIds.splice(index, 1)
@@ -284,7 +289,6 @@ describe('全部删除归档会话', () => {
     }
     const services = {
       workspaceRegistry: registry,
-      sessionPersistence: { capabilities: () => ({ delete: true }), reserveDeletion },
       sessionQuery: { listSessions: async () => archivedSessionIds.map(id => sessionRecord(id, 1)) },
       sessionProjections: { getProjectionsFromCache: (header: { id: string }) => ({ values: { title: header.id } }) },
     }
@@ -304,48 +308,46 @@ describe('全部删除归档会话', () => {
       await handler(request as never, response as never, {} as never)
       return { status: response.writeHead.mock.calls[0][0], value: JSON.parse(response.end.mock.calls[0][0]).value }
     }
-    return { call, reserveDeletion, reservation }
+    return { call, deleteSession }
   }
 
   it('筛选结果只有一行也按完整归档名单删除，支持超过 500 条且保留普通批量上限', async () => {
     const ids = ['visible', ...Array.from({ length: 500 }, (_, i) => `hidden-${i}`)]
-    const { call, reserveDeletion, reservation } = setup(ids)
+    const { call, deleteSession } = setup(ids)
     const { value } = await call()
     expect(value).toMatchObject({ total: 1, totalArchived: 501 })
     expect((await call({ action: 'delete', sessionIds: ids })).status).toBe(400)
     const result = await call({ action: 'deleteAll', totalArchived: value.totalArchived, archiveVersion: value.archiveVersion })
     expect(result).toMatchObject({ status: 200, value: { action: 'deleteAll', succeeded: 501, failed: 0 } })
-    expect(reserveDeletion).toHaveBeenCalledTimes(501)
-    expect(reservation.delete).toHaveBeenCalledTimes(501)
+    expect(deleteSession).toHaveBeenCalledTimes(501)
     expect((await call()).value.totalArchived).toBe(0)
   })
 
   it('缺少确认、跨站请求或名单等量替换时均不删除', async () => {
     const ids = ['visible', 'original']
-    const { call, reserveDeletion } = setup(ids)
+    const { call, deleteSession } = setup(ids)
     const { value } = await call()
     const confirmation = { action: 'deleteAll', totalArchived: 2, archiveVersion: value.archiveVersion }
     expect((await call({ action: 'deleteAll' })).status).toBe(409)
     expect((await call(confirmation, 'https://example.com')).status).toBe(403)
     ids[1] = 'new'
     expect((await call(confirmation)).status).toBe(409)
-    expect(reserveDeletion).not.toHaveBeenCalled()
+    expect(deleteSession).not.toHaveBeenCalled()
   })
 
   it('删除过程中跳过刚恢复的会话，不追加新归档，仍处理其余项目', async () => {
     const ids = ['visible', 'restored', 'locked', 'last']
-    const { call, reserveDeletion, reservation } = setup(ids)
+    const { call, deleteSession } = setup(ids)
     const { value } = await call()
-    reserveDeletion.mockImplementationOnce(async () => {
+    deleteSession.mockImplementationOnce(async () => {
       ids.splice(0, 2, 'new')
-      return reservation
+      return ['visible']
     }).mockRejectedValueOnce(new Error('locked'))
     const result = await call({ action: 'deleteAll', totalArchived: value.totalArchived, archiveVersion: value.archiveVersion })
-    expect(result.value).toMatchObject({ succeeded: 1, failed: 3 })
-    expect(reserveDeletion.mock.calls).toEqual([['visible'], ['locked'], ['last']])
-    expect(reservation.delete).toHaveBeenCalledTimes(1)
-    expect(reservation.release).toHaveBeenCalledTimes(2)
+    expect(result.value).toMatchObject({ succeeded: 2, failed: 2 })
+    expect(deleteSession.mock.calls).toEqual([['visible'], ['locked'], ['last']])
     expect(ids).toEqual(['new', 'locked'])
+    expect(result.value.results).toContainEqual({ sessionId: 'restored', ok: false, error: '会话不在已归档列表中，未执行删除。' })
   })
 })
 
@@ -369,25 +371,27 @@ describe('archived sessions mutation', () => {
     expect(unarchiveSession.mock.calls).toEqual([['a'], ['b']])
   })
 
-  it('deletes archived sessions through a reservation, removes archive and workspace accounting, and skips unsafe ids', async () => {
+  it('deletes archived sessions through WorkspaceRegistry.deleteSession, notifies removed ids, and skips unsafe ids', async () => {
     const archivedSessionIds = ['a', 'b', 'd']
     const workspace = {
-      id: 'w1', title: 'One', path: 'C:/one', sessionIds: ['a'], getSessionHeaders: () => [], detachSession: vi.fn(async () => undefined),
+      id: 'w1', title: 'One', defaultEnvironmentId: 'e1', sessionIds: ['a'], getSessionHeaders: () => [], detachSession: vi.fn(async () => undefined),
     } satisfies ArchivedSessionsWorkspaceLike
+    const deleteSession = vi.fn(async (id: string) => {
+      if (id === 'b') throw new Error('busy')
+      const index = archivedSessionIds.indexOf(id)
+      if (index >= 0) archivedSessionIds.splice(index, 1)
+      return id === 'a' ? ['a', 'a-child'] : [id]
+    })
     const registry = {
       archivedSessionIds,
+      environments: { mainDirectory: () => 'C:/one' },
       list: () => [workspace],
       unarchiveSession: vi.fn(async (id: string) => { const index = archivedSessionIds.indexOf(id); if (index >= 0) archivedSessionIds.splice(index, 1) }),
+      deleteSession,
     } satisfies ArchivedSessionsRegistryLike
-    const reservation = { delete: vi.fn(async () => undefined), release: vi.fn(async () => undefined) }
-    const reserveDeletion = vi.fn(async (id: string) => {
-      if (id === 'b') throw new Error('busy')
-      return reservation
-    })
-    const persistence = { capabilities: () => ({ delete: true }), reserveDeletion }
     const sessions = { get: (id: string) => id === 'd' ? { id: SessionId(id) } as Session : undefined }
     const notifySessionRemoved = vi.fn()
-    const result = await mutateArchivedSessions({ workspaceRegistry: registry, sessionPersistence: persistence, sessions, notifySessionRemoved }, 'delete', ['a', 'b', 'c', 'd'])
+    const result = await mutateArchivedSessions({ workspaceRegistry: registry, sessions, notifySessionRemoved }, 'delete', ['a', 'b', 'c', 'd'])
     expect(result.succeeded).toBe(1)
     expect(result.results).toEqual([
       { sessionId: 'a', ok: true },
@@ -395,34 +399,30 @@ describe('archived sessions mutation', () => {
       { sessionId: 'c', ok: false, error: '会话不在已归档列表中，未执行删除。' },
       { sessionId: 'd', ok: false, error: '会话仍处于打开状态，无法删除。请重新加载 DSH 后再试。' },
     ])
-    expect(reserveDeletion.mock.calls).toEqual([['a'], ['b']])
-    expect(reservation.delete).toHaveBeenCalledTimes(1)
-    expect(reservation.release).toHaveBeenCalledTimes(1)
-    expect(registry.unarchiveSession).toHaveBeenCalledWith('a')
-    expect(workspace.detachSession).toHaveBeenCalledWith('a')
-    expect(notifySessionRemoved.mock.calls).toEqual([['a']])
-    expect(notifySessionRemoved.mock.invocationCallOrder[0]).toBeLessThan(registry.unarchiveSession.mock.invocationCallOrder[0])
+    expect(deleteSession.mock.calls).toEqual([['a'], ['b']])
+    expect(notifySessionRemoved.mock.calls).toEqual([['a'], ['a-child']])
+    expect(deleteSession.mock.invocationCallOrder[0]).toBeLessThan(notifySessionRemoved.mock.invocationCallOrder[0])
+    expect(registry.unarchiveSession).not.toHaveBeenCalled()
+    expect(workspace.detachSession).not.toHaveBeenCalled()
   })
 
   it('releases a loaded archived session through its agent lifecycle before deleting', async () => {
     const archivedSessionIds = ['d']
-    const registry = {
-      archivedSessionIds, list: () => [], unarchiveSession: vi.fn(async () => undefined),
-    } satisfies ArchivedSessionsRegistryLike
     let live = true
-    const reservation = { delete: vi.fn(async () => undefined), release: vi.fn(async () => undefined) }
-    const reserveDeletion = vi.fn(async () => reservation)
+    const deleteSession = vi.fn(async () => { live = false; return ['d'] })
+    const registry = {
+      archivedSessionIds, environments: { mainDirectory: () => '' }, list: () => [], unarchiveSession: vi.fn(async () => undefined), deleteSession,
+    } satisfies ArchivedSessionsRegistryLike
     const releaseSession = vi.fn(async () => { live = false })
     const result = await mutateArchivedSessions({
       workspaceRegistry: registry,
-      sessionPersistence: { capabilities: () => ({ delete: true }), reserveDeletion },
       sessions: { get: () => live ? { id: SessionId('d') } as Session : undefined },
       releaseSession,
     }, 'delete', ['d'])
     expect(result).toMatchObject({ succeeded: 1, failed: 0 })
     expect(releaseSession).toHaveBeenCalledWith('d')
-    expect(reserveDeletion).toHaveBeenCalledWith('d')
-    expect(reservation.delete).toHaveBeenCalledTimes(1)
+    expect(deleteSession).toHaveBeenCalledWith('d')
+    expect(releaseSession.mock.invocationCallOrder[0]).toBeLessThan(deleteSession.mock.invocationCallOrder[0])
   })
 
   it('finds the exact agent-loop lifecycle effect among owner fiber disposables', () => {

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { directoryIdentityForPath } from './identity.ts'
 import { normalizeProjectPath, normalizeProjectRoot } from './project-root.ts'
 
+export const MEMORY_MAINTENANCE_DISCOVERY_KIND = 'project-discovery'
 export const MEMORY_DISCOVERY_MAX_CANDIDATES = 64
 export const MEMORY_DISCOVERY_MAX_ENTRY_NAMES = 32
 export const MEMORY_DISCOVERY_MAX_ENTRY_NAME_LENGTH = 80
@@ -38,6 +39,19 @@ export interface DirectSubdirectoryCandidate {
   readonly entryNames: readonly MemoryDiscoveryEntryName[]
   readonly evidence: MemoryDiscoveryEvidence
   readonly fingerprint: string
+}
+
+interface DiscoveryTaskPayload {
+  readonly candidateId: string
+  readonly name: string
+  readonly fingerprint: string
+}
+
+export function discoveryPayloadOf(value: unknown): DiscoveryTaskPayload | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.candidateId !== 'string' || typeof record.name !== 'string' || typeof record.fingerprint !== 'string') return undefined
+  return { candidateId: record.candidateId, name: record.name, fingerprint: record.fingerprint }
 }
 
 export interface MemoryDiscoveryOptions {

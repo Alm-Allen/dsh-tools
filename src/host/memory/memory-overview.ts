@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import { researchMemory } from './memory-research.ts'
@@ -11,7 +12,7 @@ import { isMemoryReminderAgent } from './memory-reminder.ts'
 export const MEMORY_OVERVIEW_SOURCE_KIND = 'dsh-tools-memory-overview'
 export const MEMORY_OVERVIEW_SUMMARY = '项目记忆概览'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'dsh-tools-memory-overview': { readonly kind: 'dsh-tools-memory-overview' } & ContextFormed
   }

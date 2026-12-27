@@ -34,33 +34,28 @@ const ARCHIVE_CACHE_TTL_MS = 5 * 60_000
 export interface ArchivedSessionsWorkspaceLike {
   readonly id: string
   readonly title: string
-  readonly path: string
+  readonly defaultEnvironmentId: string
   readonly sessionIds: readonly string[]
   getSessionHeaders(): readonly SessionHeader[]
   detachSession(sessionId: string): Promise<void>
 }
 
+export interface ArchivedSessionsEnvironmentsLike {
+  mainDirectory(id: string): string
+}
+
 export interface ArchivedSessionsRegistryLike {
   readonly archivedSessionIds: readonly string[]
+  readonly environments: ArchivedSessionsEnvironmentsLike
   list(): readonly ArchivedSessionsWorkspaceLike[]
   unarchiveSession(sessionId: string): Promise<void>
-}
-
-export interface ArchivedSessionDeletionReservationLike {
-  delete(): Promise<void>
-  release(): Promise<void>
-}
-
-export interface ArchivedSessionsPersistenceLike {
-  capabilities(): { readonly delete: boolean }
-  reserveDeletion(sessionId: string): Promise<ArchivedSessionDeletionReservationLike>
+  deleteSession(sessionId: string): Promise<readonly string[]>
 }
 
 export interface ArchivedSessionsServices {
   readonly sessionQuery?: Pick<Context['sessionQuery'], 'listSessions' | 'readTitleSnapshots'>
   readonly sessionProjections?: Pick<Context['sessionProjections'], 'getProjections' | 'getProjectionsFromCache'>
   readonly workspaceRegistry?: ArchivedSessionsRegistryLike
-  readonly sessionPersistence?: ArchivedSessionsPersistenceLike
   readonly sessions?: Pick<Context['sessions'], 'get'>
   readonly releaseSession?: (sessionId: string) => Promise<void>
   readonly notifySessionRemoved?: (sessionId: string) => void
@@ -185,8 +180,8 @@ function requireRegistry(services: ArchivedSessionsServices): ArchivedSessionsRe
 }
 
 /**
- * 0.3.0-rc.4 的 session-controller 丢弃了 AgentHandle 的 dispose 闭包；按 id 释放只能
- * 找到 agent-loop 注册在 owner fiber 上的唯一生命周期 effect，调用它才会走完整的
+ * DSH 0.4.0-rc.1 的 session-controller 只保存 Agent，不保留 AgentHandle；按 id 释放只能找到
+ * agent-loop 注册在 owner fiber 上的唯一生命周期 effect，调用它才会走完整的
  * cancel → whenIdle → scope → data.close → detachAgent → detachSession 清理。
  */
 export function findAgentLifecycleDisposer(agent: unknown, sessionId: string): (() => unknown) | undefined {
@@ -377,7 +372,10 @@ export async function readArchivedSessionsPage(
   const workspaces: ArchivedSessionsWorkspaceDto[] = []
   const workspaceBySession = new Map<string, ArchivedSessionsWorkspaceLike>()
   for (const workspace of registry.list()) {
-    workspaces.push({ id: String(workspace.id), title: workspace.title, path: workspace.path })
+    workspaces.push({
+      id: String(workspace.id), title: workspace.title,
+      path: registry.environments.mainDirectory(workspace.defaultEnvironmentId),
+    })
     if (!index) continue
     for (const sessionId of workspace.sessionIds) {
       if (!workspaceBySession.has(sessionId)) workspaceBySession.set(sessionId, workspace)
@@ -422,14 +420,6 @@ export async function mutateArchivedSessions(
       }
     }
   } else {
-    const persistence = services.sessionPersistence
-    if (persistence === undefined) throw new Error('Session persistence is unavailable.')
-    const ownerBySession = new Map<string, ArchivedSessionsWorkspaceLike>()
-    for (const workspace of registry.list()) {
-      for (const id of workspace.sessionIds) {
-        if (!ownerBySession.has(id)) ownerBySession.set(id, workspace)
-      }
-    }
     for (const sessionId of sessionIds) {
       if (!registry.archivedSessionIds.includes(sessionId)) {
         results.push({ sessionId, ok: false, error: '会话不在已归档列表中，未执行删除。' })
@@ -447,48 +437,20 @@ export async function mutateArchivedSessions(
         results.push({ sessionId, ok: false, error: '会话仍处于打开状态，无法删除。请重新加载 DSH 后再试。' })
         continue
       }
-      if (!persistence.capabilities().delete) {
-        results.push({ sessionId, ok: false, error: '当前会话存储不支持删除。' })
-        continue
-      }
-      const owner = ownerBySession.get(sessionId)
-      let reservation: ArchivedSessionDeletionReservationLike
+      let deletedIds: readonly string[]
       try {
-        reservation = await persistence.reserveDeletion(sessionId)
+        deletedIds = await registry.deleteSession(sessionId)
       } catch (error) {
         results.push({ sessionId, ok: false, error: errorMessage(error) })
         continue
-      }
-      try {
-        // 等待存储预留期间，其他窗口可能已恢复或打开该会话
-        if (!registry.archivedSessionIds.includes(sessionId) || services.sessions?.get(SessionId(sessionId)) !== undefined) {
-          results.push({ sessionId, ok: false, error: '会话状态已变化，未执行删除。' })
-          continue
-        }
-        await reservation.delete()
-      } catch (error) {
-        results.push({ sessionId, ok: false, error: errorMessage(error) })
-        continue
-      } finally {
-        // delete() 成功后 release() 是空操作，失败时释放预留，避免该会话继续被锁。
-        await reservation.release().catch(() => undefined)
       }
       const warnings: string[] = []
-      // 会话列表在客户端留有旧的 SessionSummary；先撤掉这一行，避免清理归档和归属期间它以「未分组」闪现。
-      try {
-        services.notifySessionRemoved?.(sessionId)
-      } catch (error) {
-        warnings.push(`已删除存储，但通知会话列表移除失败：${errorMessage(error)}`)
-      }
-      try {
-        await registry.unarchiveSession(sessionId)
-      } catch (error) {
-        warnings.push(`已删除存储，但移出归档列表失败：${errorMessage(error)}`)
-      }
-      try {
-        await owner?.detachSession(sessionId)
-      } catch (error) {
-        warnings.push(`已删除存储，但移出工作区失败：${errorMessage(error)}`)
+      for (const deletedId of deletedIds) {
+        try {
+          services.notifySessionRemoved?.(deletedId)
+        } catch (error) {
+          warnings.push(`已删除存储，但通知会话列表移除失败：${errorMessage(error)}`)
+        }
       }
       results.push({ sessionId, ok: true, ...(warnings.length === 0 ? {} : { warning: warnings.join('；') }) })
     }
@@ -502,7 +464,6 @@ function archivedSessionsServicesFromContext(ctx: Context): ArchivedSessionsServ
     sessionQuery: ctx.get('sessionQuery'),
     sessionProjections: ctx.get('sessionProjections'),
     workspaceRegistry: ctx.get('workspaceRegistry') as unknown as ArchivedSessionsRegistryLike | undefined,
-    sessionPersistence: ctx.get('sessionPersistence') as unknown as ArchivedSessionsPersistenceLike | undefined,
     sessions: ctx.get('sessions'),
     releaseSession: sessionId => releaseLiveArchivedSession(ctx, sessionId),
     notifySessionRemoved: sessionId => {
@@ -582,8 +543,12 @@ export function registerArchivedSessionsRoutes(ctx: Context): () => void {
   }
   const unregister = ctx.webServer.register({ kind: 'exact', path: ARCHIVED_SESSIONS_PATH, handler })
   const offArchive = ctx.on('workspace/session-archived', ({ sessionId }) => cache.invalidate(sessionId))
+  const offStop = ctx.on('workspace/session-stop', async ({ sessionIds }) => {
+    for (const sessionId of sessionIds) await releaseLiveArchivedSession(ctx, sessionId)
+  })
   return () => {
     offArchive()
+    offStop()
     unregister()
     cache.clear()
   }

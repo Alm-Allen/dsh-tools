@@ -35,6 +35,12 @@ export interface MemoryProjectSummary {
   readonly updatedAt: number | null
 }
 
+export interface MemoryMaintenanceDirectChild {
+  readonly projectKey: string
+  readonly name: string
+  readonly rootPath: string
+}
+
 export interface MemoryProjectRegistrationTarget {
   readonly id: string | null
   readonly project: string
@@ -104,6 +110,7 @@ async function siblingDirectories(parent: string): Promise<Map<string, string>> 
 /** Resolves a Session's authoritative working directory into one project-scoped SQLite store. */
 export class MemoryService {
   private readonly stores = new Map<string, SqliteMemoryStore>()
+  private readonly maintenanceChangeListeners = new Set<(projectKey: string) => void>()
   private readonly home: () => string
   private readonly now?: () => number
   constructor(private readonly ctx: Context, options: MemoryServiceOptions = {}) {
@@ -240,7 +247,11 @@ export class MemoryService {
     const filePath = memoryDatabasePath(projectKey, this.home())
     let store = this.stores.get(filePath)
     if (store === undefined) {
-      store = new SqliteMemoryStore({ filePath, projectKey, ...(this.now === undefined ? {} : { now: this.now }) })
+      store = new SqliteMemoryStore({
+        filePath, projectKey,
+        ...(this.now === undefined ? {} : { now: this.now }),
+        onChange: () => this.notifyMaintenanceChange(projectKey),
+      })
       this.stores.set(filePath, store)
     }
     return store
@@ -252,6 +263,38 @@ export class MemoryService {
     const record = findProjectIdentityRecord(readProjectIdentityRegistry(this.home()), projectKey)
     if (record === undefined) return undefined
     return { id: record.id, rootPath: record.rootPath || null }
+  }
+
+  /** 订阅本地记录变化和直接子项目注册；监听器抛错不会影响原操作。 */
+  onMaintenanceChange(listener: (projectKey: string) => void): () => void {
+    this.maintenanceChangeListeners.add(listener)
+    return () => { this.maintenanceChangeListeners.delete(listener) }
+  }
+
+  private notifyMaintenanceChange(projectKey: string): void {
+    for (const listener of [...this.maintenanceChangeListeners]) {
+      try { listener(projectKey) } catch { /* 订阅方的错误不能破坏原操作 */ }
+    }
+  }
+
+  async maintenanceAgent(projectKey: string) {
+    const identity = this.projectIdentity(projectKey)
+    if (identity?.rootPath == null) throw new MemoryProjectRootError('维护项目未登记。')
+    const agent = { session: { id: 'memory-maintenance:' + projectKey, header: { cwd: identity.rootPath } } }
+    if ((await this.findContext(agent))?.projectKey !== projectKey) throw new MemoryProjectRootError('维护项目身份已变化。')
+    return agent
+  }
+
+  async maintenanceDirectChildren(projectKey: string): Promise<MemoryMaintenanceDirectChild[]> {
+    const agent = await this.maintenanceAgent(projectKey)
+    const accessible = await this.accessibleProjects(agent)
+    const children: MemoryMaintenanceDirectChild[] = []
+    for (const item of accessible) {
+      if (item.project === '.') continue
+      const context = await this.findContext(agent, item.project)
+      if (context !== undefined) children.push({ projectKey: context.projectKey, name: item.project, rootPath: context.canonicalPath })
+    }
+    return children
   }
 
   listProjects(): MemoryProjectSummary[] {
@@ -340,6 +383,18 @@ export class MemoryService {
       }))
       if (current.projectId === null) additions.unshift({ id: randomUUID(), rootPath: current.rootPath, directoryIdentity: current.rootIdentity })
       if (additions.length) await this.commitIdentities(additions)
+      if (additions.length > 0) {
+        const rootId = current.projectId ?? additions.find(item => normalizeProjectPath(item.rootPath) === current.rootPath)?.id
+        const hasNewChild = additions.some(item => normalizeProjectPath(item.rootPath) !== current.rootPath)
+        if (rootId !== undefined && hasNewChild) {
+          const rootKey = projectKeyForId(rootId)!
+          const rootStore = this.existingStore(rootKey)
+          if (rootStore !== undefined) {
+            rootStore.requestMaintenanceFullReview()
+            this.notifyMaintenanceChange(rootKey)
+          }
+        }
+      }
       return [...current.projects]
     })
   }
