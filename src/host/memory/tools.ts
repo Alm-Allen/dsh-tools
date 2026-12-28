@@ -5,6 +5,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import { isWorkHistoryRecord, MEMORY_KIND_VALUES, MEMORY_STATUSES, WORK_HISTORY_SAVED_MESSAGE, WORK_HISTORY_TAG, WORK_HISTORY_TOOL_NAME, type MemoryStatus } from '../../shared/memory-contracts.ts'
 import { researchMemory } from './memory-research.ts'
+import { includeMemoryModeTools } from './mode.ts'
 import type { MemoryService } from './service.ts'
 import type { MemoryHit, MemoryKind, MemoryListOptions, MemoryRecord, SqliteMemoryStore } from './store.ts'
 import { normalizeWorkHistoryContent, workHistoryMemoryTitle } from './work-history.ts'
@@ -357,9 +358,9 @@ export function registerMemoryTools(
       },
     }),
   ]
-  const disposers = definitions.map(tool => ctx.tools.register(tool))
+  const disposeTools = includeMemoryModeTools(ctx, definitions)
   return () => {
     lifetime.abort()
-    for (const dispose of disposers.splice(0)) dispose()
+    disposeTools()
   }
 }

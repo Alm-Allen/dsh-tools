@@ -22,7 +22,7 @@ function stepEvents(count: number): unknown[] {
 }
 
 function mainAgent(count: number): { session: { header: object; snapshotEvents: () => unknown[] }; options: object } {
-  return { session: { header: {}, snapshotEvents: () => stepEvents(count) }, options: {} }
+  return { session: { header: { agentPreset: 'standard' }, snapshotEvents: () => stepEvents(count) }, options: {} }
 }
 
 function createHarness(periodicReminderEnabled: () => boolean = () => true) {
@@ -50,7 +50,7 @@ describe('work-history guidance', () => {
   it('keeps the work-history writing rule in the system prompt for main agents only', () => {
     const h = createHarness()
     expect(h.section).toMatchObject({ name: 'dsh-tools:work-history', order: 10050 })
-    const sectionText = (h.section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: {} } })
+    const sectionText = (h.section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: { agentPreset: 'standard' } } })
     expect(sectionText).toContain('只在确有项目内容改动时记录工作历史')
     expect(sectionText).toContain('固定格式为分点记录')
     expect(sectionText).toContain('每一点都是一条陈述句')
@@ -94,7 +94,7 @@ describe('work-history guidance', () => {
 
   it('keeps work-history guidance but does not inject the reminder when periodic reminders are disabled', async () => {
     const h = createHarness(() => false)
-    const sectionText = (h.section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: {} } })
+    const sectionText = (h.section?.text as unknown as (context: { session: { header: object } }) => string)({ session: { header: { agentPreset: 'standard' } } })
     expect(sectionText).toBe(WORK_HISTORY_PROMPT)
     const decision = await h.preStep!({ agent: mainAgent(30) }, async () => ({ kind: 'enter' as const, messages: [] }))
     expect(decision.messages).toHaveLength(0)
@@ -120,6 +120,22 @@ describe('work-history guidance', () => {
       { ...mainAgent(30), options: { subagentDepth: 1 } },
     ]
     for (const agent of agents) expect((await h.preStep!({ agent }, next)).messages).toHaveLength(0)
+    h.stop()
+  })
+
+  it('keeps work-history guidance and reminders only in standard and PTC presets', async () => {
+    const h = createHarness()
+    const sectionText = h.section?.text as unknown as (context: { session: { header: object } }) => string
+    expect(sectionText({ session: { header: { agentPreset: 'standard' } } })).toBe(WORK_HISTORY_PROMPT)
+    expect(sectionText({ session: { header: { agentPreset: 'ptc' } } })).toBe(WORK_HISTORY_PROMPT)
+    for (const agentPreset of ['chat', 'minimal', 'cordis', 'custom']) {
+      expect(sectionText({ session: { header: { agentPreset } } })).toBe('')
+    }
+    const next = async () => ({ kind: 'enter' as const, messages: [] })
+    const allowed = { ...mainAgent(30), session: { header: { agentPreset: 'ptc' }, snapshotEvents: () => stepEvents(30) } }
+    expect((await h.preStep!({ agent: allowed }, next)).messages).toHaveLength(1)
+    const denied = { ...mainAgent(30), session: { header: { agentPreset: 'chat' }, snapshotEvents: () => stepEvents(30) } }
+    expect((await h.preStep!({ agent: denied }, next)).messages).toHaveLength(0)
     h.stop()
   })
 })

@@ -9,6 +9,7 @@ import {
   type MemoryProjectRegistrationResult,
 } from '../../shared/memory-registration.ts'
 import { isMemoryReminderAgent } from './memory-reminder.ts'
+import { includeMemoryModeTools } from './mode.ts'
 import type { MemoryProjectRegistrationSnapshot, MemoryService } from './service.ts'
 
 interface MemoryRegistrationAgentLike {
@@ -214,7 +215,7 @@ export function registerMemoryProjectRegistration(
       }
     },
   })
-  const dispose = ctx.tools.register(tool)
+  const dispose = includeMemoryModeTools(ctx, [tool])
   return () => {
     lifetime.abort()
     dispose()

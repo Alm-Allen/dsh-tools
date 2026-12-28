@@ -16,6 +16,8 @@ describe('dsh-tools host entry', () => {
     const listeners: Array<{ event: string; listener: unknown; options?: unknown }> = []
     const routes: Array<{ path: string; handler: unknown }> = []
     const tools: Array<{ name: string }> = []
+    const included: Array<{ getAll(scope?: unknown): readonly { name: string }[] }> = []
+    const guards: Array<(execution: { name: string; agent?: unknown }) => unknown> = []
     const injected: string[][] = []
     const context = {
       registry: new Map(),
@@ -25,7 +27,8 @@ describe('dsh-tools host entry', () => {
       get: () => undefined,
       tools: {
         register: (tool: { name: string }) => { tools.push(tool); return () => undefined },
-        guard: () => () => undefined,
+        include: (source: { getAll(scope?: unknown): readonly { name: string }[] }) => { included.push(source); return () => undefined },
+        guard: (guard: (execution: { name: string; agent?: unknown }) => unknown) => { guards.push(guard); return () => undefined },
       },
       webServer: { register: (route: { path: string; handler: unknown }) => { routes.push(route); return () => undefined } },
       systemPrompt: { section: () => () => undefined, context: () => () => undefined },
@@ -47,8 +50,12 @@ describe('dsh-tools host entry', () => {
       ARCHIVED_SESSIONS_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write']))
-    expect(tools.map(tool => tool.name)).not.toContain('memory_research')
+    const standard = { session: { header: { agentPreset: 'standard' } } }
+    const exposedTools = included.flatMap(source => source.getAll(standard)).map(tool => tool.name)
+    expect(exposedTools).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write', 'memory_register_projects']))
+    expect(exposedTools).not.toContain('memory_research')
+    expect(included.flatMap(source => source.getAll({ session: { header: { agentPreset: 'chat' } } }))).toEqual([])
+    expect(guards.some(guard => guard({ name: 'memory_write', agent: { session: { header: { agentPreset: 'chat' } } } }) !== undefined)).toBe(true)
     expect(injected).toContainEqual(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'])
   })
 

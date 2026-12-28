@@ -62,7 +62,7 @@ function createHarness() {
     get: () => undefined,
     llm: { stream, isModelInCatalog: async () => true },
     systemPrompt: { section: (section: { name: string; text: unknown }) => { systemPromptSections.push(section); return () => {} } },
-    tools: { register: () => () => {} },
+    tools: { include: () => () => {}, guard: () => () => {} },
     webServer: { register: () => () => {} },
     on: (name: string, callback: unknown, options?: { prepend?: boolean }) => {
       if (name === 'agent/pre-step' && options?.prepend) preStep = callback as PreStepHandler
@@ -76,7 +76,7 @@ function createHarness() {
 }
 
 function agentFor(project: string, header: Record<string, unknown> = {}) {
-  return { id: 'session-1', session: { id: 'session-1', header: { cwd: project, ...header }, snapshotEvents: () => [] }, options: {} }
+  return { id: 'session-1', session: { id: 'session-1', header: { agentPreset: 'standard', cwd: project, ...header }, snapshotEvents: () => [] }, options: {} }
 }
 
 describe('session-start memory overview', () => {
@@ -132,9 +132,10 @@ describe('session-start memory overview', () => {
     const text = messages[1]!.content[0]!.text
     expect(text.split('\n')[0]).toBe(OVERVIEW_HEADER)
     expect(parseMemoryProjectOverview(text)).toEqual({ current: { project: '.', total: 0, reviewCount: 0, tagCounts: [], untaggedCount: 0 }, subprojects: [] })
-    for (const header of [{ origin: 'subagent' }, { delegationDepth: 1 }, { agentPreset: 'dsh-tools-advisor' }]) {
+    for (const header of [{ origin: 'subagent' }, { delegationDepth: 1 }, { agentPreset: 'dsh-tools-advisor' }, { agentPreset: 'chat' }, { agentPreset: 'minimal' }, { agentPreset: 'cordis' }]) {
       expect((await h.enter(agentFor(project, header))).messages).toEqual([user])
     }
+    expect((await h.enter(agentFor(project, { agentPreset: 'ptc' }))).messages).toHaveLength(2)
     expect((await h.enter(agentFor(path.join(project, 'missing')))).messages).toEqual([user])
     expect(h.stream).not.toHaveBeenCalled()
     expect(h.warnings).toHaveLength(1)
@@ -222,7 +223,8 @@ describe('session-start memory overview', () => {
     expect(h.systemPromptSections).toHaveLength(2)
     for (const section of h.systemPromptSections) {
       const text = section.text as (context: { session: { header: object } }) => string
-      expect(text({ session: { header: {} } })).not.toBe('')
+      expect(text({ session: { header: { agentPreset: 'standard' } } })).not.toBe('')
+      expect(text({ session: { header: { agentPreset: 'chat' } } })).toBe('')
     }
     stop()
   })

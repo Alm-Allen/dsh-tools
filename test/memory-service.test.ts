@@ -79,12 +79,18 @@ describe('memory tools', () => {
       yield { type: 'text-delta', index: 0, text: JSON.stringify({ findings: [{ text: '命中记忆', refs: [1] }], conflicts: [] }) }
       yield { type: 'finish', reason: { kind: 'stop' } }
     })
-    const registered = new Map<string, { description?: string; execute(args: unknown, exec: unknown): Promise<unknown> }>()
+    type RegisteredTool = { name: string; description?: string; execute(args: unknown, exec: unknown): Promise<unknown> }
+    type ToolSource = { getAll(scope?: unknown): readonly RegisteredTool[] }
+    const registered = new Map<string, RegisteredTool>()
+    const sources: ToolSource[] = []
     const ctx = {
       get: (name: string) => name === 'workingDirectory' ? { get: () => project } : undefined,
       on: () => () => {},
       systemPrompt: { section: () => () => {}, context: () => () => {} },
-      tools: { register: (tool: { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }) => { registered.set(tool.name, tool); return () => {} } },
+      tools: {
+        include: (source: ToolSource) => { sources.push(source); return () => {} },
+        guard: () => () => {},
+      },
       webServer: { register: () => () => {} },
       llm: { isModelInCatalog: async () => true, stream },
     } as never
@@ -92,9 +98,10 @@ describe('memory tools', () => {
     const stop = installMemory(ctx, {
       memoryMaintenanceEnabled: { get: () => false }, memoryModelRoute: { get: researchModel },
     })
+    const agent = { session: { id: 's', header: { cwd: project, agentPreset: 'standard' } } }
+    for (const tool of sources.flatMap(source => source.getAll(agent))) registered.set(tool.name, tool)
     expect([...registered.keys()]).toEqual(expect.arrayContaining(['memory_write', 'memory_read', 'memory_update', 'memory_delete', 'memory_list', 'memory_search', 'memory_vector_search', 'work_history_write']))
     expect(registered.has('memory_research')).toBe(false)
-    const agent = { session: { id: 's', header: { cwd: project } } }
     const call = (name: string, args: unknown) => registered.get(name)!.execute(args, { agent })
     const data = { sentence: '项目记忆使用 SQLite FTS5。', reason: '检索路径已核实', kind: 'fact' }
     const written = await call('memory_write', data) as { memory: { id: string } }

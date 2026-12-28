@@ -34,13 +34,27 @@ async function setup(research = false) {
     yield { type: 'text-delta', index: 0, text: JSON.stringify({ findings: [{ text: '相关结论', refs: [1] }], conflicts: [] }) }
     yield { type: 'finish', reason: { kind: 'stop' } }
   })
+  type ToolSource = {
+    get(name: string, scope?: unknown): RegisteredTool | undefined
+    getAll(scope?: unknown): readonly RegisteredTool[]
+  }
+  const sources: ToolSource[] = []
   const ctx = {
-    tools: { register: (tool: RegisteredTool) => { registered.set(tool.name, tool); return () => {} } },
+    tools: {
+      include: (source: ToolSource) => {
+        sources.push(source)
+        return () => {
+          const index = sources.indexOf(source)
+          if (index >= 0) sources.splice(index, 1)
+        }
+      },
+    },
     llm: { isModelInCatalog: async () => true, stream },
   } as never
   const stop = registerMemoryTools(ctx, service, undefined, () => research ? { provider: 'p', model: 'reader' } : undefined)
   closers.push(() => { stop(); service.close() })
-  const agent = { id: 'main', session: { id: 'main', header: { cwd: root } } }
+  const agent = { id: 'main', session: { id: 'main', header: { cwd: root, agentPreset: 'standard' } } }
+  for (const tool of sources.flatMap(source => source.getAll(agent))) registered.set(tool.name, tool)
   const call = (name: string, args: unknown = {}, who: unknown = agent) => registered.get(name)!.execute(args, { agent: who })
   return { home, root, service, registered, agent, call, stream, ctx }
 }
@@ -71,7 +85,7 @@ describe('project-scoped memory tools', () => {
     const h = await setup()
     const child = path.join(h.root, 'child')
     await fs.mkdir(child, { recursive: true })
-    await h.call('memory_write', { sentence: 'test', reason: 'observed' }, { session: { header: { cwd: child } } })
+    await h.call('memory_write', { sentence: 'test', reason: 'observed' }, { session: { header: { cwd: child, agentPreset: 'standard' } } })
     expect(await h.call('memory_list', { scope: 'subtree' })).toMatchObject({ memories: [{ project: 'child' }] })
     await expect(h.call('memory_list', { project: 'folder', scope: 'subtree' })).rejects.toThrow()
     await expect(h.call('memory_write', { project: '', sentence: 'no', reason: 'no' })).rejects.toThrow()
@@ -108,8 +122,8 @@ describe('project-scoped memory tools', () => {
     const rootRecord = await h.call('memory_write', { sentence: 'root apple', reason: 'root evidence', kind: 'fact' }) as { memory: { id: string } }
     for (const name of ['docs', 'docs/nested', 'docs-other']) await fs.mkdir(path.join(h.root, ...name.split('/')), { recursive: true })
     await h.service.registerProjects(h.agent, ['docs', 'docs-other'])
-    const childAgent = { id: 'child', session: { id: 'child', header: { cwd: path.join(h.root, 'docs') } } }
-    const nestedAgent = { id: 'nested', session: { id: 'nested', header: { cwd: path.join(h.root, 'docs', 'nested') } } }
+    const childAgent = { id: 'child', session: { id: 'child', header: { cwd: path.join(h.root, 'docs'), agentPreset: 'standard' } } }
+    const nestedAgent = { id: 'nested', session: { id: 'nested', header: { cwd: path.join(h.root, 'docs', 'nested'), agentPreset: 'standard' } } }
     await h.service.registerProjects(childAgent, ['nested'])
     const docsRecord = await h.call('memory_write', { sentence: 'docs apple', reason: 'docs evidence', kind: 'fact', project: 'docs' }) as { memory: { id: string } }
     const nestedRecord = await h.call('memory_write', { sentence: 'nested apple', reason: 'nested evidence', kind: 'fact' }, nestedAgent) as { memory: { id: string } }
@@ -155,8 +169,8 @@ describe('project-scoped memory tools', () => {
     const h = await setup()
     await h.call('memory_write', { sentence: 'root record', reason: 'root evidence', kind: 'fact' })
     await fs.mkdir(path.join(h.root, 'docs', 'nested'), { recursive: true })
-    const childAgent = { id: 'child', session: { id: 'child', header: { cwd: path.join(h.root, 'docs') } } }
-    const nestedAgent = { id: 'nested', session: { id: 'nested', header: { cwd: path.join(h.root, 'docs', 'nested') } } }
+    const childAgent = { id: 'child', session: { id: 'child', header: { cwd: path.join(h.root, 'docs'), agentPreset: 'standard' } } }
+    const nestedAgent = { id: 'nested', session: { id: 'nested', header: { cwd: path.join(h.root, 'docs', 'nested'), agentPreset: 'standard' } } }
     await h.service.registerProjects(h.agent, ['docs'])
     await h.service.registerProjects(childAgent, ['nested'])
     const nestedRecord = await h.call('memory_write', { sentence: 'nested secret', reason: 'nested evidence', kind: 'fact' }, nestedAgent) as { memory: { id: string } }
@@ -184,8 +198,8 @@ describe('project-scoped memory tools', () => {
   it('rejects a research target outside the current visible window before calling the model', async () => {
     const h = await setup(true)
     await fs.mkdir(path.join(h.root, 'docs', 'nested'), { recursive: true })
-    const childAgent = { id: 'child', session: { id: 'child', header: { cwd: path.join(h.root, 'docs') } } }
-    const nestedAgent = { id: 'nested', session: { id: 'nested', header: { cwd: path.join(h.root, 'docs', 'nested') } } }
+    const childAgent = { id: 'child', session: { id: 'child', header: { cwd: path.join(h.root, 'docs'), agentPreset: 'standard' } } }
+    const nestedAgent = { id: 'nested', session: { id: 'nested', header: { cwd: path.join(h.root, 'docs', 'nested'), agentPreset: 'standard' } } }
     await h.service.registerProjects(h.agent, ['docs'])
     await h.service.registerProjects(childAgent, ['nested'])
     await h.service.write(nestedAgent, { kind: 'fact', title: 'nested secret', content: 'nested secret' })

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm/types'
+import { isMemoryModeSession, readAgentPreset } from './mode.ts'
 
 export const MEMORY_REMINDER_SOURCE_KIND = 'dsh-tools-memory-reminder'
 export const MEMORY_REMINDER_INTERVAL = 50
@@ -21,8 +22,10 @@ declare module '@deepseek-ai/dsh-llm/types' {
 }
 
 interface MemoryReminderAgent {
+  readonly ctx?: Context
   readonly session?: {
     readonly header?: { readonly origin?: unknown; readonly delegationDepth?: unknown; readonly agentPreset?: unknown }
+    readonly snapshotEvents?: () => readonly unknown[]
   }
   readonly options?: { readonly subagentDepth?: unknown }
 }
@@ -31,7 +34,8 @@ export function isMemoryReminderAgent(agent: unknown): boolean {
   const candidate = agent as MemoryReminderAgent | undefined
   if (candidate?.session === undefined) return false
   const header = candidate.session.header
-  if (header?.origin === 'subagent' || header?.agentPreset === 'dsh-tools-advisor') return false
+  if (header?.origin === 'subagent' || readAgentPreset(candidate.session, candidate.ctx) === 'dsh-tools-advisor') return false
+  if (!isMemoryModeSession(candidate.session, candidate.ctx)) return false
   return (header?.delegationDepth ?? 0) === 0 && (candidate.options?.subagentDepth ?? 0) === 0
 }
 

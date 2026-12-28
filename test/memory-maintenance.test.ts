@@ -71,7 +71,7 @@ async function setup(options: SetupOptions = {}) {
   const service = new MemoryService(ctx, { home: () => home })
   const agent = {
     id: 'main-session',
-    session: { id: 'main-session', header: { cwd: root }, transcript: 'PRIVATE-TRANSCRIPT' },
+    session: { id: 'main-session', header: { cwd: root, agentPreset: 'standard' }, transcript: 'PRIVATE-TRANSCRIPT' },
     options: {},
   }
   const context = await service.ensureProjectContext(agent)
@@ -523,7 +523,9 @@ describe('MemoryMaintenanceWorker file touch signals', () => {
   it('does not record signals for a subagent or a skipped directory', async () => {
     const h = await setup()
     const subagent = { ...h.agent, session: { ...h.agent.session, header: { ...h.agent.session.header, origin: 'subagent' } } }
+    const chat = { ...h.agent, session: { ...h.agent.session, header: { ...h.agent.session.header, agentPreset: 'chat' } } }
     await h.worker.recordFileTouch(subagent, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
+    await h.worker.recordFileTouch(chat, 'write', path.join(h.root, 'docs', 'src', 'README.md'))
     await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'node_modules', 'pkg', 'index.js'))
     expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })).toHaveLength(0)
     h.worker.dispose()

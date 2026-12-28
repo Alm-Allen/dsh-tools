@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm/types'
 import { WORK_HISTORY_TURN_GUIDELINE, WORK_HISTORY_WRITING_GUIDELINE } from '../../shared/memory-contracts.ts'
+import { isMemoryModeSession, readAgentPreset } from './mode.ts'
 
 export const WORK_HISTORY_PROMPT_SECTION = 'dsh-tools:work-history'
 export const WORK_HISTORY_REMINDER_SOURCE_KIND = 'dsh-tools-work-history-reminder'
@@ -27,6 +28,7 @@ declare module '@deepseek-ai/dsh-llm/types' {
 }
 
 interface WorkHistoryAgent {
+  readonly ctx?: Context
   readonly session?: {
     readonly id?: unknown
     readonly header?: { readonly origin?: unknown; readonly delegationDepth?: unknown; readonly agentPreset?: unknown }
@@ -38,7 +40,8 @@ interface WorkHistoryAgent {
 function isWorkHistoryAgent(agent: WorkHistoryAgent): boolean {
   if (agent.session === undefined) return false
   const header = agent.session.header
-  if (header?.origin === 'subagent' || header?.agentPreset === 'dsh-tools-advisor') return false
+  if (header?.origin === 'subagent' || readAgentPreset(agent.session, agent.ctx) === 'dsh-tools-advisor') return false
+  if (!isMemoryModeSession(agent.session, agent.ctx)) return false
   return (header?.delegationDepth ?? 0) === 0 && (agent.options?.subagentDepth ?? 0) === 0
 }
 
@@ -53,7 +56,7 @@ export function installWorkHistoryGuidance(ctx: Context, periodicReminderEnabled
   const stopSection = ctx.systemPrompt.section({
     name: WORK_HISTORY_PROMPT_SECTION,
     order: 10050,
-    text: context => isWorkHistoryAgent({ session: context.session as WorkHistoryAgent['session'] }) ? WORK_HISTORY_PROMPT : '',
+    text: context => isWorkHistoryAgent((context.scope ?? { session: context.session }) as WorkHistoryAgent) ? WORK_HISTORY_PROMPT : '',
   })
   // 首次读完整历史，之后按 session/event 增量维护
   const stepCounts = new WeakMap<object, number>()

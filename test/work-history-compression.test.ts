@@ -131,10 +131,15 @@ describe('work history compression', () => {
     const service = new MemoryService(contextFor(project, streamFor('[]')))
     const calls: Array<[string, string]> = []
     const registered = new Map<string, { execute(args: unknown, exec: unknown): Promise<unknown> }>()
-    const ctx = contextFor(project, streamFor('[]')) as unknown as { tools: { register: (tool: { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }) => () => void } }
-    ctx.tools = { register: tool => { registered.set(tool.name, tool); return () => undefined } }
+    type ToolSource = {
+      getAll(scope?: unknown): readonly { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }[]
+    }
+    const sources: ToolSource[] = []
+    const ctx = contextFor(project, streamFor('[]')) as unknown as { tools: { include: (source: ToolSource) => () => void } }
+    ctx.tools = { include: source => { sources.push(source); return () => undefined } }
     const stop = registerMemoryTools(ctx as never, service, (projectKey, sessionId) => { calls.push([projectKey, sessionId]) })
-    const agent = { session: { id: 'main-session', header: { cwd: project } } }
+    const agent = { session: { id: 'main-session', header: { cwd: project, agentPreset: 'standard' } } }
+    for (const tool of sources.flatMap(source => source.getAll(agent))) registered.set(tool.name, tool)
     const result = await registered.get('work_history_write')!.execute({ content: '- 一条工作历史。' }, { agent }) as { status: string; message: string; memory: { content: string } }
     expect(result).toMatchObject({ status: 'saved', message: '已保存这条工作历史。', memory: { content: '- 一条工作历史。' } })
     expect(await service.list(agent, { tag: WORK_HISTORY_TAG })).toHaveLength(1)

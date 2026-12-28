@@ -295,7 +295,7 @@ export class MemoryMaintenanceWorker {
 
   async recordWorkingDirectory(session: unknown, cwd: string | undefined): Promise<void> {
     if (this.disposed || !this.isEnabled() || cwd === undefined) return
-    if (!isMemoryReminderAgent({ session })) return
+    if (!isMemoryReminderAgent({ session, ctx: this.ctx })) return
     const context = await this.service.findContext({ session })
     if (context === undefined || this.disposed || !this.isEnabled()) return
     const name = candidateNameFromTouchedPath(context.canonicalPath, path.join(cwd, 'candidate-file'), context.canonicalPath)

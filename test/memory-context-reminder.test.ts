@@ -22,7 +22,7 @@ function stepEvents(count: number): unknown[] {
 }
 
 function mainAgent(count: number): { session: { header: object; snapshotEvents: () => unknown[] }; options: object } {
-  return { session: { header: {}, snapshotEvents: () => stepEvents(count) }, options: {} }
+  return { session: { header: { agentPreset: 'standard' }, snapshotEvents: () => stepEvents(count) }, options: {} }
 }
 
 function createHarness(periodicReminderEnabled: () => boolean = () => true) {
@@ -88,5 +88,27 @@ describe('memory runtime context reminder', () => {
     expect(isMemoryReminderAgent({ ...mainAgent(50), session: { header: { agentPreset: 'dsh-tools-advisor' }, snapshotEvents: () => stepEvents(50) } })).toBe(false)
     expect(isMemoryReminderAgent({ ...mainAgent(50), session: { header: { delegationDepth: 1 }, snapshotEvents: () => stepEvents(50) } })).toBe(false)
     expect(isMemoryReminderAgent({ ...mainAgent(50), options: { subagentDepth: 1 } })).toBe(false)
+  })
+
+  it('allows reminders only in standard and PTC presets', () => {
+    const ptc = { ...mainAgent(50), session: { header: { agentPreset: 'ptc' }, snapshotEvents: () => stepEvents(50) } }
+    expect(isMemoryReminderAgent(ptc)).toBe(true)
+    for (const agentPreset of ['chat', 'minimal', 'cordis', 'custom']) {
+      expect(isMemoryReminderAgent({ ...mainAgent(50), session: { header: { agentPreset }, snapshotEvents: () => stepEvents(50) } })).toBe(false)
+    }
+    expect(isMemoryReminderAgent({
+      ...mainAgent(50),
+      session: {
+        header: {},
+        snapshotEvents: () => [{ type: 'agent-preset/selected', data: { agentPreset: 'ptc' } }],
+      },
+    })).toBe(true)
+    expect(isMemoryReminderAgent({
+      ...mainAgent(50),
+      session: {
+        header: { agentPreset: 'ptc' },
+        snapshotEvents: () => [{ type: 'agent-preset/selected', data: { agentPreset: 'chat' } }],
+      },
+    })).toBe(false)
   })
 })

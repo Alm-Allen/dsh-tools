@@ -35,16 +35,29 @@ interface ToolLike {
 }
 
 function createContext(projectRoot: string, userQuestions?: { ask: (request: unknown) => Promise<unknown> }) {
-  const tools = new Map<string, ToolLike>()
+  type ToolSource = {
+    get(name: string, scope?: unknown): ToolLike | undefined
+    getAll(scope?: unknown): readonly ToolLike[]
+  }
+  const sources: ToolSource[] = []
   const ctx = {
     get: (name: string) => name === 'workingDirectory' ? workingDirectory(projectRoot) : name === 'userQuestions' ? userQuestions : undefined,
-    tools: { register: (tool: ToolLike) => { tools.set(tool.name, tool); return () => {} } },
+    tools: {
+      include: (source: ToolSource) => {
+        sources.push(source)
+        return () => {
+          const index = sources.indexOf(source)
+          if (index >= 0) sources.splice(index, 1)
+        }
+      },
+    },
   } as never
-  return { ctx, tools }
+  const toolFor = (agent: unknown) => sources.flatMap(source => source.getAll(agent)).find(tool => tool.name === MEMORY_REGISTER_PROJECTS_TOOL_NAME)
+  return { ctx, toolFor }
 }
 
 function agentFor(projectRoot: string, sessionId = 'session-a') {
-  return { id: sessionId, session: { id: sessionId, header: { cwd: projectRoot } } }
+  return { id: sessionId, session: { id: sessionId, header: { cwd: projectRoot, agentPreset: 'standard' } } }
 }
 
 async function setup(projectRoot: string) {
@@ -63,12 +76,12 @@ describe('memory_register_projects host registration', () => {
     const projectRoot = await tempDir('project')
     await setup(projectRoot)
     const ask = vi.fn(async () => answer(['packages/a']))
-    const { ctx, tools } = createContext(projectRoot, { ask })
+    const { ctx, toolFor } = createContext(projectRoot, { ask })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     expect(await service.findContext(agent)).toBeUndefined()
     const stop = registerMemoryProjectRegistration(ctx, service)
-    const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
+    const result = await toolFor(agent)!.execute({ projects: ['packages/a'] }, { agent })
     expect(result).toMatchObject({ status: 'registered', registeredProjects: ['packages/a'] })
     expect(await service.findContext(agent)).toBeDefined()
     stop(); service.close()
@@ -78,11 +91,11 @@ describe('memory_register_projects host registration', () => {
     const projectRoot = await tempDir('unregistered')
     await setup(projectRoot)
     for (const questions of [undefined, { ask: async () => answer([]) }]) {
-      const { ctx, tools } = createContext(projectRoot, questions)
+      const { ctx, toolFor } = createContext(projectRoot, questions)
       const service = new MemoryService(ctx)
       const stop = registerMemoryProjectRegistration(ctx, service)
-      const tool = tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!
       const agent = agentFor(projectRoot)
+      const tool = toolFor(agent)!
       await expect(tool.execute({ projects: ['../outside'] }, { agent })).rejects.toThrow()
       expect(await tool.execute({ projects: ['packages/a'] }, { agent })).toMatchObject({ status: questions ? 'rejected' : 'unavailable' })
       await expect(fs.stat(path.join(projectRoot, '.dsh'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -101,12 +114,12 @@ describe('memory_register_projects host registration', () => {
     await fs.mkdir(path.join(projectRoot, 'a'))
     await fs.mkdir(path.join(projectRoot, 'b'))
     const ask = vi.fn(async (_request: unknown) => answer(['a']))
-    const { ctx, tools } = createContext(projectRoot, { ask })
+    const { ctx, toolFor } = createContext(projectRoot, { ask })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
     const stop = registerMemoryProjectRegistration(ctx, service)
-    const tool = tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!
+    const tool = toolFor(agent)!
     expect(tool.description).toContain('registeredProjects')
     const result = await tool.execute({ projects: ['a', 'b'], askUser: true }, { agent })
     expect(result).toMatchObject({ status: 'registered', registeredProjects: ['a'] })
@@ -125,12 +138,12 @@ describe('memory_register_projects host registration', () => {
     const projectRoot = await tempDir('project')
     await setup(projectRoot)
     const ask = vi.fn(async () => answer(['packages/a', '../escape']))
-    const { ctx, tools } = createContext(projectRoot, { ask })
+    const { ctx, toolFor } = createContext(projectRoot, { ask })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
     const stop = registerMemoryProjectRegistration(ctx, service)
-    const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
+    const result = await toolFor(agent)!.execute({ projects: ['packages/a'] }, { agent })
     expect(result).toMatchObject({ status: 'rejected', registeredProjects: [] })
     expect((await service.accessibleProjects(agent)).map(item => item.project)).toEqual(['.'])
     stop(); service.close()
@@ -141,12 +154,12 @@ describe('memory_register_projects host registration', () => {
       const projectRoot = await tempDir('project')
       await setup(projectRoot)
       const ask = vi.fn(async () => { throw Object.assign(new Error(code), { code }) })
-      const { ctx, tools } = createContext(projectRoot, { ask })
+      const { ctx, toolFor } = createContext(projectRoot, { ask })
       const service = new MemoryService(ctx)
       const agent = agentFor(projectRoot)
       await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
       const stop = registerMemoryProjectRegistration(ctx, service)
-      const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
+      const result = await toolFor(agent)!.execute({ projects: ['packages/a'] }, { agent })
       expect(result).toMatchObject({ status: expected, registeredProjects: [] })
       expect((await service.accessibleProjects(agent)).map(item => item.project)).toEqual(['.'])
       stop(); service.close()
@@ -157,12 +170,12 @@ describe('memory_register_projects host registration', () => {
     const projectRoot = await tempDir('project')
     await setup(projectRoot)
     const ask = vi.fn(async () => answer([]))
-    const { ctx, tools } = createContext(projectRoot, { ask })
+    const { ctx, toolFor } = createContext(projectRoot, { ask })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
     const stop = registerMemoryProjectRegistration(ctx, service)
-    const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'], askUser: false }, { agent })
+    const result = await toolFor(agent)!.execute({ projects: ['packages/a'], askUser: false }, { agent })
     expect(result).toMatchObject({ status: 'registered', registeredProjects: ['packages/a'] })
     expect(ask).not.toHaveBeenCalled()
     stop(); service.close()
@@ -171,10 +184,11 @@ describe('memory_register_projects host registration', () => {
   it('askUser 不是布尔值时拒绝登记', async () => {
     const projectRoot = await tempDir('project')
     await setup(projectRoot)
-    const { ctx, tools } = createContext(projectRoot)
+    const { ctx, toolFor } = createContext(projectRoot)
     const service = new MemoryService(ctx)
     const stop = registerMemoryProjectRegistration(ctx, service)
-    await expect(tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'], askUser: 'yes' }, { agent: agentFor(projectRoot) })).rejects.toThrow('askUser')
+    const agent = agentFor(projectRoot)
+    await expect(toolFor(agent)!.execute({ projects: ['packages/a'], askUser: 'yes' }, { agent })).rejects.toThrow('askUser')
     stop(); service.close()
   })
 
@@ -182,7 +196,7 @@ describe('memory_register_projects host registration', () => {
     const projectRoot = await tempDir('project')
     const otherRoot = await tempDir('other-project')
     await setup(projectRoot); await setup(otherRoot)
-    const { ctx, tools } = createContext(projectRoot, { ask: vi.fn() })
+    const { ctx, toolFor } = createContext(projectRoot, { ask: vi.fn() })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
@@ -191,7 +205,7 @@ describe('memory_register_projects host registration', () => {
     const withAsk = createContext(projectRoot, { ask })
     const askService = new MemoryService(withAsk.ctx)
     const stop = registerMemoryProjectRegistration(withAsk.ctx, askService)
-    const result = await withAsk.tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
+    const result = await withAsk.toolFor(agent)!.execute({ projects: ['packages/a'] }, { agent })
     expect(result).toMatchObject({ status: 'stale', registeredProjects: [] })
     expect((await service.accessibleProjects(agentFor(projectRoot))).map(item => item.project)).toEqual(['.'])
     stop(); askService.close(); service.close()
@@ -202,12 +216,12 @@ describe('memory_register_projects host registration', () => {
     await setup(projectRoot)
     let release: ((value: unknown) => void) | undefined
     const ask = vi.fn(() => new Promise(resolve => { release = resolve }))
-    const { ctx, tools } = createContext(projectRoot, { ask })
+    const { ctx, toolFor } = createContext(projectRoot, { ask })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
     const stop = registerMemoryProjectRegistration(ctx, service)
-    const tool = tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!
+    const tool = toolFor(agent)!
     const first = tool.execute({ projects: ['packages/a'] }, { agent })
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1))
     const second = await tool.execute({ projects: ['packages/b'] }, { agent })
@@ -224,12 +238,12 @@ describe('memory_register_projects host registration', () => {
     const ask = vi.fn((request: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
       request.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { code: 'ASK_ABORTED' })), { once: true })
     }))
-    const { ctx, tools } = createContext(projectRoot, { ask })
+    const { ctx, toolFor } = createContext(projectRoot, { ask })
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
     const stop = registerMemoryProjectRegistration(ctx, service)
-    const pending = tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
+    const pending = toolFor(agent)!.execute({ projects: ['packages/a'] }, { agent })
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1))
     stop()
     const result = await pending as { status: string; message: string }
@@ -242,12 +256,12 @@ describe('memory_register_projects host registration', () => {
   it('缺少 userQuestions 时 ask 返回 unavailable 而非自动登记', async () => {
     const projectRoot = await tempDir('project')
     await setup(projectRoot)
-    const { ctx, tools } = createContext(projectRoot)
+    const { ctx, toolFor } = createContext(projectRoot)
     const service = new MemoryService(ctx)
     const agent = agentFor(projectRoot)
     await service.write(agent, { kind: 'note', title: 'root', content: 'root' })
     const stop = registerMemoryProjectRegistration(ctx, service)
-    const result = await tools.get(MEMORY_REGISTER_PROJECTS_TOOL_NAME)!.execute({ projects: ['packages/a'] }, { agent })
+    const result = await toolFor(agent)!.execute({ projects: ['packages/a'] }, { agent })
     expect(result).toMatchObject({ status: 'unavailable', registeredProjects: [] })
     expect((await service.accessibleProjects(agent)).map(item => item.project)).toEqual(['.'])
     stop(); service.close()
