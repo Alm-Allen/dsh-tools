@@ -21,7 +21,7 @@ describe('DSH desktop update notifications', () => {
     await Promise.resolve()
     expect(center.getSnapshot()).toMatchObject([{
       id: 'desktop-update:0.4.0', source: 'desktop-update', title: zh.desktopUpdateTitle,
-      message: 'DSH 新版本 0.4.0 已可用',
+      message: '0.4.0 已可用',
       action: { type: 'desktop-update', phase: 'available' }, bubble: { persistent: true, pinned: true },
     }])
     listener?.({ phase: 'downloading', version: '0.4.0', percent: 42.9 })

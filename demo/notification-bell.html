@@ -421,7 +421,7 @@
     }
     function showArrival(text) {
       clearTimeout(hideArrival)
-      document.querySelector('#arrival-summary').textContent = `新通知：${text}`
+      document.querySelector('#arrival-summary').textContent = text
       arrival.hidden = false
       arrivalHovered = false
       arrivalFocused = false
@@ -485,7 +485,7 @@
           update.textContent = '正在更新…'
           setTimeout(() => {
             card.querySelector('.title').firstChild.textContent = '需要重启 DSH'
-            card.querySelector('.message').textContent = `${name} 1.0.${patch} 已更新，重启 DSH 后生效`
+            card.querySelector('.message').textContent = `${name} 1.0.${patch} 已更新，重启后生效`
             copy.textContent = '当前配置只在启动时应用插件更改。'
             copy.hidden = false
             card.querySelector('.card-actions').hidden = true
@@ -514,7 +514,7 @@
         })
       })
       stream.scrollTop = 0
-      showArrival(batch[0].querySelector('.message').textContent)
+      showArrival(`插件更新 · ${batch[0].querySelector('.message').textContent}`)
       setPulse('var(--ring-blue)')
       setPlayback(autoplay, autoplay ? 0 : duration)
     }

@@ -301,6 +301,10 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
   const hint = sessionLink ? t('openSession') : record.action === undefined ? undefined : t('notificationBubbleHint')
   const showClose = notificationBubbleShowsClose(record)
   const clickable = !hasRichContent && record.action !== undefined
+  // 后台记忆维护的标题只是分类名，直接显示状态即可
+  const summaryText = record.source === 'memory-upgrade'
+    ? record.message
+    : t('notificationBubbleSummary', { title: record.title, message: record.message })
   useClientLayoutEffect(() => {
     const el = bubble.current
     if (!el) return
@@ -343,7 +347,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
     }
   }
   return createPortal(<div ref={bubble} role={hasRichContent ? 'dialog' : clickable ? 'button' : undefined} tabIndex={hasRichContent ? -1 : clickable ? 0 : undefined} data-notification-arrival-bubble=""
-    aria-label={hasRichContent ? record.title : [t('notificationBubbleSummary', { title: record.title, message: record.message }), hint].filter(Boolean).join(' ')}
+    aria-label={hasRichContent ? record.title : [summaryText, hint].filter(Boolean).join(' ')}
     aria-haspopup={clickable && !sessionLink ? 'menu' : undefined} onClick={clickable ? onOpen : undefined}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     onFocusCapture={() => setFocused(true)} onBlurCapture={event => {
@@ -373,7 +377,7 @@ export function ArrivalBubble({ anchor, record, onOpen, onClose, onActivityChang
         style={{ ...bubbleCloseStyle, ...(closeHovered ? bubbleCloseHoverStyle : {}) }}><IconCloseOutlineRegular size={14} /></button>}
       {!hasRichContent && <>
         <span style={{ display: 'block', overflowWrap: 'anywhere', paddingRight: 18 }}>
-          {t('notificationBubbleSummary', { title: record.title, message: record.message })}
+          {summaryText}
         </span>
         {hint !== undefined && <span style={{ color: 'var(--dsw-alias-label-tertiary)', display: 'block', paddingRight: 18 }}>
           {hint}

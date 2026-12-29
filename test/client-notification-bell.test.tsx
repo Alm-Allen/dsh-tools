@@ -102,7 +102,9 @@ describe('notification bell', () => {
     expect(newestUnannouncedNotification([record], new Set())).toEqual(record)
     expect(newestUnannouncedNotification([record], new Set([record.id]))).toBeUndefined()
     expect(newestUnannouncedNotification([{ ...record, read: true }], new Set())).toBeUndefined()
-    expect(zh.notificationBubbleSummary.replace('{title}', record.title).replace('{message}', record.message)).toContain(record.title)
+    const summary = zh.notificationBubbleSummary.replace('{title}', record.title).replace('{message}', record.message)
+    expect(summary).toBe('本轮已完成 · 会话 · 耗时 3s')
+    expect(summary).not.toContain('新通知')
     expect(zh.notificationBubbleHint).toBe('点击查看详情')
     expect(NOTIFICATION_BUBBLE_LIFETIME_MS).toBe(5500)
     expect(NOTIFICATION_BUBBLE_COOLDOWN_MS).toBe(1500)
@@ -125,9 +127,19 @@ describe('notification bell', () => {
         updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
       }))
       expect(html).toContain('正在维护记忆......')
+      expect(html).not.toContain('新通知：')
+      expect(html).not.toContain('项目记忆')
       expect(html).not.toContain('点击查看详情')
       expect(html).not.toContain('role="button"')
       expect(html).not.toContain('aria-haspopup')
+      const subproject = renderToStaticMarkup(createElement(ArrivalBubble, {
+        anchor: {} as HTMLButtonElement, record: { ...record, message: zh.memorySubprojectMaintaining }, t: translate,
+        onOpen: vi.fn(), onClose: vi.fn(), onActivityChange: vi.fn(), updatePlugin: vi.fn(),
+        openDesktopUpdate: vi.fn(), answerQuestion: vi.fn(),
+      }))
+      expect(subproject).toContain('正在关联子项目记忆......')
+      expect(subproject).not.toContain('新通知：')
+      expect(subproject).not.toContain('项目记忆 ·')
     } finally {
       vi.unstubAllGlobals()
     }
@@ -274,7 +286,7 @@ describe('notification bell', () => {
   })
 
   it('消息流 DSH 更新卡片横向排布，独立更新按钮在标题说明右侧且正文不再触发更新', () => {
-    const record = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: 'DSH 新版本 0.4.0 已可用', createdAt: 10,
+    const record = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: '0.4.0 已可用', createdAt: 10,
       action: { type: 'desktop-update' as const, phase: 'available' as const }, bubble: { persistent: true, pinned: true } }
     const html = renderToStaticMarkup(createElement(NotificationItem, {
       record, index: 0, markRead: vi.fn(), onActivate: vi.fn(), updatePlugin: vi.fn(), openDesktopUpdate: vi.fn(), t: translate,
@@ -290,7 +302,7 @@ describe('notification bell', () => {
   })
 
   it('摘要气泡的更新按钮与标题说明同一行、在正文右侧，不再独占一行', () => {
-    const record = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: 'DSH 新版本 0.4.0 已可用', createdAt: 10,
+    const record = { id: 'desktop-update:0.4.0', source: 'desktop-update', title: 'DSH 新版本', message: '0.4.0 已可用', createdAt: 10,
       action: { type: 'desktop-update' as const, phase: 'available' as const }, bubble: { persistent: true, pinned: true } }
     vi.stubGlobal('document', { body: {} })
     try {
@@ -304,7 +316,7 @@ describe('notification bell', () => {
       expect(html.slice(0, start)).toContain('DSH 新版本')
       expect(row).toContain('display:flex')
       expect(row).toContain('align-items:center')
-      expect(row).toContain('DSH 新版本 0.4.0 已可用')
+      expect(row).toContain('0.4.0 已可用')
       expect(row).toContain('>更新</button>')
     } finally {
       vi.unstubAllGlobals()
@@ -403,6 +415,8 @@ describe('notification bell', () => {
         onActivityChange: vi.fn(), updatePlugin: vi.fn(), openDesktopUpdate: vi.fn() }
       const turn = renderToStaticMarkup(createElement(ArrivalBubble, { ...props,
         record: { ...base, action: { type: 'open-session', sessionId: 'a' } } }))
+      expect(turn).toContain('已完成 · 会话 A')
+      expect(turn).not.toContain('新通知：')
       expect(turn).toContain('前往会话')
       expect(turn).not.toContain('aria-haspopup')
       const plugin = renderToStaticMarkup(createElement(ArrivalBubble, { ...props,
