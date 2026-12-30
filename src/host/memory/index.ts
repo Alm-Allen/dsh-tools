@@ -44,7 +44,7 @@ export function installMemory(ctx: Context, config: MemoryHostConfig = {}): () =
   const stopToolGuard = ctx.tools.guard((execution) => {
     if (!memoryToolNameSet.has(execution.name)) return undefined
     if (isMemoryModeAgent(execution.agent)) return undefined
-    return '项目记忆仅在标准模式和 PTC 模式下可用。'
+    return '项目记忆仅在传统模式和 PTC 模式下可用。'
   })
   const stopManagementRoute = registerMemoryManagementRoute(ctx, service)
   const stopWorkHistoryGuidance = installWorkHistoryGuidance(ctx, periodicReminderEnabled)

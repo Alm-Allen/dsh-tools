@@ -12,6 +12,7 @@ interface PresetSelectionEvent {
 }
 
 interface AgentPresetsView {
+  composedPreset?(ctx: Context): string | undefined
   presetForSession?(session: unknown): string | null | undefined
 }
 
@@ -19,6 +20,8 @@ function readProjectedPreset(ctx: Context | undefined, session: unknown): string
   if (ctx === undefined || typeof session !== 'object' || session === null) return undefined
   try {
     const presets = ctx.get('agentPresets') as AgentPresetsView | undefined
+    const composed = presets?.composedPreset?.(ctx)
+    if (typeof composed === 'string') return composed
     const preset = presets?.presetForSession?.(session)
     return typeof preset === 'string' ? preset : undefined
   } catch {

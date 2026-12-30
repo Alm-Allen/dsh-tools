@@ -35,6 +35,15 @@ describe('memory mode gate', () => {
       get: (name: string) => name === 'agentPresets' ? { presetForSession: () => 'ptc' } : undefined,
     } as never
     expect(isMemoryModeSession({ header: { agentPreset: 'chat' } }, projectedCtx)).toBe(true)
+    const composedCtx = {
+      get: (name: string) => name === 'agentPresets' ? { composedPreset: () => 'standard', presetForSession: () => 'cordis' } : undefined,
+    } as never
+    expect(readAgentPreset({ header: { agentPreset: 'cordis' } }, composedCtx)).toBe('standard')
+    expect(isMemoryModeSession({ header: { agentPreset: 'cordis' } }, composedCtx)).toBe(true)
+    const customCordisCtx = {
+      get: (name: string) => name === 'agentPresets' ? { composedPreset: () => 'cordis', presetForSession: () => 'standard' } : undefined,
+    } as never
+    expect(isMemoryModeSession({ header: { agentPreset: 'standard' } }, customCordisCtx)).toBe(false)
     const unrecordedCtx = {
       get: (name: string) => name === 'agentPresets' ? { presetForSession: () => null } : undefined,
     } as never
@@ -97,7 +106,7 @@ describe('memory mode gate', () => {
     for (const name of allNames) {
       expect(denial(name, standardAgent)).toBeUndefined()
       expect(denial(name, ptcAgent)).toBeUndefined()
-      expect(denial(name, chatAgent)).toContain('标准模式和 PTC 模式')
+      expect(denial(name, chatAgent)).toContain('传统模式和 PTC 模式')
     }
     expect(denial('read', chatAgent)).toBeUndefined()
     expect(sources.flatMap(source => source.getAll(chatAgent))).toEqual([])
