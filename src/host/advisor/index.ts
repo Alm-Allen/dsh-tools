@@ -57,13 +57,10 @@ interface AdvisorTools {
   restrict?(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
 }
 
-/** cordis `FiberState.ACTIVE`; the exported const enum cannot be read under isolatedModules. */
-const FIBER_STATE_ACTIVE = 2
-
 interface AdvisorAgent {
   id?: unknown
   options?: { readonly subagentDepth?: number }
-  ctx?: { tools?: AdvisorTools; fiber?: { readonly state?: unknown } }
+  ctx?: { tools?: AdvisorTools; fiber?: { readonly isReady?: boolean } }
   model?: { current?: () => { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | undefined }
   session?: {
     id?: unknown
@@ -577,8 +574,8 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     const identity = advisorIdentityOf(agent)
     if (!visibility.isVisible(agent) || unmasked.get(identity.id) === agent) return false
     try {
-      const state = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.state
-      return typeof state !== 'number' || state === FIBER_STATE_ACTIVE
+      const ready = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.isReady
+      return ready !== false
     } catch {
       return false
     }
@@ -723,14 +720,14 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
       return
     }
     if (masked.has(identity.id)) return
-    let fiberState: unknown
+    let fiberReady: boolean | undefined
     try {
-      // A disposed scope throws on service access, so its fiber state is read first.
-      fiberState = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.state
+      // A disposed scope throws on service access, so its fiber readiness is read first.
+      fiberReady = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.isReady
     } catch {
       return
     }
-    if (typeof fiberState === 'number' && fiberState !== FIBER_STATE_ACTIVE) {
+    if (fiberReady === false) {
       // A disposed scope cannot run a model step, so it needs no mask.
       return
     }

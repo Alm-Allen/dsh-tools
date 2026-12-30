@@ -70,7 +70,7 @@ function createHarness(initialAgents: ReturnType<typeof createFakeAgent>[] = [])
   let registerError: Error | undefined
   let jobScope: ((scope: { jobs: unknown }) => () => void) | undefined
   let unload: (() => void) | undefined
-  const controller = { runtime: { name: 'tool-jobs' }, state: 0, ctx: {} }
+  const controller = { runtime: { name: 'tool-jobs' }, isReady: false, ctx: {} }
   let currentTool: ((scope?: object) => typeof registered[number]) | undefined
   const ctx = {
     registry: { values: () => [{ ...controller.runtime, fibers: [controller] }] },
@@ -122,7 +122,7 @@ function createHarness(initialAgents: ReturnType<typeof createFakeAgent>[] = [])
     mountJobs(jobs: unknown) { unload = jobScope?.({ jobs }) },
     unmountJobs() { unload?.(); unload = undefined },
     controller(active: boolean) {
-      controller.state = active ? 2 : 0
+      controller.isReady = active
       emit('internal/status', controller)
     },
     listenerCount: (event: string) => listeners.get(event)?.size ?? 0,

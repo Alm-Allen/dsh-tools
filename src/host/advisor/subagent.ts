@@ -54,6 +54,7 @@ export function advisorSubagentPresetDefinition() {
   return {
     id: ADVISOR_SUBAGENT_PRESET,
     order: 50,
+    availability: 'hidden',
     plugins: [
       // complete 会丢弃原生 PTC 注册表生成的 SDK 和调用说明
       { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: `${ADVISOR_SYSTEM_PROMPT}\n\n${ADVISOR_PTC_GUIDANCE}` } },

@@ -35,9 +35,6 @@ export interface GitBashTakeoverOptions {
   platform?: NodeJS.Platform
 }
 
-// isolatedModules 无法引用 Cordis 的常量枚举 FiberState.ACTIVE
-const FIBER_STATE_ACTIVE = 2
-
 type RestrictionKind = 'none' | 'full' | 'restricted'
 
 interface AgentRouting {
@@ -131,7 +128,7 @@ export function installGitBashTakeover(
     for (const runtime of ctx.registry.values()) {
       if (runtime.name !== 'tool-jobs') continue
       for (const fiber of runtime.fibers) {
-        if (fiber.state !== FIBER_STATE_ACTIVE) continue
+        if (!fiber.isReady) continue
         const scope = scopeOf(fiber.ctx)
         if (scope === undefined || chain.includes(scope)) return jobs
       }

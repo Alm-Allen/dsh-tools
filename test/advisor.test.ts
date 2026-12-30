@@ -24,7 +24,7 @@ describe('advisor access', () => {
     const makeAgent = (id: string, header: object) => {
       const release = vi.fn()
       const restrict = vi.fn(() => release)
-      return { id, session: { id, header }, ctx: { tools: { restrict } }, release }
+      return { id, session: { id, header }, ctx: { tools: { restrict }, fiber: { isReady: true } }, release }
     }
     const main = makeAgent('main', { parentSession: 'previous', origin: 'rewind' })
     const child = makeAgent('child', { parentSession: 'main', origin: 'subagent' })
@@ -58,6 +58,9 @@ describe('advisor access', () => {
     await created!({ agent: main })
     await created!({ agent: child })
     expect(isToolVisible(tool!, main)).toBe(true)
+    main.ctx.fiber.isReady = false
+    expect(isToolVisible(tool!, main)).toBe(false)
+    main.ctx.fiber.isReady = true
     expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME, agent: main } as never)).toBeUndefined()
     expect(guard!({ name: CONSULT_ADVISOR_TOOL_NAME } as never)).toBeTruthy()
     expect(isToolVisible(tool!, child)).toBe(false)

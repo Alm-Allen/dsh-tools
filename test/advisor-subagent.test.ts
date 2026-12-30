@@ -114,6 +114,7 @@ describe('advisor subagent preset', () => {
       plugins: Array<{ id: string; name: string; group?: boolean; isolate?: Record<string, boolean>; config?: unknown }>
     }
     expect(definition.id).toBe('dsh-tools-advisor')
+    expect(definition).toMatchObject({ availability: 'hidden' })
     const byId = new Map(definition.plugins.map((plugin) => [plugin.id, plugin]))
     expect(byId.get('tool-fs-search')?.config).toMatchObject({ sampleOverCapGlobResults: false })
     expect(byId.get('tool-fs')?.config).toMatchObject({ applyPatch: true, write: false, edit: false })
@@ -264,6 +265,7 @@ describe('advisor subagent execution', () => {
     expect(prompt).toContain('QUOTED_MAIN_AGENT_CONVERSATION_TRANSCRIPT')
     expect(prompt).not.toContain('"role":"assistant"')
     expect(host.presetRegistrations).toHaveLength(1)
+    expect(host.presetRegistrations[0]).toMatchObject({ availability: 'hidden' })
     expect(host.presetActive()).toBe(false)
   })
 

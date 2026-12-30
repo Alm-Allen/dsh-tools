@@ -8,7 +8,7 @@ function autoEnabled(config: unknown): boolean {
 
 async function syncEngine(fiber: Fiber): Promise<void> {
   await fiber.await()
-  if (fiber.uid === null || !fiber.committed || fiber.inertia) return
+  if (fiber.isDisposed || !fiber.committed || fiber.inertia) return
 
   // 原生引擎只在构造时按 auto 注册监听器，重启时重新求值，不修改预设的原始配置
   const next = fiber.resolveConfig(fiber.rawConfig)
@@ -28,7 +28,7 @@ export function installAutoCompaction(ctx: Context, enabled: () => boolean): () 
       if (runtime.name !== ENGINE) continue
       for (const fiber of runtime.fibers) {
         updates.push(syncEngine(fiber).catch(error => {
-          ctx.logger.warn('自动压缩设置未能应用到实例 %s：%s', fiber.uid, String(error))
+          ctx.logger.warn('自动压缩设置未能应用到实例 %s：%s', fiber.id, String(error))
         }))
       }
     }
