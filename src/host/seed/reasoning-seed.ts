@@ -167,6 +167,16 @@ export interface SeedMessage {
   readonly source?: unknown
 }
 
+// 宿主派生历史时复用冻结的消息对象，只标记实际插入示范的请求末尾，不保存会话或转录
+const seededPrefixes = new WeakMap<SeedMessage, { provider: string; model: string }>()
+
+export function replayReasoningSeed<M extends SeedMessage>(messages: readonly M[], provider: string, model: string): readonly M[] {
+  const last = messages.at(-1)
+  const route = last && seededPrefixes.get(last)
+  if (route?.provider !== provider || route.model !== model) return messages
+  return insertReasoningSeed(messages, provider, model)
+}
+
 /**
  * 为指定线路与模型构造示范消息。
  * @param provider - 线路 id。
@@ -490,15 +500,19 @@ export function installReasoningSeed(
   }
 
   const listener: ReasoningSeedStreamListener = async function* seedByStream(request, next) {
+    const last = request.messages?.at(-1)
+    if (last && request.purpose === undefined && seededPrefixes.has(last) && !request.messages?.some(isSeed)) seededPrefixes.delete(last)
     if (!(await enabled(request.sessionId))
       || !shouldSeedRequest(request, allowProvider)
       || !(await allowModel(request.model))) return yield* next()
     const messages = request.messages
-    if (messages === undefined || messages.length === 0) return yield* next()
-    const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string)
+    if (!last || !messages) return yield* next()
+    const route = { provider: request.provider as string, model: request.model as string }
+    const seeded = insertReasoningSeed(messages, route.provider, route.model)
     // Already seeded, or a leading shape this module leaves alone.
     if (seeded === messages) return yield* next()
     if (!Object.isFrozen(request)) {
+      seededPrefixes.set(last, route)
       request.messages = seeded
       return yield* next()
     }
@@ -507,6 +521,7 @@ export function installReasoningSeed(
     // messages make insertReasoningSeed a no-op on the second pass.
     const service = llm()
     if (service === undefined || typeof service.stream !== 'function') return yield* next()
+    seededPrefixes.set(last, route)
     yield* service.stream({ ...request, messages: seeded })
   }
 

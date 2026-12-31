@@ -9,6 +9,7 @@ import { AdvisorSubagentExecutor, advisorSubagentAllowedToolNames, advisorSubage
 import { advisorSettlementChildIdOf, advisorSubagentToolRestriction, installAdvisorAssemblyToolFilter, withoutAdvisorSettlementMessages } from '../src/host/advisor/index.ts'
 import { AdvisorInjectionStore } from '../src/host/advisor/context-injection-store.ts'
 import { projectAdvisorTranscript } from '../src/host/advisor/transcript.ts'
+import { installReasoningSeed, type ReasoningSeedStreamListener } from '../src/host/seed/reasoning-seed.ts'
 
 const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
@@ -377,6 +378,191 @@ describe('advisor subagent execution', () => {
     expect(JSON.stringify(messages)).toBe(before)
   })
 
+  it('回放保留主请求前缀，末轮未配对的调用和已有结果只作为引用', async () => {
+    const { service, host, fake, agent, messages } = await makeService('pending-tools')
+    messages.push(human('字'.repeat(71_000)))
+    const prefix = [...messages]
+    messages.push(createAssistantMessage({
+      source: { provider: 'demo', model: 'main' },
+      content: [
+        { type: 'reasoning', text: 'PRIVATE-TAIL' },
+        { type: 'text', text: 'Check the test failure' },
+        { type: 'tool-call', id: 'done' as never, name: 'read', arguments: '{}' },
+        { type: 'tool-call', id: 'pending' as never, name: 'run_code', arguments: '{}' },
+      ],
+    }), createToolResultMessage({ callId: 'done' as never, content: [{ type: 'text', text: 'test output' }], isError: false }))
+    const before = JSON.stringify(messages)
+    const result = await service.startConsultation({ question: 'Review' }, agent, new AbortController().signal)
+    expect(result.status).toBe('started')
+    expect(fake.stream).toHaveBeenCalledOnce()
+    const request = fake.stream.mock.calls[0]![0]
+    expect(request.sessionId).toBeUndefined()
+    expect(request.system).toBeUndefined()
+    expect(request.messages).toHaveLength(prefix.length + 1)
+    prefix.forEach((message, index) => expect(request.messages[index]).toBe(message))
+    const tail = request.messages.at(-1)!
+    expect(tail.role).toBe('user')
+    const text = JSON.stringify(tail.content)
+    expect(text).toContain('Check the test failure')
+    expect(text).toContain('[tool call run_code]')
+    expect(text).toContain('test output')
+    expect(text).not.toContain('PRIVATE-TAIL')
+    expect(JSON.stringify(messages)).toBe(before)
+    expect(host.starts).toHaveLength(1)
+    await vi.waitFor(async () => expect((await service.selections.state('session-a')).activeConsultation).toBeNull())
+  })
+
+  it('回放沿用主请求实际插入的精简思考示范，分段摘要不带示范', async () => {
+    const { service, fake, agent, messages } = await makeService('seeded-replay')
+    messages.push(human('字'.repeat(71_000)))
+    const tools = [{ name: 'read', description: 'Read files', parameters: {} }]
+    const session = { ...agent.session, requestHeader: () => ({ ...agent.session.requestHeader(), tools }) }
+    const mainRequest = Object.freeze({ provider: 'demo', model: 'main', tools, messages: [...messages], sessionId: 'session-a' })
+    let seed!: ReasoningSeedStreamListener
+    const stream = vi.fn(async function* (_request: unknown) { yield { type: 'finish' } })
+    const dispose = installReasoningSeed({
+      on: (_event, listener) => { seed = listener; return () => undefined },
+      get: () => ({ stream }),
+    }, { enabled: () => true })
+    for await (const _chunk of seed(mainRequest, async function* () { throw new Error('Expected seeded request') })) { /* consume */ }
+    dispose()
+    const seeded = stream.mock.calls[0]![0] as GenerateOptions
+    expect(seeded.messages.length).toBeGreaterThan(messages.length)
+    messages.push(createAssistantMessage({
+      source: { provider: 'demo', model: 'main' },
+      content: [{ type: 'tool-call', id: 'pending' as never, name: 'run_code', arguments: '{}' }],
+    }))
+    fake.stream.mockImplementationOnce(async function* () { yield { type: 'finish', reason: { kind: 'max-tokens' } } })
+    const result = await service.consult({ question: 'Review' }, { ...agent, session }, new AbortController().signal)
+    expect(result.status).toBe('ok')
+    expect(fake.stream.mock.calls[0]![0].messages.slice(0, -1)).toEqual(seeded.messages)
+    expect(fake.stream.mock.calls[1]![0].messages).toHaveLength(1)
+    expect(JSON.stringify(messages)).not.toContain('Practice round')
+  })
+
+  it('分段仍被判超窗时只缩小未完成的部分，不重发已成功的段落', async () => {
+    const { service, fake, agent, host, messages } = await makeService('resize-part')
+    fake.llm.resolveModelInfo.mockImplementation(async (_provider, model) => ({
+      context: { contextWindow: model === 'main' ? 50_000 : 200_000 }, defaultMaxTokens: 4096, inputModalities: ['text'],
+    }))
+    const large = '💡'.repeat(40_000)
+    messages.splice(0, messages.length, human(large))
+    fake.stream.mockImplementationOnce(async function* () {
+      yield { type: 'text-delta', index: 0, text: 'first segment' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }).mockImplementationOnce(async function* () {
+      yield { type: 'text-delta', index: 0, text: 'partial' }
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'over' } } }
+    })
+    const result = await service.consult({ question: 'Review' }, agent, new AbortController().signal)
+    expect(result.status).toBe('ok')
+    const parts = fake.stream.mock.calls.map(([request]) => {
+      const block = request.messages[0]!.content[0]!
+      if (block.type !== 'text') throw new Error('Expected text')
+      expect(block.text.isWellFormed()).toBe(true)
+      return block.text
+    })
+    expect(parts.length).toBeGreaterThan(3)
+    expect(parts.slice(2).join('')).toBe(parts[1])
+    expect(parts[0] + parts[1]!).toContain(large)
+    const sent = JSON.stringify(host.starts[0]!['prompt'])
+    expect(sent.match(/first segment/g)).toHaveLength(1)
+    expect(sent).not.toContain('partial')
+  })
+
+  it.each([['AUTH', 1], ['RATE_LIMIT', 1], ['CONTEXT_WINDOW_EXCEEDED', 4]] as const)('摘要持续失败时限制请求次数并保留未投递内容（%s）', async (code, attempts) => {
+    const { service, host, fake, agent, messages } = await makeService(`limit-${code}`)
+    messages.push(human('字'.repeat(71_000)))
+    const stream = fake.stream.getMockImplementation()!
+    fake.stream.mockImplementation(async function* () {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code, message: 'sensitive provider details' } } }
+    })
+    const signal = new AbortController().signal
+    const result = await service.startConsultation({ question: 'Review' }, agent, signal)
+    expect(result.status).toBe('unavailable')
+    expect(result.detail).not.toContain('sensitive provider details')
+    expect(fake.stream).toHaveBeenCalledTimes(attempts)
+    expect(host.starts).toHaveLength(0)
+    fake.stream.mockImplementation(stream)
+    await service.consult({ question: 'Retry' }, agent, signal)
+    expect(fake.stream.mock.calls.at(-1)![0].messages.slice(0, -1)).toEqual(messages)
+    expect(host.starts).toHaveLength(1)
+  })
+
+  it('取消异步咨询时不启动分段摘要或顾问', async () => {
+    const { service, host, fake, agent, messages } = await makeService('abort-start')
+    const controller = new AbortController()
+    messages.push(human('字'.repeat(71_000)))
+    fake.stream.mockImplementationOnce(async function* () {
+      controller.abort()
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    const result = await service.startConsultation({ question: 'Cancel' }, agent, controller.signal)
+    expect(result.status).toBe('cancelled')
+    expect(fake.stream).toHaveBeenCalledOnce()
+    expect(host.starts).toHaveLength(0)
+  })
+
+  it('工具声明挤占窗口时跳过回放，不向分段摘要发送工具', async () => {
+    const { service, fake, agent, messages } = await makeService('tool-budget')
+    messages.push(human('字'.repeat(71_000)))
+    const tools = [{ name: 'read', description: '字'.repeat(125_000), parameters: {} }]
+    const session = { ...agent.session, requestHeader: () => ({ ...agent.session.requestHeader(), tools }) }
+    const result = await service.consult({ question: 'Review' }, { ...agent, session }, new AbortController().signal)
+    expect(result.status).toBe('ok')
+    expect(fake.stream).toHaveBeenCalledOnce()
+    const request = fake.stream.mock.calls[0]![0]
+    expect(request.tools?.length).toBe(0)
+    expect(request.messages).toHaveLength(1)
+    expect(request.system).toContain('Summarize quoted')
+  })
+
+  it.each(['error', 'throw', 'max-tokens', 'tool-calls', 'empty', 'oversized'] as const)('回放失败（%s）后仅用未发送的可见增量生成摘要', async failure => {
+    const { service, host, fake, agent, messages } = await makeService(`fallback-${failure}`)
+    const signal = new AbortController().signal
+    await service.consult({ question: 'Start' }, agent, signal)
+    const big = '新增信息'.repeat(18_000)
+    messages.push(human('Keep this instruction'), createAssistantMessage({
+      content: [{ type: 'reasoning', text: 'PRIVATE' }, { type: 'text', text: big }],
+      source: { provider: 'demo', model: 'main' },
+    }))
+    fake.stream.mockImplementationOnce(async function* () {
+      if (failure === 'throw') throw new Error('sensitive provider details')
+      if (failure === 'oversized') yield { type: 'text-delta', index: 0, text: big }
+      if (failure === 'error') {
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'sensitive provider details' } } }
+        return
+      }
+      if (failure === 'max-tokens' || failure === 'tool-calls') {
+        yield { type: 'text-delta', index: 0, text: 'incomplete' }
+        yield { type: 'finish', reason: { kind: failure } }
+        return
+      }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    const result = await service.startConsultation({ question: 'Check', evidence: 'Decisive evidence' }, agent, signal)
+    expect(result.status).toBe('started')
+    expect(fake.stream).toHaveBeenCalledTimes(2)
+    const [replay, fallback] = fake.stream.mock.calls.map(([request]) => request)
+    expect(replay!.messages.slice(0, -1)).toEqual(messages)
+    expect(fallback).toMatchObject({ model: 'main', purpose: 'advisor-summary', tools: [] })
+    expect(fallback!.sessionId).toBeUndefined()
+    expect(fallback!.toolHistory).toBeUndefined()
+    const material = JSON.stringify(fallback!.messages)
+    expect(material).toContain(big)
+    expect(material).not.toMatch(/PRIVATE|file body|Decisive evidence|Keep this instruction/)
+    expect(host.sent).toHaveLength(1)
+    const delivery = JSON.stringify(host.sent[0]!.content)
+    expect(delivery).toContain('Verified summary.')
+    expect(delivery).toContain('Keep this instruction')
+    expect(delivery).toContain('Decisive evidence')
+    expect(delivery).not.toMatch(/sensitive provider details|incomplete|新增信息/)
+    await vi.waitFor(async () => expect((await service.selections.state('session-a')).activeConsultation).toBeNull())
+    await service.consult({ question: 'Again' }, agent, signal)
+    expect(fake.stream).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(host.sent[1]!.content)).not.toContain('Verified summary.')
+  })
+
   it('reuses the main checkpoint, summarizes only pending quotes and accepts a late tool result once', async () => {
     const { service, host, fake, agent, messages } = await makeService('compacted')
     const signal = new AbortController().signal
@@ -391,11 +577,11 @@ describe('advisor subagent execution', () => {
     await service.consult({ question: 'Inspect this', evidence: 'Decisive evidence' }, agent, signal)
     expect(fake.stream).toHaveBeenCalledTimes(1)
     const material = JSON.stringify(fake.stream.mock.calls[0]![0].messages)
-    expect(fake.stream.mock.calls[0]![0].messages.slice(0, messages.length)).toEqual(messages)
+    expect(fake.stream.mock.calls[0]![0].messages.slice(0, -1)).toEqual(messages.slice(0, -1))
     expect(material).toContain('Retained tail')
     expect(material).toContain(big)
     expect(material).toContain('Native checkpoint')
-    expect(material).toContain('PRIVATE')
+    expect(material).not.toContain('PRIVATE')
     expect(material).not.toContain('Decisive evidence')
     const first = JSON.stringify(host.starts[0]!['prompt'])
     expect(first).toContain('Native checkpoint')
@@ -492,11 +678,14 @@ describe('advisor subagent execution', () => {
     const signal = new AbortController().signal
     await service.consult({ question: 'Start' }, agent, signal)
     messages.push(human('字'.repeat(71_000)))
-    fake.stream.mockImplementationOnce(async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })
+    const failReplay = async function* (): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+    fake.stream.mockImplementationOnce(failReplay).mockImplementationOnce(failReplay)
+      .mockImplementationOnce(failReplay)
       .mockImplementationOnce(async function* () {
         yield { type: 'text-delta', index: 0, text: 'incomplete' }
         yield { type: 'finish', reason: { kind: 'max-tokens' } }
       })
+      .mockImplementationOnce(failReplay)
       .mockImplementationOnce(() => { throw new Error('sensitive provider details') })
     for (let i = 0; i < 3; i++) {
       const result = await service.consult({ question: 'Retry' }, agent, signal)
@@ -510,8 +699,11 @@ describe('advisor subagent execution', () => {
     host.runtime.sendMessage = send
     await service.consult({ question: 'Retry' }, agent, signal)
     expect(host.sent).toHaveLength(1)
-    expect(fake.stream).toHaveBeenCalledTimes(5)
-    for (const [request] of fake.stream.mock.calls) expect(request.messages.slice(0, messages.length)).toEqual(messages)
+    expect(fake.stream).toHaveBeenCalledTimes(8)
+    for (const [request] of fake.stream.mock.calls) {
+      if (request.system === undefined) expect(request.messages.slice(0, -1)).toEqual(messages)
+      else expect(JSON.stringify(request.messages)).toContain('字'.repeat(71_000))
+    }
   })
 
   it('cancels the summary together with the consultation and retries from the same material', async () => {

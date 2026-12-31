@@ -11,7 +11,7 @@ declare module '@deepseek-ai/dsh-llm/types' {
   }
 }
 
-export type AdvisorModelInfo = Pick<LlmResolvedModelInfo, 'inputModalities' | 'context' | 'defaultMaxTokens'>
+export type AdvisorModelInfo = Pick<LlmResolvedModelInfo, 'inputModalities' | 'context' | 'defaultMaxTokens' | 'toolUpdate'>
 
 export interface AdvisorLlm {
   stream(options: GenerateOptions<'advisor' | 'advisor-summary'>): AsyncIterable<StreamChunk>

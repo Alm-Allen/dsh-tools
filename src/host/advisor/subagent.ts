@@ -389,6 +389,7 @@ export class AdvisorSubagentExecutor {
       }
       return await this.startFresh(runtime, parent, parentSessionId, input, signal)
     } catch (error) {
+      if (signal.aborted || isAbort(error)) return { kind: 'unavailable', result: { status: 'cancelled', advice: '', advisor: input.route, detail: '顾问咨询已取消。' } }
       return { kind: 'unavailable', result: unavailable(input.route, error instanceof Error ? error.message : String(error)) }
     }
   }
