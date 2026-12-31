@@ -105,6 +105,8 @@ describe('notification bell', () => {
     const summary = zh.notificationBubbleSummary.replace('{title}', record.title).replace('{message}', record.message)
     expect(summary).toBe('本轮已完成 · 会话 · 耗时 3s')
     expect(summary).not.toContain('新通知')
+    expect(zh.notificationAnnouncement.replace('{title}', record.title).replace('{count}', '1')).toBe('本轮已完成（共 1 条）')
+    expect(zh.notificationAnnouncement).not.toContain('新通知')
     expect(zh.notificationBubbleHint).toBe('点击查看详情')
     expect(NOTIFICATION_BUBBLE_LIFETIME_MS).toBe(5500)
     expect(NOTIFICATION_BUBBLE_COOLDOWN_MS).toBe(1500)
