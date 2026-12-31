@@ -72,6 +72,14 @@ export function memoryMaintenanceErrorCode(error: unknown): string {
   return 'maintenance_error'
 }
 
+function isWithinWorkingDirectorySubdirectory(cwd: string, touchedPath: string): boolean {
+  const resolvedCwd = path.resolve(cwd)
+  const resolvedTarget = path.isAbsolute(touchedPath) ? path.resolve(touchedPath) : path.resolve(resolvedCwd, touchedPath)
+  const relative = path.relative(resolvedCwd, resolvedTarget)
+  if (relative === '' || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return false
+  return relative.split(path.sep).filter(segment => segment !== '').length >= 2
+}
+
 export class MemoryMaintenanceWorker {
   private storeValue: MemoryMaintenanceStore | undefined
   private readonly owner = 'memory-maintenance:' + process.pid + ':' + randomUUID()
@@ -287,6 +295,7 @@ export class MemoryMaintenanceWorker {
     const context = await this.service.findContext(agent)
     if (context === undefined || this.disposed || !this.isEnabled()) return
     const cwd = this.workingDirectoryOf(agent) ?? context.canonicalPath
+    if (!isWithinWorkingDirectorySubdirectory(cwd, filePath)) return
     const name = candidateNameFromTouchedPath(context.canonicalPath, filePath, cwd)
     if (name === undefined) return
     const kind = toolName === 'read' ? 'file_read' : toolName === 'write' ? 'file_write' : 'file_edit'
@@ -298,6 +307,9 @@ export class MemoryMaintenanceWorker {
     if (!isMemoryReminderAgent({ session, ctx: this.ctx })) return
     const context = await this.service.findContext({ session })
     if (context === undefined || this.disposed || !this.isEnabled()) return
+    const relative = path.relative(path.resolve(context.canonicalPath), path.resolve(cwd))
+    if (relative === '' || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)
+      || relative.split(path.sep).filter(segment => segment !== '').length !== 1) return
     const name = candidateNameFromTouchedPath(context.canonicalPath, path.join(cwd, 'candidate-file'), context.canonicalPath)
     if (name === undefined) return
     await this.recordCandidateSignal(context, name, 'workdir', cwd)

@@ -531,10 +531,28 @@ describe('MemoryMaintenanceWorker file touch signals', () => {
     h.worker.dispose()
   })
 
+  it('only records file touches within a subdirectory of the current working directory', async () => {
+    const h = await setup()
+    const cwd = path.join(h.root, 'docs')
+    h.agent.session.header.cwd = cwd
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(h.root, 'notes', 'file.txt'))
+    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })).toHaveLength(0)
+    await h.worker.recordFileTouch(h.agent, 'write', path.join(cwd, 'src', 'README.md'))
+    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })).toHaveLength(1)
+    h.worker.dispose()
+  })
+
   it('records a workspace directory move into a direct subdirectory as a strong signal', async () => {
     const h = await setup()
     await h.worker.recordWorkingDirectory(h.agent.session, path.join(h.root, 'docs'))
     expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })).toHaveLength(1)
+    h.worker.dispose()
+  })
+
+  it('does not record a workspace directory move below the first-level subdirectory', async () => {
+    const h = await setup()
+    await h.worker.recordWorkingDirectory(h.agent.session, path.join(h.root, 'docs', 'src'))
+    expect(h.store.list({ kind: MEMORY_MAINTENANCE_DISCOVERY_KIND })).toHaveLength(0)
     h.worker.dispose()
   })
 })
