@@ -9,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { AdvisorMenuSwitch } from './advisor/AdvisorMenuSwitch.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './advisor/locales.ts'
 import { SeedMenuSwitch, type SeedMenuInjected } from './seed/SeedMenuSwitch.tsx'
@@ -17,16 +18,13 @@ import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
 import { UsageStatsSettings, type UsageModelCatalogGroup } from './usage-stats/UsageStatsSettings.tsx'
 import { UsageStatsIcon } from './usage-stats/UsageStatsIcon.tsx'
 import { dictionaries as usageStatsDicts, NS_USAGE_STATS, type UsageStatsLocaleKey } from './usage-stats/locales.ts'
-import { McpManagementSettings, type McpManagementRemote } from './mcp-management/McpManagementSettings.tsx'
-import { createMcpManagementRemote } from './mcp-management/remote.ts'
-import { McpManagementIcon } from './mcp-management/McpManagementIcon.tsx'
-import { dictionaries as mcpManagementDicts, NS_MCP_MANAGEMENT, type McpLocaleKey } from './mcp-management/locales.ts'
 import { refreshSeedDisabledModels } from './seed/model-filter-store.ts'
 import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/locales.ts'
 import { NotificationBell } from './notifications/NotificationBell.tsx'
 import { createNotificationCenter, type NotificationRecord } from './notifications/center.ts'
 import { dictionaries as notificationDicts, NS_NOTIFICATIONS, type NotificationLocaleKey } from './notifications/locales.ts'
 import { dictionaries as archivedSessionsDicts, NS_ARCHIVED_SESSIONS, type ArchivedSessionsLocaleKey } from './archived-sessions/locales.ts'
+import { ArchivedSessionsHeaderAction, type ArchivedSessionsHeaderActionProps } from './archived-sessions/ArchivedSessionsHeaderAction.tsx'
 import { getDesktopUpdateBridge, installDesktopUpdateNotifications } from './notifications/desktop-updates.ts'
 import { hideOfficialDesktopUpdateButton } from './notifications/hide-desktop-update-button.ts'
 import { dismissPendingQuestion, replyToPendingQuestion, type PendingQuestionSource, type QuestionReplyDraft } from './notifications/question-replies.ts'
@@ -51,7 +49,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'dsh-tools-archived-sessions': ArchivedSessionsLocaleKey
     'dsh-tools-memory': MemoryLocaleKey
     'dsh-tools-usage-stats': UsageStatsLocaleKey
-    'dsh-tools-mcp-management': McpLocaleKey
   }
 
   interface SlotMap {
@@ -75,18 +72,11 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_ARCHIVED_SESSIONS, archivedSessionsDicts), 'dsh-tools: archived sessions dictionaries')
   ctx.effect(() => ctx.locale.register(NS_MEMORY, memoryDicts), 'dsh-tools: memory dictionaries')
   ctx.effect(() => ctx.locale.register(NS_USAGE_STATS, usageStatsDicts), 'dsh-tools: usage stats dictionaries')
-  ctx.effect(() => ctx.locale.register(NS_MCP_MANAGEMENT, mcpManagementDicts), 'dsh-tools: mcp management dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
   ctx.effect(() => installPluginDetailLayout(), 'dsh-tools: plugin detail layout')
   ctx.effect(() => hideOfficialDesktopUpdateButton(), 'dsh-tools: hide official desktop update button')
   void refreshSeedDisabledModels()
   const getRemote = () => (ctx.get('remote') as { pluginManager?: PluginManagerRemote } | undefined)?.pluginManager
-  const getMcpManagementRemote = (): McpManagementRemote => {
-    return createMcpManagementRemote(
-      ctx.get('remote') as { readonly $stream?: McpManagementRemote['$stream'] } | undefined,
-      name => (ctx as unknown as { get(name: string): unknown }).get(name),
-    )
-  }
   const pluginUpdates = createPluginUpdateMonitor({ getRemote })
   const notificationCenter = createNotificationCenter({
     storage: typeof window === 'undefined' ? undefined : window.localStorage,
@@ -108,7 +98,7 @@ export function apply(ctx: ClientContext): void {
   const openSession = (id: string) => {
     const workspace = ctx.get('uiWorkspace')
     if (!workspace) return false
-    workspace.openSession(id)
+    workspace.openSession(id as SessionId)
     return true
   }
   ctx.inject(['sessions', 'uiSession'], scope => installSessionNotifications({
@@ -168,12 +158,28 @@ export function apply(ctx: ClientContext): void {
     } catch { return () => {} }
   })
 
+  ctx.inject(['uiWorkspace', 'workspaces', 'remoteAccess', 'sessions'], scope => {
+    const searchSessions: ArchivedSessionsHeaderActionProps['searchSessions'] = (request, signal) => scope.sessions.searchStream(request, signal)
+    scope.slots.inject('sidebar.workspaces.header.action', () => scope.slots.register({
+      name: 'sidebar.workspaces.header.action', id: 'dsh-tools-archived-sessions', order: 100,
+      locale: NS_ARCHIVED_SESSIONS,
+      inject: () => ({
+        searchSessions,
+        getWorkspace: () => scope.workspaces.list.getSnapshot(),
+        canUnarchive: (sessionId: SessionId) => scope.remoteAccess.source('session', sessionId, 'workspace/unarchiveSession').getSnapshot(),
+        canDelete: (sessionId: SessionId) => scope.remoteAccess.source('session', sessionId, 'workspace/deleteSession').getSnapshot(),
+        unarchiveSession: (sessionId: SessionId) => scope.uiWorkspace.unarchiveSession(sessionId),
+        deleteSession: (sessionId: SessionId) => scope.uiWorkspace.deleteSession(sessionId),
+      }),
+    }, ArchivedSessionsHeaderAction))
+  })
+
   ctx.slots.inject('plugins.bundle.config', () => {
     try {
       return ctx.slots.register({
         name: 'plugins.bundle.config', key: PACKAGE_ID, locale: NS_SEED,
         inject: () => ({
-          configForm, archivedT: ctx.locale.bind(NS_ARCHIVED_SESSIONS), memoryT: ctx.locale.bind(NS_MEMORY),
+          configForm, memoryT: ctx.locale.bind(NS_MEMORY),
           memoryPickDirectory: () => {
             const workspace = ctx.get('uiWorkspace') as { pickDirectory?: () => Promise<string | null> } | undefined
             try { return workspace?.pickDirectory?.() ?? Promise.resolve(null) } catch { return Promise.resolve(null) }
@@ -200,22 +206,6 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.section.icon', () => {
     try {
       return ctx.slots.register({ name: 'settings.section.icon', id: 'dsh-tools-usage-stats' }, UsageStatsIcon)
-    } catch { return () => {} }
-  })
-
-  ctx.slots.inject('settings.section', () => {
-    try {
-      return ctx.slots.register({
-        name: 'settings.section', id: 'dsh-tools-mcp-management', order: 61,
-        label: () => ctx.locale.bind(NS_MCP_MANAGEMENT)('nav'), locale: NS_MCP_MANAGEMENT,
-        inject: () => ({ remote: getMcpManagementRemote() }),
-      }, McpManagementSettings)
-    } catch { return () => {} }
-  })
-
-  ctx.slots.inject('settings.section.icon', () => {
-    try {
-      return ctx.slots.register({ name: 'settings.section.icon', id: 'dsh-tools-mcp-management' }, McpManagementIcon)
     } catch { return () => {} }
   })
 

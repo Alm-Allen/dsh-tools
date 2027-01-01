@@ -1,130 +1,135 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ArchivedSessionsChangedError, loadArchivedSessions, requestArchivedSessionsMutation } from '../src/client/archived-sessions/api.ts'
-import { EMPTY_ARCHIVED_SESSIONS_QUERY, type ArchivedSessionsPageDto } from '../src/shared/archived-sessions.ts'
+import { describe, expect, it, vi } from 'vitest'
+import type { SessionSearchItem, SessionSearchStreamRequest } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-client-connection/client'
+import { filterArchivedGroups, searchArchivePage } from '../src/client/archived-sessions/search.ts'
 import {
-  ARCHIVED_SESSIONS_SEARCH_DEBOUNCE_MS,
-  buildArchivedSessionsUrl,
-  groupArchivedSessionsByWorkspace,
-  removeArchivedSessionsFromPage,
-  scheduleArchivedSessionsSearch,
-} from '../src/client/archived-sessions/query.ts'
+  deleteArchivedSessions, groupArchivedSessions, restoreArchivedSessions, sameArchivedSessionList,
+} from '../src/client/archived-sessions/model.ts'
 
-describe('archived sessions client query', () => {
-  it('encodes only active conditions and always includes paging and sort', () => {
-    const url = new URL(buildArchivedSessionsUrl({
-      ...EMPTY_ARCHIVED_SESSIONS_QUERY,
-      keyword: '季度 报告', workspaceId: 'w1', page: 3, pageSize: 50, sort: 'name-asc',
-    }), 'http://dsh.local')
-    expect(url.pathname).toBe('/api/dsh-tools/archived-sessions')
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      keyword: '季度 报告', workspaceId: 'w1', page: '3', pageSize: '50', sort: 'name-asc',
-    })
-    expect(buildArchivedSessionsUrl(EMPTY_ARCHIVED_SESSIONS_QUERY)).toBe('/api/dsh-tools/archived-sessions?page=1&pageSize=20&sort=updated-desc')
-  })
-
-})
-
-describe('归档管理页分组', () => {
-  it('按工作区聚合当前页，并保留原顺序', () => {
-    const row = (sessionId: string, workspaceId: string | null, workspaceTitle: string | null) => ({ sessionId, name: sessionId, workspaceId, workspaceTitle, cwd: null, createdAt: null, updatedAt: null, available: true })
-    const groups = groupArchivedSessionsByWorkspace([row('a', 'w1', 'One'), row('b', null, null), row('c', 'w1', 'One')])
-    expect(groups.map(group => [group.key, group.title, group.items.map(item => item.sessionId)])).toEqual([
-      ['w1', 'One', ['a', 'c']], ['__none__', null, ['b']],
-    ])
-  })
-})
-
-describe('归档会话预览', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
-
-  it('刷新时先展示预览，再等待同一份索引，不重复发起刷新', async () => {
-    const preview = { loadingTitles: true, items: [{ name: null }] }
-    const complete = { items: [{ name: 'Project' }] }
-    const request = vi.fn()
-      .mockResolvedValueOnce(Response.json({ ok: true, value: preview }))
-      .mockResolvedValueOnce(Response.json({ ok: true, value: complete }))
-    vi.stubGlobal('fetch', request)
-    const onPreview = vi.fn()
-    const { signal } = new AbortController()
-    const page = await loadArchivedSessions(EMPTY_ARCHIVED_SESSIONS_QUERY, signal, { refresh: true, onPreview })
-    expect(onPreview).toHaveBeenCalledWith(preview)
-    expect(onPreview.mock.invocationCallOrder[0]).toBeLessThan(request.mock.invocationCallOrder[1])
-    expect(page).toEqual(complete)
-    expect(request).toHaveBeenCalledTimes(2)
-    const first = new URL(request.mock.calls[0][0], 'http://dsh.local')
-    expect(first.searchParams.get('preview')).toBe('1')
-    expect(first.searchParams.get('refresh')).toBe('1')
-    expect(request.mock.calls[1][0]).toBe(buildArchivedSessionsUrl(EMPTY_ARCHIVED_SESSIONS_QUERY))
-    expect(request.mock.calls[1][1].signal).toBe(signal)
-  })
-
-  it('标题齐全时仅发起一次请求', async () => {
-    const request = vi.fn().mockResolvedValue(Response.json({ ok: true, value: { total: 0 } }))
-    vi.stubGlobal('fetch', request)
-    const onPreview = vi.fn()
-    await loadArchivedSessions(EMPTY_ARCHIVED_SESSIONS_QUERY, undefined, { onPreview })
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(onPreview).not.toHaveBeenCalled()
-  })
-
-  it('切换查询后忽略迟到的预览，不再请求旧结果', async () => {
-    const controller = new AbortController()
-    const request = vi.fn().mockResolvedValue(Response.json({ ok: true, value: { loadingTitles: true } }))
-    vi.stubGlobal('fetch', request)
-    const onPreview = vi.fn()
-    const page = loadArchivedSessions(EMPTY_ARCHIVED_SESSIONS_QUERY, controller.signal, { onPreview })
-    controller.abort()
-    await expect(page).rejects.toMatchObject({ name: 'AbortError' })
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(onPreview).not.toHaveBeenCalled()
-  })
-})
-
-describe('全部删除确认', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
-
-  it('按已确认的总数和版本发起一次请求，名单变化时不自动重试', async () => {
-    const request = vi.fn().mockResolvedValue(Response.json({ ok: false }, { status: 409 }))
-    vi.stubGlobal('fetch', request)
-    const target = { action: 'deleteAll' as const, totalArchived: 600, archiveVersion: 'confirmed' }
-    await expect(requestArchivedSessionsMutation(target)).rejects.toBeInstanceOf(ArchivedSessionsChangedError)
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(request.mock.calls[0][1]).toMatchObject({ method: 'POST', credentials: 'same-origin', body: JSON.stringify(target) })
-  })
-})
-
-describe('archived sessions page snapshot', () => {
-  it('removes a successfully deleted row immediately and adjusts paging totals', () => {
-    const item = (sessionId: string) => ({
-      sessionId, name: sessionId, workspaceId: null, workspaceTitle: null, cwd: null,
-      createdAt: null, updatedAt: null, available: true,
-    })
-    const page: ArchivedSessionsPageDto = {
-      items: [item('a'), item('b')], total: 2, totalArchived: 5, archiveVersion: 'v1', page: 1, pageSize: 20, pageCount: 1, workspaces: [],
+describe('archived session grouping', () => {
+  it('groups archived sessions by workspace catalog order and keeps unassigned sessions last', () => {
+    const workspaces = [
+      { workspaceId: 'w1', title: 'Work', sessionIds: ['a', 'b'] },
+      { workspaceId: 'w2', title: 'Other', sessionIds: ['c'] },
+    ]
+    const sessionsById = {
+      a: { id: 'a', displayTitle: 'Alpha', updatedAt: 10 },
+      b: { id: 'b', displayTitle: 'Beta', updatedAt: 20 },
+      c: { id: 'c', title: 'Gamma', updatedAt: 30 },
+      d: { id: 'd', displayTitle: 'Delta', updatedAt: 40 },
     }
-    const next = removeArchivedSessionsFromPage(page, new Set(['a']))
-    expect(next.items.map(row => row.sessionId)).toEqual(['b'])
-    expect(next.total).toBe(1)
-    expect(next.totalArchived).toBe(4)
-    expect(removeArchivedSessionsFromPage(page, new Set(['missing']))).toBe(page)
+    const groups = groupArchivedSessions(['b', 'c', 'a', 'd'], workspaces, sessionsById)
+    expect(groups.map(group => [group.key, group.title, group.rows.map(row => row.sessionId)])).toEqual([
+      ['w1', 'Work', ['b', 'a']], ['w2', 'Other', ['c']], ['__none__', null, ['d']],
+    ])
+    expect(groups[0]?.rows.map(row => [row.name, row.updatedAt])).toEqual([['Beta', 20], ['Alpha', 10]])
+    expect(groups[1]?.rows[0]?.name).toBe('Gamma')
+  })
+
+  it('uses the session id as the name when no display summary exists', () => {
+    const groups = groupArchivedSessions(['missing'], [], {})
+    expect(groups).toEqual([{ key: '__none__', title: null, rows: [{ sessionId: 'missing', name: 'missing', workspaceId: null, workspaceTitle: null, updatedAt: null }] }])
   })
 })
 
-describe('archived sessions search debounce', () => {
-  beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers() })
+describe('archived session search', () => {
+  const hit = (id: string, field: SessionSearchItem['field']): SessionSearchItem => ({
+    sessionId: id as SessionId, field, snippet: 'Matched content', highlights: [{ start: 0, end: 7 }],
+  })
 
-  it('runs a search only after the whole debounce interval and lets a newer input cancel it', () => {
-    const onSearch = vi.fn()
-    const cancel = scheduleArchivedSessionsSearch('first', onSearch)
-    vi.advanceTimersByTime(ARCHIVED_SESSIONS_SEARCH_DEBOUNCE_MS - 1)
-    expect(onSearch).not.toHaveBeenCalled()
-    cancel()
-    vi.advanceTimersByTime(1)
-    expect(onSearch).not.toHaveBeenCalled()
+  it('uses native archived-only content matches and continues without repeating earlier hits', async () => {
+    const signal = new AbortController().signal
+    const search = vi.fn(async function* (request: SessionSearchStreamRequest) {
+      const next = request.continuation === true
+      yield { type: 'matches' as const, items: [next ? hit('b', 'response') : hit('a', 'thinking')] }
+      yield { type: 'done' as const, available: true, complete: true, hasMore: !next }
+    })
+    const batch = vi.fn()
+    const first = await searchArchivePage(search, 'Matched', new Map(), signal, batch)
+    expect(search).toHaveBeenCalledWith({ query: 'Matched', archived: 'only' }, signal)
+    expect(first.more).toBe(true)
+    expect(batch).toHaveBeenCalledWith(first.hits)
+    const second = await searchArchivePage(search, 'Matched', first.hits, signal, batch)
+    expect(search).toHaveBeenLastCalledWith({ query: 'Matched', archived: 'only', seen: ['a'], expanded: true, continuation: true }, signal)
+    expect([...second.hits.values()].map(item => item.field)).toEqual(['thinking', 'response'])
+    expect(second.more).toBe(false)
+  })
 
-    scheduleArchivedSessionsSearch('second', onSearch)
-    vi.advanceTimersByTime(ARCHIVED_SESSIONS_SEARCH_DEBOUNCE_MS)
-    expect(onSearch).toHaveBeenCalledTimes(1)
+  it('only offers rows in the current archive, combining project, title and content matches', () => {
+    const groups = groupArchivedSessions(['a', 'b', 'c', 'd'], [
+      { workspaceId: 'w', title: 'Work', sessionIds: ['a'] },
+    ], { b: { id: 'b', displayTitle: 'Network' } })
+    const hits = new Map([['c', hit('c', 'prompt')], ['gone', hit('gone', 'response')]])
+    const visible = filterArchivedGroups(groups, ' WORK ', hits, 'Unassigned')
+    expect(visible.map(group => group.rows.map(row => row.sessionId))).toEqual([['a'], ['b', 'c']])
+    expect(filterArchivedGroups(groups, '  ', hits, 'Unassigned')).toBe(groups)
+  })
+
+  it('distinguishes a missing index from incomplete coverage and stops obsolete searches', async () => {
+    const controller = new AbortController()
+    const search = (available: boolean) => async function* () {
+      yield { type: 'done' as const, available, complete: !available, hasMore: false }
+    }
+    const run = (available: boolean) => searchArchivePage(search(available), 'word', new Map(), controller.signal, vi.fn())
+    expect((await run(false)).status).toBe('unavailable')
+    expect((await run(true)).status).toBe('incomplete')
+    controller.abort()
+    await expect(run(true)).rejects.toMatchObject({ name: 'AbortError' })
+  })
+})
+
+describe('archived session bulk mutations', () => {
+  it('compares the complete archived list in Host order', () => {
+    expect(sameArchivedSessionList(['a', 'b'], ['a', 'b'])).toBe(true)
+    expect(sameArchivedSessionList(['a', 'b'], ['b', 'a'])).toBe(false)
+    expect(sameArchivedSessionList(['a'], ['a', 'b'])).toBe(false)
+  })
+
+  it('restores each permitted session and reports partial failures', async () => {
+    const unarchiveSession = vi.fn(async (id: string) => { if (id === 'c') throw new Error('gone') })
+    const outcome = await restoreArchivedSessions(['a', 'b', 'c'], {
+      canUnarchive: id => id !== 'b',
+      unarchiveSession,
+    })
+    expect(outcome.succeeded).toBe(1)
+    expect(outcome.failed).toBe(2)
+    expect(outcome.attempts).toEqual([
+      { sessionId: 'a', ok: true },
+      { sessionId: 'b', ok: false, permissionDenied: true },
+      { sessionId: 'c', ok: false, error: 'gone' },
+    ])
+    expect(unarchiveSession.mock.calls.map(call => call[0])).toEqual(['a', 'c'])
+  })
+
+  it('checks each target again and does not count an unconfirmed deletion', async () => {
+    const archived = new Set(['first', 'restored', 'missing'])
+    const deleteSession = vi.fn(async (id: string) => {
+      archived.delete('restored')
+      return id === 'missing' ? [] : [id]
+    })
+    const outcome = await deleteArchivedSessions([...archived], { canDelete: id => archived.has(id), deleteSession })
+    expect(deleteSession.mock.calls.map(call => call[0])).toEqual(['first', 'missing'])
+    expect(outcome.succeeded).toBe(1)
+    expect(outcome.failed).toBe(2)
+  })
+
+  it('deletes each allowed session and treats a returned descendant as already removed', async () => {
+    const deleteSession = vi.fn(async (id: string) => {
+      if (id === 'broken') throw new Error('busy')
+      return id === 'root' ? ['root', 'child'] : [id]
+    })
+    const outcome = await deleteArchivedSessions(['root', 'child', 'broken', 'denied'], {
+      canDelete: id => id !== 'denied',
+      deleteSession,
+    })
+    expect(outcome.succeeded).toBe(2)
+    expect(outcome.failed).toBe(2)
+    expect(outcome.attempts).toEqual([
+      { sessionId: 'root', ok: true },
+      { sessionId: 'child', ok: true },
+      { sessionId: 'broken', ok: false, error: 'busy' },
+      { sessionId: 'denied', ok: false, permissionDenied: true },
+    ])
+    expect(deleteSession.mock.calls.map(call => call[0])).toEqual(['root', 'broken'])
   })
 })

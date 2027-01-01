@@ -40,6 +40,24 @@ export class AdvisorInjectionStore {
     return found === undefined ? undefined : { childId: found.childId, messageIds: found.fullText ? [...found.messageIds] : [], toolCallIds: found.fullText ? [...found.toolCallIds] : [] }
   }
 
+  /** Remove saved delivery checkpoints for deleted Sessions. */
+  async forget(sessionIds: readonly string[]): Promise<void> {
+    if (sessionIds.length === 0) return
+    const operation = this.pending.then(async () => {
+      await this.store.hydrate()
+      const sessions = { ...this.store.get().sessions }
+      let changed = false
+      for (const sessionId of sessionIds) {
+        if (sessions[sessionId] === undefined) continue
+        delete sessions[sessionId]
+        changed = true
+      }
+      if (changed) await this.store.update({ sessions })
+    })
+    this.pending = operation.then(() => undefined, () => undefined)
+    await operation
+  }
+
   record(sessionId: string, checkpoint: AdvisorInjectionCheckpoint): Promise<void> {
     const operation = this.pending.then(async () => {
       await this.store.hydrate()

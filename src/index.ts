@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-workspace'
 import z from '@deepseek-ai/schemastery'
 import { installAdvisor } from './host/advisor/index.ts'
 import { installAutoCompaction } from './host/auto-compaction.ts'
@@ -7,7 +8,6 @@ import type { OptimizerModel } from './shared/prompt-optimizer.ts'
 import { installReasoningSeed, resolveReasoningSeedEnabled } from './host/seed/reasoning-seed.ts'
 import { ReasoningSeedSessionStore } from './host/seed/session-store.ts'
 import { registerReasoningSeedModelRoutes, registerReasoningSeedRoutes } from './host/seed/routes.ts'
-import { registerArchivedSessionsRoutes } from './host/archived-sessions.ts'
 import { installGitBashTakeover } from './host/git-bash-takeover.ts'
 import { installMemory } from './host/memory/index.ts'
 import { installUsageStats } from './host/usage-stats/index.ts'
@@ -125,6 +125,7 @@ export const inject = ['webServer', 'llm', 'tools', 'systemPrompt', 'sessions', 
 export function apply(ctx: Context, config: Config): void {
   const seedSessions = new ReasoningSeedSessionStore()
   void seedSessions.hydrate().catch(() => undefined)
+  ctx.on('workspace/session-deleted', ({ sessionIds }) => seedSessions.forget(sessionIds))
   const seedDefault = (): boolean => resolveReasoningSeedEnabled(config)
 
   ctx.effect(() => installAutoCompaction(ctx, () => config.autoCompaction?.get() ?? false), 'dsh-tools: auto compaction')
@@ -141,7 +142,6 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => installAdvisor(ctx, config), 'dsh-tools: advisor')
   ctx.effect(() => installMemory(ctx, config), 'dsh-tools: project memory')
   ctx.effect(() => registerPromptOptimizer(ctx, () => config.promptOptimizer?.get()), 'dsh-tools: prompt optimizer')
-  ctx.effect(() => registerArchivedSessionsRoutes(ctx), 'dsh-tools: archived sessions routes')
   ctx.inject(['subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], (scope) => {
     scope.effect(() => installGitBashTakeover(scope, config), 'dsh-tools: git bash takeover')
   })

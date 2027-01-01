@@ -17,7 +17,7 @@ import { USAGE_STATS_CSS } from './styles.ts'
 export interface UsageModelCatalogGroup {
   readonly id: string
   readonly name: string
-  readonly models: readonly { readonly id: string; readonly name?: string }[]
+  readonly models: readonly { readonly id: string; readonly name: string }[]
 }
 
 export interface UsageModelCatalogState {

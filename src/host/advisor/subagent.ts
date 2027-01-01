@@ -199,6 +199,11 @@ interface WaitingEnd { promise: Promise<RecordLike>; cancel: () => void }
 export class AdvisorSubagentExecutor {
   private readonly injections = new Map<string, AdvisorInjectionCheckpoint>()
 
+  /** Drop cached transcript-delivery bookkeeping for a deleted Session. */
+  forgetSession(sessionId: string): void {
+    this.injections.delete(sessionId)
+  }
+
   constructor(private readonly ctx: Context, private readonly injectionStore?: AdvisorInjectionStore) {}
 
   /** The last successfully accepted per-parent-session transcript checkpoint, if any. */

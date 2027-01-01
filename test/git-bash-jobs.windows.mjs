@@ -77,24 +77,27 @@ test('Git Bash on Windows with the native job registry and PTC bindings', { time
   const ptc = new PtcToolRegistry(ctx, { name: 'run_code' })
   ctx.tools.setRoot(ptc)
   await ctx.plugin(LocalSubprocessRuntime)
-  const jobs = await ctx.plugin(LocalJobRegistry, { pumpPollMs: 10 })
-  const controls = await owner.ctx.plugin(controller, { completionDelivery: 'quiet', inlineOutputBytes: 0 })
+  const jobs = ctx.plugin(LocalJobRegistry, { pumpPollMs: 10 })
+  await jobs
+  const controls = owner.ctx.plugin(controller, { completionDelivery: 'quiet', inlineOutputBytes: 0 })
+  await controls
   const tool = name => ptc.bindings(agent).find(binding => binding.name === name)
   const install = async () => {
     const ready = Promise.withResolvers()
     const unsubscribe = ctx.on('tools/change', () => {
       if (tool('bash')) ready.resolve()
     })
-    const takeover = await ctx.inject(['tools', 'subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], scope => {
+    const takeover = ctx.inject(['tools', 'subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], scope => {
       return installGitBashTakeover(scope)
     })
+    await takeover
     t.after(() => takeover.dispose())
     await ready.promise
     unsubscribe()
     await setImmediate()
-    return takeover
+    return { takeover }
   }
-  const takeover = await install()
+  const { takeover } = await install()
   const bash = () => tool('bash')
   assert.ok(bash()?.parameters.properties.run_in_background)
   const other = { id: 'without-controller', session: { header: {} }, status: 'idle' }
@@ -221,10 +224,10 @@ test('Git Bash on Windows with the native job registry and PTC bindings', { time
   assert.equal(notices.length, 1)
 
   const archived = await run('sleep 30', background)
-  ctx.emit('workspace/session-stop', { sessionId: agent.id })
+  await ctx.parallel('workspace/session-stop', { sessionIds: [agent.id] })
   const archivedOutput = await output(archived.jobId, true)
   assert.equal(archivedOutput.job.status, 'killed')
-  assert.match(archivedOutput.job.detail, /session archived/)
+  assert.equal(archivedOutput.job.detail, 'session stopped')
 
   await controls.dispose()
   assert.equal(bash().parameters.properties.run_in_background, undefined)
@@ -241,12 +244,13 @@ test('Git Bash on Windows with the native job registry and PTC bindings', { time
     bashPath: join(process.cwd(), 'missing-git-directory', 'bash.exe'), command: 'exit 1', workdir: process.cwd(),
     timeoutMs: 5000, signal: new AbortController().signal, dshEnv: ctx.shellEnv.collect(),
   }), /Git Bash launcher: .*ENOENT/)
-  const reloaded = await owner.ctx.plugin(controller, { completionDelivery: 'quiet' })
+  const reloaded = owner.ctx.plugin(controller, { completionDelivery: 'quiet' })
+  await reloaded
   assert.ok(bash().parameters.properties.run_in_background)
   const retained = await run('printf retained; sleep 0.5', background)
   await takeover.dispose()
   assert.equal(bash(), undefined)
-  const replacement = await install()
+  const { takeover: replacement } = await install()
   assert.equal(ptc.bindings(agent).filter(binding => binding.name === 'bash').length, 1)
   assert.equal((await output(retained.jobId, true)).text, 'retained')
   const disposing = waitForText('teardown-ready')
@@ -260,7 +264,7 @@ test('Git Bash on Windows with the native job registry and PTC bindings', { time
   assert.ok(events.some(e => e.data.jobId === teardown.jobId && e.data.cause === 'teardown'))
   assert.equal(bash().parameters.properties.run_in_background, undefined)
   await ctx.plugin(LocalJobRegistry)
-  await reloaded.await()
+  await reloaded
   assert.ok(bash().parameters.properties.run_in_background)
   const ownerReady = waitForText('owner-ready')
   const ownerCall = run('echo owner-ready; sleep 30')
@@ -305,9 +309,10 @@ test('advisor PTC bindings track Git Bash without exposing other tools or backgr
   assert.deepEqual(bindings(), advisorSubagentAllowedToolNames().toSorted())
   const ready = Promise.withResolvers()
   const off = ctx.on('tools/change', () => { if (bindings().includes('bash')) ready.resolve() })
-  const takeover = await ctx.inject(['tools', 'subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], scope => {
+  const takeover = ctx.inject(['tools', 'subprocess', 'sandboxPolicy', 'shellEnv', 'workingDirectory'], scope => {
     return installGitBashTakeover(scope)
   })
+  await takeover
   await ready.promise
   off()
   assert.deepEqual(bindings(), advisorSubagentAllowedToolNames('win32', true).toSorted())

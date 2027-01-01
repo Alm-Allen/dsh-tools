@@ -166,6 +166,25 @@ export class AdvisorSelectionStore {
     return this.state(sessionId)
   }
 
+  /** Remove saved switches and consultation history for deleted Sessions. */
+  async forget(sessionIds: readonly string[]): Promise<void> {
+    if (sessionIds.length === 0) return
+    for (const sessionId of sessionIds) this.active.delete(sessionId)
+    const operation = this.pendingConsultations.then(async () => {
+      await this.store.hydrate()
+      const sessions = { ...this.store.get().sessions }
+      let changed = false
+      for (const sessionId of sessionIds) {
+        if (sessions[sessionId] === undefined) continue
+        delete sessions[sessionId]
+        changed = true
+      }
+      if (changed) await this.commit(sessions)
+    })
+    this.pendingConsultations = operation.then(() => undefined, () => undefined)
+    await operation
+  }
+
   private async commit(sessions: Record<string, SessionDocument>): Promise<void> {
     const retained = Object.entries(sessions).sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, 512)
     await this.store.update({ sessions: Object.fromEntries(retained) })

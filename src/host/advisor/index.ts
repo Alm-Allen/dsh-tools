@@ -5,6 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool, RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock, GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-workspace'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../same-origin.ts'
 import {
@@ -242,6 +243,13 @@ export function createAdvisorVisibility(
       selections.clear()
       revisions.clear()
     },
+    forget(sessionIds: readonly string[]): void {
+      for (const sessionId of sessionIds) {
+        enabled.delete(sessionId)
+        selections.delete(sessionId)
+        revisions.delete(sessionId)
+      }
+    },
   }
 }
 
@@ -305,6 +313,12 @@ export class AdvisorService {
   private readonly languageOf: () => ProgressUpdateLanguage
   private readonly subagent: AdvisorSubagentExecutor | undefined
   private readonly startingSessions = new Set<string>()
+
+  /** Drop process-local bookkeeping after the Host confirms the Session was deleted. */
+  forgetSession(sessionId: string): void {
+    this.startingSessions.delete(sessionId)
+    this.consultationQueues.delete(sessionId)
+  }
 
   constructor(
     selections: AdvisorSelectionStore,
@@ -563,7 +577,8 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     timeoutMs: value(config.advisorTimeoutMs, 540000), maxRetries: value(config.advisorMaxRetries, 1),
   }), statePath, () => firstAvailableAdvisorRoute(ctx.llm))
   const contextInjections = new AdvisorInjectionStore(`${store.filePath}.advisor-context.json`)
-  const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config), new AdvisorSubagentExecutor(ctx, contextInjections))
+  const subagentExecutor = new AdvisorSubagentExecutor(ctx, contextInjections)
+  const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config), subagentExecutor)
   const visibility = createAdvisorVisibility(store, () => advisorSelectionFromConfig(config))
   const unmasked = new Map<string, AdvisorAgent>()
   // Tool registries already apply scoped restrictions before they expose a definition,
@@ -803,6 +818,20 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     releaseAgent(payload.agent)
     releaseAdvisorRestriction(payload.agent)
   })
+  const disposeSessionDeleted = ctx.on('workspace/session-deleted', async ({ sessionIds }) => {
+    for (const sessionId of sessionIds) {
+      service.forgetSession(sessionId)
+      subagentExecutor.forgetSession(sessionId)
+      const maskedEntry = masked.get(sessionId)
+      if (maskedEntry !== undefined) releaseAgent(maskedEntry.agent)
+      const restricted = advisorRestrictions.get(sessionId)
+      if (restricted !== undefined) releaseAdvisorRestriction(restricted.agent)
+      unmasked.delete(sessionId)
+      generations.delete(sessionId)
+    }
+    visibility.forget(sessionIds)
+    await Promise.all([store.forget(sessionIds), contextInjections.forget(sessionIds)])
+  })
   for (const agent of agentRegistry()?.list?.() ?? []) observeAgent(agent)
 
   const disposeRoute = ctx.webServer.register({
@@ -815,6 +844,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     disposeRoute()
     disposeCreated()
     disposeDisposed()
+    disposeSessionDeleted()
     disposeAdvisorSdkFilter()
     disposeAdvisorAssemblyFilter()
     for (const active of masked.values()) active.release()

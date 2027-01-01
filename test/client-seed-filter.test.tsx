@@ -189,18 +189,18 @@ describe('seed model filter page', () => {
     const t = (key: string) => key
     const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', t, memoryT: t }))
     const tabs = vi.mocked(SegmentedTabs).mock.calls.at(-1)![0].items
-    expect(tabs.map(tab => tab.value)).toEqual(['features', 'notifications', 'archived', 'memory'])
+    expect(tabs.map(tab => tab.value)).toEqual(['features', 'notifications', 'memory'])
     const panels = page.split('role="tabpanel"').slice(1)
-    expect(panels).toHaveLength(4)
+    expect(panels).toHaveLength(3)
     expect(panels[0]).toContain('readmeHideLabel')
     expect(panels[0]).not.toContain('memoryModelLabel')
-    expect(panels[3]).not.toContain('readmeHideLabel')
-    expect(panels[3]).toContain('memoryModelLabel')
-    expect(panels[3]!.match(/groupMemorySettings/g)).toHaveLength(1)
-    expect(panels[3]!.indexOf('memoryModelLabel')).toBeLessThan(panels[3]!.indexOf('researchOnStartLabel'))
-    expect(panels[3]!.indexOf('researchOnStartLabel')).toBeLessThan(panels[3]!.indexOf('maintenanceEnabledLabel'))
-    expect(panels[3]!.indexOf('maintenanceEnabledLabel')).toBeLessThan(panels[3]!.indexOf('runtimeContextLabel'))
-    expect(panels[3]!.indexOf('runtimeContextLabel')).toBeLessThan(panels[3]!.indexOf('data-memory-manager'))
+    expect(panels[2]).not.toContain('readmeHideLabel')
+    expect(panels[2]).toContain('memoryModelLabel')
+    expect(panels[2]!.match(/groupMemorySettings/g)).toHaveLength(1)
+    expect(panels[2]!.indexOf('memoryModelLabel')).toBeLessThan(panels[2]!.indexOf('researchOnStartLabel'))
+    expect(panels[2]!.indexOf('researchOnStartLabel')).toBeLessThan(panels[2]!.indexOf('maintenanceEnabledLabel'))
+    expect(panels[2]!.indexOf('maintenanceEnabledLabel')).toBeLessThan(panels[2]!.indexOf('runtimeContextLabel'))
+    expect(panels[2]!.indexOf('runtimeContextLabel')).toBeLessThan(panels[2]!.indexOf('data-memory-manager'))
   })
 
   it('renders the filter page loading state and stays out of summary views', () => {

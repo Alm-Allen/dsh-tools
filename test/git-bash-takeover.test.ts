@@ -1,3 +1,4 @@
+import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import type { SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { advisorSubagentToolRestriction } from '../src/host/advisor/index.ts'
@@ -73,7 +74,7 @@ function createHarness(initialAgents: ReturnType<typeof createFakeAgent>[] = [])
   const controller = { runtime: { name: 'tool-jobs' }, isReady: false, ctx: {} }
   let currentTool: ((scope?: object) => typeof registered[number]) | undefined
   const ctx = {
-    registry: { values: () => [{ ...controller.runtime, fibers: [controller] }] },
+    [Context.components]: { values: () => [{ ...controller.runtime, fibers: [controller] }] },
     inject(names: string[], mount: typeof jobScope) {
       expect(names).toEqual(['jobs'])
       jobScope = mount

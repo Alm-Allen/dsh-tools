@@ -1,4 +1,4 @@
-import type { Context, Fiber } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 
 const ENGINE = 'BasicCompactionEngine'
 
@@ -7,7 +7,7 @@ function autoEnabled(config: unknown): boolean {
 }
 
 async function syncEngine(fiber: Fiber): Promise<void> {
-  await fiber.await()
+  await fiber.settle()
   if (fiber.isDisposed || !fiber.committed || fiber.inertia) return
 
   // 原生引擎只在构造时按 auto 注册监听器，重启时重新求值，不修改预设的原始配置
@@ -24,7 +24,7 @@ export function installAutoCompaction(ctx: Context, enabled: () => boolean): () 
   // 已打开的会话可能仍绑定旧版预设，必须覆盖所有在用的引擎实例
   const refresh = async () => {
     const updates: Promise<void>[] = []
-    for (const runtime of ctx.registry.values()) {
+    for (const runtime of ctx[Context.components].values()) {
       if (runtime.name !== ENGINE) continue
       for (const fiber of runtime.fibers) {
         updates.push(syncEngine(fiber).catch(error => {

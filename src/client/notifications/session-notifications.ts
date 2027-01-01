@@ -50,6 +50,7 @@ export interface SessionNotificationSources {
   pending: Source<ReadonlyMap<string, Interaction>>
   remote: {
     $on(event: 'api-session/status', listener: (id: string, running: boolean) => void): () => void
+    $on(event: 'api-session/removed', listener: (id: string) => void): () => void
     $on(event: 'api-session/error', listener: (id: string) => void): () => void
   }
   center: NotificationCenter
@@ -195,6 +196,12 @@ export function installSessionNotifications({ sessions, pending, remote, center,
     stops.push(remote.$on('api-session/error', id => {
       const run = running.get(id)
       if (run) run.failed = true
+    }))
+    stops.push(remote.$on('api-session/removed', id => {
+      clearTimeout(running.get(id)?.timer)
+      running.delete(id)
+      waiting.delete(id)
+      center.dismissSessions([id])
     }))
   } catch { /* 仅使用已成功订阅的事件 */ }
   window.addEventListener('blur', scanPending)

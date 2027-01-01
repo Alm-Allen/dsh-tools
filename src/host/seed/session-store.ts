@@ -136,6 +136,20 @@ export class ReasoningSeedSessionStore {
     return { enabled: this.enabled(id, defaultEnabled), defaultEnabled }
   }
 
+  /** Remove choices for sessions the Host has confirmed deleted. */
+  async forget(sessionIds: readonly string[]): Promise<void> {
+    if (sessionIds.length === 0) return
+    await this.hydrate()
+    const idSet = new Set(sessionIds.filter(isReasoningSeedSessionId).map(id => id.trim()))
+    const operation = this.writing.then(async () => {
+      let changed = false
+      for (const id of idSet) if (this.overrides.delete(id)) changed = true
+      if (changed) await this.write()
+    })
+    this.writing = operation.then(() => undefined, () => undefined)
+    await operation
+  }
+
   // 只保存用户手动停用的模型，内置排除规则不写入偏好
   async disabledModels(): Promise<string[]> {
     await this.hydrate()

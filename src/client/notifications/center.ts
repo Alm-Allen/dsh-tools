@@ -100,6 +100,7 @@ export interface NotificationCenter {
   archiveBubbles(id?: string): void
   markRead(...ids: string[]): void
   dismiss(id: string): void
+  dismissSessions(sessionIds: readonly string[]): void
   replace(notification: NotificationInput): void
   clearAll(): void
 }
@@ -246,6 +247,16 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
       const previous = records[index]
       next[index] = { ...notification, createdAt: previous.createdAt, ...(previous.read && { read: true }) }
       update(next)
+    },
+    dismissSessions: sessionIds => {
+      if (sessionIds.length === 0) return
+      const removed = new Set(sessionIds)
+      const belongs = (record: NotificationRecord): boolean =>
+        (record.action?.type === 'open-session' && removed.has(record.action.sessionId))
+        || (record.bubble?.question !== undefined && removed.has(record.bubble.question.sessionId))
+      const nextRecords = records.filter(record => !belongs(record))
+      const nextBubbles = bubbles.filter(record => !belongs(record))
+      update(nextRecords.length === records.length ? records : nextRecords, nextBubbles.length === bubbles.length ? bubbles : nextBubbles)
     },
     clearAll: () => {
       const next = records.filter(isPinnedNotificationRecord)

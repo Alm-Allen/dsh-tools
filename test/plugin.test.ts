@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
+import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { apply, Config } from '../src/index.ts'
 import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
 import { OPTIMIZER_PATH } from '../src/shared/prompt-optimizer.ts'
 import { REASONING_SEED_MODELS_PATH } from '../src/shared/seed-contracts.ts'
 import { USAGE_STATS_PATH } from '../src/shared/usage-stats.ts'
-import { ARCHIVED_SESSIONS_PATH } from '../src/shared/archived-sessions.ts'
 import { MEMORY_MANAGEMENT_PATH } from '../src/shared/memory-contracts.ts'
 import { MEMORY_TRANSFER_PATH } from '../src/shared/memory-transfer.ts'
 import { MEMORY_MAINTENANCE_PATH } from '../src/shared/memory-maintenance.ts'
@@ -21,7 +21,7 @@ describe('dsh-tools host entry', () => {
     const guards: Array<(execution: { name: string; agent?: unknown }) => unknown> = []
     const injected: string[][] = []
     const context = {
-      registry: new Map(),
+      [Context.components]: new Map(),
       effect: (run: () => unknown) => { run(); return () => undefined },
       on: (event: string, listener: unknown, options?: unknown) => { listeners.push({ event, listener, options }); return () => undefined },
       inject: (names: string[]) => { injected.push(names); return () => undefined },
@@ -39,6 +39,7 @@ describe('dsh-tools host entry', () => {
     expect(listeners.some((entry) => entry.event === 'llm/stream')).toBe(true)
     expect(listeners.some((entry) => entry.event === 'agent/pre-step')).toBe(true)
     expect(listeners.some((entry) => entry.event === 'session/event')).toBe(true)
+    expect(listeners.some(entry => entry.event === 'workspace/session-deleted')).toBe(true)
     expect(routes.map((route) => route.path)).toEqual([
       USAGE_STATS_PATH,
       `${ROUTE_PREFIX}/reasoning-seed`,
@@ -49,7 +50,6 @@ describe('dsh-tools host entry', () => {
       MEMORY_TRANSFER_PATH,
       MEMORY_MAINTENANCE_PATH,
       OPTIMIZER_PATH,
-      ARCHIVED_SESSIONS_PATH,
     ])
     expect(tools.map((tool) => tool.name)).toContain(CONSULT_ADVISOR_TOOL_NAME)
     const standard = { session: { header: { agentPreset: 'standard' } } }

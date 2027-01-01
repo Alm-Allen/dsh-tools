@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobRegistry } from '@deepseek-ai/dsh-jobs'
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
@@ -125,7 +125,7 @@ export function installGitBashTakeover(
     if (!jobs || disposed || !isMainAgent(agent)) return undefined
     // PTC 的 tools.get 只能看到 run_code，按原生任务控制器所在作用域判断，最终准入仍由 jobs.start 决定
     const chain = scopeChainOf(agent)
-    for (const runtime of ctx.registry.values()) {
+    for (const runtime of ctx[Context.components].values()) {
       if (runtime.name !== 'tool-jobs') continue
       for (const fiber of runtime.fibers) {
         if (!fiber.isReady) continue

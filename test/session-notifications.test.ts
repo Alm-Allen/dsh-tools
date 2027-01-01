@@ -106,6 +106,19 @@ describe('跨会话和窗口通知', () => {
     expect(popups[0].close).toHaveBeenCalled()
   })
 
+  it('收到原生移除事件后清掉对应会话气泡和待发任务', () => {
+    const { center, running, events, stop } = setup()
+    running('b', true); running('b', false)
+    vi.advanceTimersByTime(600)
+    expect(center.getBubbleSnapshot()).toHaveLength(1)
+    running('b', true); running('b', false)
+    events.get('api-session/removed')!('b')
+    vi.advanceTimersByTime(600)
+    expect(center.getBubbleSnapshot()).toEqual([])
+    stop()
+    expect(events.has('api-session/removed')).toBe(false)
+  })
+
   it('不支持远程事件的连接仍可通过会话列表收到完成提醒', () => {
     const { center, list, popups, stop } = setup('always', false)
     list.value.byId.b.running = true
