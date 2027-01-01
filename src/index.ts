@@ -10,6 +10,7 @@ import { registerReasoningSeedModelRoutes, registerReasoningSeedRoutes } from '.
 import { registerArchivedSessionsRoutes } from './host/archived-sessions.ts'
 import { installGitBashTakeover } from './host/git-bash-takeover.ts'
 import { installMemory } from './host/memory/index.ts'
+import { installUsageStats } from './host/usage-stats/index.ts'
 
 interface Volatile<T> { get(): T }
 
@@ -133,6 +134,8 @@ export function apply(ctx: Context, config: Config): void {
     allowModel: (model) => seedSessions.modelEnabledAsync(model),
   }), 'dsh-tools: reasoning seed')
 
+  // 精简思考会重新发送冻结的请求，统计要在它之后注册，以免内外两层都计数
+  ctx.effect(() => installUsageStats(ctx), 'dsh-tools: usage stats')
   ctx.effect(() => registerReasoningSeedRoutes(ctx, seedSessions, seedDefault), 'dsh-tools: reasoning seed routes')
   ctx.effect(() => registerReasoningSeedModelRoutes(ctx, seedSessions, ctx.llm), 'dsh-tools: reasoning seed model routes')
   ctx.effect(() => installAdvisor(ctx, config), 'dsh-tools: advisor')

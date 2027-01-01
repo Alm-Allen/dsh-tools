@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>API 请求统计 · 卡片 Demo</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color-scheme: light;
+      --dsw-alias-bg-layer-1: rgb(255 255 255);
+      --dsw-alias-bg-layer-2: rgb(255 255 255);
+      --dsw-alias-bg-layer-3: rgb(255 255 255);
+      --dsw-alias-bg-module-platform: rgb(245 246 247);
+      --dsw-alias-label-primary: rgb(15 17 21);
+      --dsw-alias-label-secondary: rgb(97 102 107);
+      --dsw-alias-label-tertiary: rgb(129 133 140);
+      --dsw-alias-label-primary-inverted: rgb(255 255 255);
+      --dsw-alias-border-l2: rgba(0 0 0 / 10%);
+      --dsw-alias-border-l3: rgba(0 0 0 / 12%);
+      --dsw-alias-border-l4: rgba(0 0 0 / 16%);
+      --dsw-alias-interactive-bg-hover: rgba(38 49 72 / 6%);
+      --dsw-alias-interactive-bg-hover-solid: rgb(241 243 245);
+      --dsw-specific-sidebar-nav-item-active: rgb(235 238 242);
+      --dsw-alias-button-primary-fill: rgb(15 17 21);
+      --dsw-alias-button-primary-hover: rgb(67 69 74);
+      --dsw-alias-state-success-primary: rgb(34 197 94);
+      --dsw-alias-state-success-tertiary: rgb(230 250 237);
+      --dsw-alias-state-error-primary: rgb(236 19 19);
+      --dsw-alias-state-error-secondary: rgb(242 90 90);
+      --dsw-alias-chart-messages: rgb(77 147 248);
+      --dsw-alias-chart-tools: rgb(167 139 250);
+      --dsw-alias-chart-system: rgb(173 178 184);
+      --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-2);
+      --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l4);
+      --dsw-elevation-prominent: 0 0 0 0.5px var(--dsw-alias-border-l4), 0 3px 8px 0 rgba(0 0 0 / 4%), 0 0 20px 0 rgba(0 0 0 / 5%);
+      --dsw-radius-xs: 3px;
+      --dsw-radius-sm: 6px;
+      --dsw-radius-md: 9px;
+      --dsw-radius-lg: 12px;
+      --dsw-radius-xl: 14px;
+      --dsw-radius-panel: 20px;
+      --demo-page: rgb(237 241 246);
+      --demo-surface: rgba(255 255 255 / 62%);
+      --demo-line: rgba(15 17 21 / 12%);
+      --demo-muted: rgb(97 102 107);
+      --dsw-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+      --dsh-font-mono: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, "PingFang SC", "Microsoft YaHei";
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --dsw-alias-bg-layer-1: rgb(35 35 36);
+      --dsw-alias-bg-layer-2: rgb(44 44 46);
+      --dsw-alias-bg-layer-3: rgb(53 54 56);
+      --dsw-alias-bg-module-platform: rgb(53 54 56);
+      --dsw-alias-label-primary: rgb(249 250 251);
+      --dsw-alias-label-secondary: rgb(207 211 214);
+      --dsw-alias-label-tertiary: rgb(173 178 184);
+      --dsw-alias-label-primary-inverted: rgb(53 54 56);
+      --dsw-alias-border-l2: rgba(255 255 255 / 12%);
+      --dsw-alias-border-l3: rgba(255 255 255 / 16%);
+      --dsw-alias-border-l4: rgba(255 255 255 / 20%);
+      --dsw-alias-interactive-bg-hover: rgba(255 255 255 / 8%);
+      --dsw-alias-interactive-bg-hover-solid: rgb(53 54 56);
+      --dsw-specific-sidebar-nav-item-active: rgb(67 69 74);
+      --dsw-alias-button-primary-fill: rgb(249 250 251);
+      --dsw-alias-button-primary-hover: rgb(235 238 242);
+      --dsw-alias-state-success-tertiary: rgb(35 60 44);
+      --demo-page: rgb(17 19 22);
+      --demo-surface: rgba(255 255 255 / 4%);
+      --demo-line: rgba(255 255 255 / 14%);
+      --demo-muted: rgb(173 178 184);
+    }
+    html { background: var(--demo-page); }
+    body { margin: 0; color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family); -webkit-font-smoothing: antialiased; }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible { outline: 2px solid var(--dsw-alias-chart-messages); outline-offset: 2px; }
+    .demo { width: min(1216px, calc(100% - 48px)); margin: 0 auto; padding: 44px 0 56px; }
+    .demo-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; padding-bottom: 28px; border-bottom: 1px solid var(--demo-line); }
+    .demo-kicker { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; color: var(--demo-muted); font-size: 11px; font-weight: 600; letter-spacing: .12em; }
+    .kicker-mark { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-chart-messages); box-shadow: 0 0 0 4px rgba(77 147 248 / 14%); }
+    .kicker-slash { opacity: .45; }
+    .demo-header h1 { margin: 0; font-size: clamp(34px, 4vw, 52px); font-weight: 600; letter-spacing: -.04em; line-height: 1.1; }
+    .demo-lede { max-width: 800px; margin: 16px 0 0; color: var(--demo-muted); font-size: 15px; line-height: 1.8; }
+    .theme-picker { display: inline-flex; flex: none; gap: 3px; padding: 4px; border: 1px solid var(--demo-line); border-radius: 12px; background: var(--demo-surface); }
+    .theme-option { position: relative; display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border-radius: 8px; color: var(--demo-muted); font-size: 13px; cursor: pointer; }
+    .theme-option input { position: absolute; opacity: 0; pointer-events: none; }
+    .theme-option:has(input:checked) { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-label-primary-inverted); }
+    .theme-option:has(input:focus-visible) { outline: 2px solid var(--dsw-alias-chart-messages); outline-offset: 2px; }
+    .theme-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid currentColor; }
+    .theme-option[data-theme-option="light"] .theme-swatch { background: #fff; }
+    .theme-option[data-theme-option="dark"] .theme-swatch { background: #2c2c2e; }
+    .demo-grid { display: grid; grid-template-columns: 824px minmax(220px, 1fr); gap: 48px; align-items: start; padding-top: 28px; }
+    .stage { min-width: 0; }
+    .stage-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 4px 10px; color: var(--demo-muted); font-size: 11.5px; }
+    .stage-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border: 1px solid var(--demo-line); border-radius: 999px; }
+    .stage-badge::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--dsw-alias-chart-messages); }
+    .settings-panel {
+      display: grid; width: 824px; height: 800px; max-width: 100%; overflow: hidden;
+      grid-template-columns: 212px minmax(0, 1fr); grid-template-rows: 54px minmax(0, 1fr);
+      grid-template-areas: "title header" "nav options";
+      border-radius: var(--dsw-radius-panel); background: var(--dsw-alias-bg-layer-2);
+      box-shadow: var(--dsw-elevation-prominent); color: var(--dsw-alias-label-primary);
+    }
+    .settings-title { grid-area: title; padding: 22px 12px 8px 24px; font-size: 16px; font-weight: 500; line-height: 24px; }
+    .settings-header { grid-area: header; display: flex; align-items: flex-start; justify-content: flex-end; gap: 8px; height: 54px; padding: 20px 14px 8px 10px; }
+    .config-file { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-sm); background: transparent; font-size: 12px; white-space: nowrap; }
+    .config-file:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .settings-close { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; }
+    .settings-close:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .settings-nav { grid-area: nav; min-width: 0; min-height: 0; padding: 10px 12px 0; }
+    .nav-list { display: flex; flex-direction: column; gap: 4px; }
+    .nav-cell { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 9px 16px 9px 12px; border: 0; border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; text-align: left; }
+    .nav-cell:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .nav-cell.active { background: var(--dsw-specific-sidebar-nav-item-active); }
+    .nav-icon { display: flex; flex: none; }
+    .nav-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .settings-options { grid-area: options; min-width: 0; min-height: 0; overflow-y: auto; padding: 0 24px 24px; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l4) transparent; }
+    .section { display: flex; flex-direction: column; gap: 22px; min-width: 0; padding: 24px 0 0; }
+    .overview-range { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: -14px; }
+    .model-filter { position: relative; flex: none; }
+    .model-filter-button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; white-space: nowrap; }
+    .model-filter-button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .model-filter-chevron { color: var(--dsw-alias-label-tertiary); font-size: 10px; line-height: 1; }
+    .model-menu { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 236px; padding: 6px; border: .5px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-prominent); }
+    .model-search { width: 100%; height: 32px; padding: 0 8px; border: 0; border-bottom: .5px solid var(--dsw-alias-border-l2); outline: 0; background: transparent; color: var(--dsw-alias-label-primary); font-size: 12px; }
+    .model-search::placeholder { color: var(--dsw-alias-label-tertiary); }
+    .model-group-label { padding: 8px 8px 3px; color: var(--dsw-alias-label-tertiary); font-size: 11px; }
+    .model-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; text-align: left; }
+    .model-option:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .model-option[aria-pressed="true"] { background: var(--dsw-alias-interactive-bg-hover); }
+    .model-check { visibility: hidden; }
+    .model-option[aria-pressed="true"] .model-check { visibility: visible; }
+    .model-option[hidden], .model-group-label[hidden], .model-menu[hidden] { display: none; }
+    .range-control { display: inline-flex; flex: none; gap: 2px; padding: 3px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }
+    .range-control button { height: 28px; padding: 0 10px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+    .range-control button[aria-pressed="true"] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); box-shadow: 0 1px 3px rgba(0 0 0 / 12%); }
+    .group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .group-title { margin: 0; font-size: 13px; font-weight: 500; line-height: 22px; }
+    .group-note { color: var(--dsw-alias-label-tertiary); font-size: 11.5px; line-height: 18px; }
+    .card { min-width: 0; border: .5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-xl); background: var(--dsw-alias-settings-card-fill); }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 15px 16px 14px; }
+    .metric-label { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+    .metric-value { display: flex; align-items: baseline; gap: 3px; font-size: 26px; font-weight: 500; line-height: 30px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+    .metric-unit { color: var(--dsw-alias-label-tertiary); font-size: 12px; font-weight: 400; letter-spacing: 0; }
+    .trend-card {
+      --chart-grid: #d2d9e5;
+      --chart-axis: #626d88;
+      container-type: inline-size; padding: 24px 32px 36px 20px; border: 0; border-radius: 16px;
+      background: var(--dsw-alias-bg-module-platform); font-variant-numeric: tabular-nums;
+    }
+    :root[data-theme="dark"] .trend-card { --chart-grid: #515968; --chart-axis: #b2bcd0; }
+    .trend-total { font-size: 14px; font-weight: 500; line-height: 20px; }
+    #trend-total { margin-left: 4px; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+    .chart-wrap { display: grid; grid-template-columns: 38px minmax(0, 1fr); height: 240px; margin-top: 20px; color: var(--chart-axis); font-size: 12px; }
+    .chart-scale { display: flex; flex-direction: column; justify-content: space-between; margin: -8px 0; line-height: 16px; }
+    .chart-plot { position: relative; --tip-width: min(300px, 100% + 38px); }
+    .chart-bars { position: absolute; inset: 0; display: flex; border-block: 1px solid var(--chart-grid); }
+    .chart-bars::before { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px solid var(--chart-grid); }
+    .chart-button { position: relative; display: flex; flex: 1; min-width: 0; align-items: end; justify-content: center; padding: 0; border: 0; background: none; cursor: default; }
+    .chart-bar { display: flex; flex-direction: column; width: 72%; max-width: 36px; overflow: hidden; border-radius: 2px 2px 0 0; transform-origin: bottom; animation: chart-grow .42s cubic-bezier(.22, 1, .36, 1) backwards; }
+    @keyframes chart-grow { from { transform: scaleY(0); } }
+    .chart-color-hit { background: #9edcff; }
+    .chart-color-miss { background: #60b3ff; }
+    .chart-color-out { background: #0c70f6; }
+    .chart-label { position: absolute; top: calc(100% + 6px); line-height: 16px; white-space: nowrap; pointer-events: none; }
+    .chart-guide, .chart-tip { position: absolute; pointer-events: none; opacity: 0; transition: opacity .12s ease, transform .16s ease; }
+    .chart-guide { left: var(--cursor); inset-block: 2px 1px; width: 1px; background: repeating-linear-gradient(var(--chart-grid) 0 4px, transparent 4px 6px); }
+    .chart-tip {
+      top: 50%; left: min(var(--cursor) + 8px, 100% - var(--tip-width)); width: var(--tip-width); padding: 14px 24px; border-radius: 24px;
+      background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+      box-shadow: 0 0 0 .5px var(--dsw-alias-border-l2), 0 12px 32px rgba(0 0 0 / 9%);
+      font-size: 14px; line-height: 24px; white-space: nowrap; translate: 0 -50%; transform: translateY(4px) scale(.98);
+    }
+    .chart-plot.active .chart-guide { opacity: 1; transition: left .09s ease-out, opacity .1s; }
+    .chart-plot.active .chart-tip {
+      opacity: 1; transform: none;
+      transition: left .16s cubic-bezier(.22, 1, .36, 1), opacity .12s, transform .16s ease-out;
+    }
+    .chart-plot[data-side="left"] .chart-tip { left: max(-38px, var(--cursor) - var(--tip-width) - 8px); }
+    .chart-tip-head, .chart-tip-row { display: flex; justify-content: space-between; align-items: center; }
+    .chart-tip-head { margin-bottom: 4px; font-size: 16px; font-weight: 500; }
+    .chart-tip-label { display: inline-flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-tertiary); }
+    .chart-swatch { width: 12px; height: 12px; border-radius: 2px; }
+    @container (max-width: 360px) {
+      .chart-wrap { font-size: 11px; }
+      .chart-tip { padding: 12px; border-radius: 16px; font-size: 12px; line-height: 21px; }
+      .chart-tip-head { font-size: 14px; }
+      .chart-tip-label { gap: 5px; }
+    }
+    @media (max-width: 440px) {
+      .trend-card { padding-inline: 14px 20px; }
+      .model-filter { min-width: 0; flex: 0 1 auto; }
+      .model-filter-button { max-width: 100%; }
+      #model-filter-label { overflow: hidden; text-overflow: ellipsis; }
+    }
+    .overview-card { overflow: hidden; }
+    .footnote { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 18px; }
+    .notes { padding-top: 24px; }
+    .notes-kicker { margin: 0 0 10px; color: var(--demo-muted); font-size: 11px; font-weight: 600; letter-spacing: .12em; }
+    .notes h2 { margin: 0 0 10px; font-size: 22px; font-weight: 600; line-height: 1.35; letter-spacing: -.02em; }
+    .notes-intro { margin: 0 0 18px; color: var(--demo-muted); font-size: 12.5px; line-height: 1.85; }
+    .note-list { display: flex; flex-direction: column; }
+    .note-item { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 14px 0; border-top: 1px solid var(--demo-line); }
+    .note-num { color: var(--dsw-alias-chart-messages); font-family: var(--dsh-font-mono); font-size: 11px; line-height: 20px; }
+    .note-item h3 { margin: 0 0 3px; font-size: 13px; font-weight: 500; line-height: 20px; }
+    .note-item p { margin: 0; color: var(--demo-muted); font-size: 11.5px; line-height: 1.75; }
+    .try-box { margin-top: 18px; padding: 12px 14px; border: 1px solid var(--demo-line); border-radius: 12px; background: var(--demo-surface); color: var(--demo-muted); font-size: 11.5px; line-height: 1.8; }
+    .try-box strong { display: block; margin-bottom: 3px; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 500; }
+    .demo-footer { display: flex; justify-content: space-between; gap: 16px; margin-top: 30px; padding-top: 14px; border-top: 1px solid var(--demo-line); color: var(--demo-muted); font-size: 11px; }
+    @media (max-width: 1180px) { .demo-grid { grid-template-columns: minmax(0, 824px); } .notes { max-width: 824px; } .note-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; } }
+    @media (max-width: 880px) { .demo { width: min(100% - 24px, 824px); padding-top: 24px; } .demo-header { align-items: flex-start; flex-direction: column; } .settings-panel { height: min(800px, calc(100vh - 40px)); grid-template-columns: 150px minmax(0, 1fr); } .settings-title { padding-left: 14px; } .settings-nav { padding-left: 8px; padding-right: 8px; } .nav-cell { padding-left: 8px; padding-right: 8px; } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .metric:nth-child(2) { border-right: 0; } .metric:nth-child(-n+2) { border-bottom: .5px solid var(--dsw-alias-border-l2); } .demo-grid { gap: 24px; } }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  
+    /* 独立卡片预览：只留内容卡片，不显示设置外壳。 */
+    body { display: grid; place-items: center; min-height: 100svh; padding: 32px 16px; background: var(--demo-page); }
+    .demo { width: min(554px, 100%); margin: 0; padding: 0; }
+    .section { padding: 0; }</style>
+</head>
+<body>
+<main class="demo">
+          <div class="section">
+            <div class="overview-range">
+              <div class="model-filter">
+                <button type="button" class="model-filter-button" id="model-filter-button" aria-expanded="false" aria-controls="model-menu">
+                  <span id="model-filter-label">全部模型</span>
+                  <span class="model-filter-chevron" aria-hidden="true">▾</span>
+                </button>
+                <div class="model-menu" id="model-menu" hidden>
+                  <input type="search" class="model-search" id="model-search" placeholder="搜索模型..." aria-label="搜索模型">
+                  <div class="model-options" id="model-options" role="group" aria-label="模型">
+                    <div class="model-group-label">DeepSeek</div>
+                    <button type="button" class="model-option" data-model="deepseek-v3.2" aria-pressed="true"><span>deepseek-v3.2</span><span class="model-check" aria-hidden="true">✓</span></button>
+                    <button type="button" class="model-option" data-model="deepseek-reasoner" aria-pressed="true"><span>deepseek-reasoner</span><span class="model-check" aria-hidden="true">✓</span></button>
+                    <div class="model-group-label">Anthropic</div>
+                    <button type="button" class="model-option" data-model="claude-sonnet-4.5" aria-pressed="true"><span>claude-sonnet-4.5</span><span class="model-check" aria-hidden="true">✓</span></button>
+                  </div>
+                </div>
+              </div>
+              <div class="range-control" role="group" aria-label="统计范围">
+                <button type="button" data-range="24h" aria-pressed="false">今天</button>
+                <button type="button" data-range="7d" aria-pressed="false">7 天</button>
+                <button type="button" data-range="30d" aria-pressed="true">30 天</button>
+              </div>
+            </div>
+            <section class="group" aria-label="统计总览">
+              <div class="card overview-card">
+                <div class="metrics">
+                <div class="metric"><span class="metric-label">请求总数</span><span class="metric-value"><span id="stat-requests"></span><span class="metric-unit">次</span></span></div>
+                <div class="metric"><span class="metric-label">缓存率</span><span class="metric-value"><span id="stat-cache"></span><span class="metric-unit">%</span></span></div>
+                <div class="metric"><span class="metric-label">Token 用量</span><span class="metric-value"><span id="stat-tokens"></span><span class="metric-unit" id="stat-token-unit"></span></span></div>
+                <div class="metric"><span class="metric-label">平均耗时</span><span class="metric-value"><span id="stat-avg"></span><span class="metric-unit">s</span></span></div>
+                </div>
+              </div>
+            </section>
+            <section class="group" aria-label="Token 用量趋势">
+              <div class="card trend-card">
+                <div class="trend-total">Tokens<span id="trend-total"></span></div>
+                <div class="chart-wrap">
+                  <div class="chart-scale" aria-hidden="true"><span id="chart-max"></span><span id="chart-mid"></span><span>0</span></div>
+                  <div class="chart-plot" id="chart-plot">
+                    <div class="chart-bars" id="chart-bars" role="group" aria-label="按时间分组的 Token 用量，左右方向键切换"></div>
+                    <div class="chart-guide"></div>
+                    <div class="chart-tip" aria-hidden="true">
+                      <div class="chart-tip-head"><span id="tip-date"></span><span id="tip-total"></span></div>
+                      <div class="chart-tip-row"><span class="chart-tip-label"><i class="chart-swatch chart-color-hit"></i>输入（命中缓存）</span><span id="tip-hit"></span></div>
+                      <div class="chart-tip-row"><span class="chart-tip-label"><i class="chart-swatch chart-color-miss"></i>输入（未命中缓存）</span><span id="tip-miss"></span></div>
+                      <div class="chart-tip-row"><span class="chart-tip-label"><i class="chart-swatch chart-color-out"></i>输出</span><span id="tip-out"></span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+</main>
+<script>
+  (() => {
+    const number = new Intl.NumberFormat("zh-CN")
+    const $ = (id) => document.getElementById(id)
+    const setText = (id, text) => { $(id).textContent = text }
+    const plot = $("chart-plot")
+    const bars = $("chart-bars")
+    // 示例数据依次为命中缓存的输入、未命中缓存的输入和输出，空白日期保留零值
+    const hours = [
+      ["00:00", 17480, 29920, 15120],
+      ["04:00", 23530, 38210, 19740],
+      ["08:00", 27642, 46570, 23386],
+      ["12:00", 58082, 100257, 50148],
+      ["16:00", 47081, 80024, 40523],
+      ["20:00", 27017, 47249, 20021],
+    ]
+    const daily = {
+      "2026-12-04": [0, 424328, 12420],
+      "2026-12-07": [24538830, 728002, 271393],
+      "2026-12-08": [189904640, 1215485, 650804],
+      "2026-12-14": [97361793, 2149521, 932002],
+      "2026-12-20": [1252902, 395132, 120125],
+      "2026-12-21": [815491, 487638, 262549],
+      "2026-12-24": [132809, 793509, 139532],
+      "2026-12-25": [72789, 756781, 119873],
+      "2026-12-26": [47855, 200072, 62073],
+      "2026-12-27": [264322, 45577, 35101],
+      "2026-12-28": [34092, 179816, 55092],
+      "2026-12-29": [74238, 232178, 98584],
+      "2026-12-30": [58993, 222902, 66105],
+      "2026-12-31": [72891, 110126, 287983],
+      "2027-01-01": [1, 2, 3].map(part => hours.reduce((sum, hour) => sum + hour[part], 0)),
+    }
+    const days = Array.from({ length: 30 }, (_, index) => {
+      const date = new Date(Date.UTC(2026, 11, 3 + index)).toISOString().slice(0, 10)
+      return [date, ...(daily[date] ?? [0, 0, 0])]
+    })
+    const ranges = {
+      "24h": { samples: hours, ticks: [0, 2, 4, 5], max: 240000 },
+      "7d": { samples: days.slice(-7), ticks: [0, 3, 6], max: 800000 },
+      "30d": { samples: days, ticks: [0, 10, 19, 29], max: 240000000 },
+    }
+    // 各模型按三类用量的示例占比分摊，每个时段另列请求数和平均耗时
+    const models = [
+      { id: "deepseek-v3.2", share: [70, 46, 52], "24h": [201, 1.38], "7d": [812, 1.52], "30d": [3400, 1.71] },
+      { id: "deepseek-reasoner", share: [20, 34, 30], "24h": [75, 2.65], "7d": [296, 2.91], "30d": [1350, 3.18] },
+      { id: "claude-sonnet-4.5", share: [10, 20, 18], "24h": [42, 2.05], "7d": [176, 2.23], "30d": [612, 2.42] },
+    ]
+    let range = "30d"
+    const selectedModels = new Set(models.map(model => model.id))
+    function hideTip() {
+      plot.classList.remove("active")
+    }
+    function renderRange(key) {
+      range = key
+      const { samples, ticks, max } = ranges[key]
+      document.querySelectorAll("[data-range]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.range === key)))
+      const share = [0, 0, 0]
+      let requests = 0
+      let duration = 0
+      for (const model of models) {
+        if (!selectedModels.has(model.id)) continue
+        const [count, avg] = model[key]
+        requests += count
+        duration += count * avg
+        model.share.forEach((percent, index) => { share[index] += percent })
+      }
+      hideTip()
+      bars.replaceChildren()
+      const unit = max >= 1e6 ? "M" : "K"
+      const scale = max >= 1e6 ? 1e6 : 1e3
+      setText("chart-max", max / scale + unit)
+      setText("chart-mid", max / 2 / scale + unit)
+      let tokens = 0
+      let hits = 0
+      let inputs = 0
+      samples.forEach(([date, ...counts], index) => {
+        const [hit, miss, output] = counts.map((count, part) => Math.round(count * share[part] / 100))
+        const total = hit + miss + output
+        tokens += total
+        hits += hit
+        inputs += hit + miss
+        const button = document.createElement("button")
+        button.type = "button"
+        button.className = "chart-button"
+        button.tabIndex = index === 0 ? 0 : -1
+        button.setAttribute("aria-label", `${date}，共 ${number.format(total)} Token：输入（命中缓存）${number.format(hit)}，输入（未命中缓存）${number.format(miss)}，输出 ${number.format(output)}`)
+        if (total > 0) {
+          const bar = document.createElement("span")
+          bar.className = "chart-bar"
+          bar.style.height = `max(4px, ${total / max * 100}%)`
+          bar.style.animationDelay = index * 6 + "ms"
+          for (const [color, count] of [["hit", hit], ["miss", miss], ["out", output]]) {
+            const segment = document.createElement("span")
+            segment.className = "chart-color-" + color
+            segment.style.flexGrow = count
+            bar.append(segment)
+          }
+          button.append(bar)
+        }
+        if (ticks.includes(index)) {
+          const label = document.createElement("span")
+          label.className = "chart-label"
+          label.textContent = key === "24h" ? date : Number(date.slice(5, 7)) + "/" + Number(date.slice(8))
+          button.append(label)
+        }
+        function showTip() {
+          setText("tip-date", date)
+          setText("tip-total", number.format(total))
+          setText("tip-hit", number.format(hit))
+          setText("tip-miss", number.format(miss))
+          setText("tip-out", number.format(output))
+          const position = (index + .5) / samples.length
+          plot.style.setProperty("--cursor", position * 100 + "%")
+          plot.dataset.side = position > .5 ? "left" : "right"
+          plot.classList.add("active")
+        }
+        button.onpointerenter = showTip
+        button.onfocus = showTip
+        button.onclick = showTip
+        bars.append(button)
+      })
+      setText("trend-total", number.format(tokens))
+      setText("stat-requests", number.format(requests))
+      setText("stat-cache", (hits / inputs * 100).toFixed(1))
+      setText("stat-tokens", tokens >= 1e6 ? (tokens / 1e6).toFixed(2) : Math.round(tokens / 1e3))
+      setText("stat-token-unit", tokens >= 1e6 ? "M" : "K")
+      setText("stat-avg", (duration / requests).toFixed(2))
+    }
+    bars.onpointerleave = hideTip
+    bars.onfocusout = hideTip
+    bars.onkeydown = event => {
+      if (event.key === "ArrowLeft") event.target.previousElementSibling?.focus()
+      if (event.key === "ArrowRight") event.target.nextElementSibling?.focus()
+    }
+    document.querySelectorAll("[data-range]").forEach((button) => button.addEventListener("click", () => renderRange(button.dataset.range)))
+    const modelMenu = $("model-menu")
+    const modelFilterButton = $("model-filter-button")
+    const modelSearch = $("model-search")
+    function updateModelFilter() {
+      const names = [...selectedModels]
+      let label = "已选 " + names.length + " 个模型"
+      if (names.length === models.length) label = "全部模型"
+      else if (names.length === 1) label = names[0]
+      setText("model-filter-label", label)
+      document.querySelectorAll(".model-option").forEach((option) => option.setAttribute("aria-pressed", String(selectedModels.has(option.dataset.model))))
+    }
+    function filterModelOptions() {
+      const query = modelSearch.value.trim().toLowerCase()
+      document.querySelectorAll(".model-option").forEach((option) => { option.hidden = !option.textContent.toLowerCase().includes(query) })
+      document.querySelectorAll(".model-group-label").forEach((label) => {
+        let next = label.nextElementSibling
+        let hasVisible = false
+        while (next && !next.classList.contains("model-group-label")) {
+          if (next.classList.contains("model-option") && !next.hidden) hasVisible = true
+          next = next.nextElementSibling
+        }
+        label.hidden = !hasVisible
+      })
+    }
+    function setModelMenu(open) {
+      modelMenu.hidden = !open
+      modelFilterButton.setAttribute("aria-expanded", String(open))
+      if (open) {
+        modelSearch.value = ""
+        filterModelOptions()
+        modelSearch.focus()
+      }
+    }
+    modelFilterButton.addEventListener("click", (event) => {
+      event.stopPropagation()
+      setModelMenu(modelMenu.hidden)
+    })
+    modelMenu.addEventListener("click", (event) => event.stopPropagation())
+    modelSearch.addEventListener("input", filterModelOptions)
+    document.addEventListener("click", () => setModelMenu(false))
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return
+      setModelMenu(false)
+      hideTip()
+    })
+    document.querySelectorAll(".model-option").forEach((button) => button.addEventListener("click", () => {
+      const name = button.dataset.model
+      if (selectedModels.has(name) && selectedModels.size === 1) return
+      if (selectedModels.has(name)) selectedModels.delete(name)
+      else selectedModels.add(name)
+      updateModelFilter()
+      renderRange(range)
+    }))
+    document.querySelectorAll('input[name="theme"]').forEach((input) => input.addEventListener("change", () => { document.documentElement.dataset.theme = input.value }))
+    updateModelFilter()
+    renderRange(range)
+  })()
+</script>
+</body>
+</html>

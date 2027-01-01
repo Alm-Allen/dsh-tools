@@ -14,6 +14,9 @@ import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from 
 import { SeedMenuSwitch, type SeedMenuInjected } from './seed/SeedMenuSwitch.tsx'
 import { PromptOptimizer } from './prompt-optimizer/PromptOptimizer.tsx'
 import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
+import { UsageStatsSettings, type UsageModelCatalogGroup } from './usage-stats/UsageStatsSettings.tsx'
+import { UsageStatsIcon } from './usage-stats/UsageStatsIcon.tsx'
+import { dictionaries as usageStatsDicts, NS_USAGE_STATS, type UsageStatsLocaleKey } from './usage-stats/locales.ts'
 import { refreshSeedDisabledModels } from './seed/model-filter-store.ts'
 import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/locales.ts'
 import { NotificationBell } from './notifications/NotificationBell.tsx'
@@ -43,6 +46,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'dsh-tools-notifications': NotificationLocaleKey
     'dsh-tools-archived-sessions': ArchivedSessionsLocaleKey
     'dsh-tools-memory': MemoryLocaleKey
+    'dsh-tools-usage-stats': UsageStatsLocaleKey
   }
 
   interface SlotMap {
@@ -65,6 +69,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_NOTIFICATIONS, notificationDicts), 'dsh-tools: notification dictionaries')
   ctx.effect(() => ctx.locale.register(NS_ARCHIVED_SESSIONS, archivedSessionsDicts), 'dsh-tools: archived sessions dictionaries')
   ctx.effect(() => ctx.locale.register(NS_MEMORY, memoryDicts), 'dsh-tools: memory dictionaries')
+  ctx.effect(() => ctx.locale.register(NS_USAGE_STATS, usageStatsDicts), 'dsh-tools: usage stats dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
   ctx.effect(() => installPluginDetailLayout(), 'dsh-tools: plugin detail layout')
   ctx.effect(() => hideOfficialDesktopUpdateButton(), 'dsh-tools: hide official desktop update button')
@@ -163,6 +168,26 @@ export function apply(ctx: ClientContext): void {
           },
         }),
       }, SeedModelFilterSettings)
+    } catch { return () => {} }
+  })
+
+  ctx.slots.inject('settings.section', () => {
+    try {
+      return ctx.slots.register({
+        name: 'settings.section', id: 'dsh-tools-usage-stats', order: 60,
+        label: () => ctx.locale.bind(NS_USAGE_STATS)('nav'), locale: NS_USAGE_STATS,
+        inject: () => ({
+          modelCatalog: ctx.modelDirectories.catalogState,
+          pickModelGroups: (groups: readonly UsageModelCatalogGroup[]) => ctx.modelDirectories.pickerGroups(groups),
+          loadModelCatalog: () => { void ctx.modelDirectories.readCatalog() },
+        }),
+      }, UsageStatsSettings)
+    } catch { return () => {} }
+  })
+
+  ctx.slots.inject('settings.section.icon', () => {
+    try {
+      return ctx.slots.register({ name: 'settings.section.icon', id: 'dsh-tools-usage-stats' }, UsageStatsIcon)
     } catch { return () => {} }
   })
 

@@ -4,6 +4,7 @@ import { apply, Config } from '../src/index.ts'
 import { ADVISOR_STATE_PATH, CONSULT_ADVISOR_TOOL_NAME } from '../src/shared/advisor-contracts.ts'
 import { OPTIMIZER_PATH } from '../src/shared/prompt-optimizer.ts'
 import { REASONING_SEED_MODELS_PATH } from '../src/shared/seed-contracts.ts'
+import { USAGE_STATS_PATH } from '../src/shared/usage-stats.ts'
 import { ARCHIVED_SESSIONS_PATH } from '../src/shared/archived-sessions.ts'
 import { MEMORY_MANAGEMENT_PATH } from '../src/shared/memory-contracts.ts'
 import { MEMORY_TRANSFER_PATH } from '../src/shared/memory-transfer.ts'
@@ -39,6 +40,7 @@ describe('dsh-tools host entry', () => {
     expect(listeners.some((entry) => entry.event === 'agent/pre-step')).toBe(true)
     expect(listeners.some((entry) => entry.event === 'session/event')).toBe(true)
     expect(routes.map((route) => route.path)).toEqual([
+      USAGE_STATS_PATH,
       `${ROUTE_PREFIX}/reasoning-seed`,
       REASONING_SEED_MODELS_PATH,
       ADVISOR_STATE_PATH,
