@@ -15,7 +15,7 @@
 | 提示词优化与草稿回填 | [请求](src/host/prompt-optimizer.ts)、[选文](src/host/quoted-message.ts)、`src/client/prompt-optimizer/` |
 | 精简思考、顾问、自动压缩 | `src/host/seed/`、`src/host/advisor/`、[原生压缩开关](src/host/auto-compaction.ts) |
 | 铃铛、窗口通知与插件更新 | `src/client/notifications/` 的 `center.ts`、`session-notifications.ts`、`NotificationBell.tsx`、`question-replies.ts`，以及 `src/client/plugin-updates/` |
-| 归档列表、恢复与删除 | [宿主操作](src/host/archived-sessions.ts)、[归档页](src/client/archived-sessions/ArchivedSessionsTab.tsx) |
+| 归档列表、恢复与删除 | [侧栏入口](src/client/archived-sessions/ArchivedSessionsHeaderAction.tsx)、[批量操作](src/client/archived-sessions/model.ts) |
 | Git Bash 可见性、后台任务与终止 | `src/host/git-bash-*.ts`、[独立启动器](src/host/git-bash-launcher.js)、[Windows 验收记录](docs/git-bash-shell-takeover-todo.md) |
 
 ## 项目记忆：先确定归属，再打开数据库
@@ -43,7 +43,7 @@
 - `plugins.bundle.config` 以 `PACKAGE_ID` 注册，只处理页面视图。使用原生 UI 控件和主题变量；布局包在父元素，不给不接受 `style` 的开关或图标硬传样式。已有局部动画与弹窗样式保持局部，不引入全局主题。隐藏详情文档的规则只作用于 `[data-plugin-detail] [data-detail-document]`，覆盖所有插件，不影响聊天正文。
 - 铃铛挂在 `sidebar.footer.action`。通知按 ID 去重，最多 50 条，同一批只投递一次。普通已读不等于删除，待更新事项即使已读也保留蓝点。新摘要依次展示，悬停或聚焦时暂停；不要因恢复旧记录再次摇铃。窗口通知与铃铛独立，问题、审批和回复预览不落盘。
 - 普通提问只提示其他会话；**子项目登记也要提示当前会话**。两者都只用常驻气泡，不进历史列表。登记只允许选项，关闭要取消，成功回复后不能再调用取消。修改动效同步 [离线演示](demo/notification-bell.html)，兼顾减少动态效果。
-- 插件更新只通过 DSH 插件管理器查已安装的注册表插件。用户确认后复核版本和兼容性，不能代批构建脚本。桌面升级走 DSH 原生更新界面。归档“全部删除”包含被筛选隐藏的项目，名单有变必须重新确认；先正常释放驻留会话，再删除存储。
+- 插件更新只通过 DSH 插件管理器查已安装的注册表插件。用户确认后复核版本和兼容性，不能代批构建脚本。桌面升级走 DSH 原生更新界面。归档仅删除选中项，清空须先全选，名单有变必须重新确认；逐项复核归档状态和权限，通过原生工作区操作，确认删除后才清理本插件的会话状态。
 - Git Bash 仅在 Windows 检出 Git for Windows 时按代理切换，不替换 `ctx.shell`。调用前复核主代理或专用顾问身份及其 `danger-full-access`。仅主代理有原生任务控制器时开放后台执行；超时转后台要续读，不得重跑。Windows Job 只约束独立启动器，不把宿主放进去。
 - 修改状态的 HTTP 请求要校验同源。凭据、备份口令和未脱敏的上游错误不得进入日志或模型上下文。界面文案按功能命名空间同步中英文。
 
