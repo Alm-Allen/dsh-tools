@@ -6,7 +6,6 @@ export const MCP_MANAGEMENT_CSS = `
 .dsh-mcp-root button:disabled{cursor:default;opacity:.55}
 .dsh-mcp-head{align-items:flex-start;display:flex;gap:12px;justify-content:space-between}
 .dsh-mcp-title{font-size:20px;font-weight:500;line-height:28px;margin:0}
-.dsh-mcp-intro{color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px;margin:4px 0 0}
 .dsh-mcp-toolbar{align-items:center;display:flex;flex:none;gap:8px}
 .dsh-mcp-button{align-items:center;background:transparent;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary);display:inline-flex;font-size:12px;height:28px;padding:0 10px;white-space:nowrap}
 .dsh-mcp-button.primary{background:var(--dsw-alias-brand-primary,var(--dsw-alias-chart-messages));border-color:transparent;color:var(--dsw-alias-label-on-brand,#fff)}

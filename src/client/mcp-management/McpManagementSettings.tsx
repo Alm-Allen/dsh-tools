@@ -261,7 +261,6 @@ export function McpManagementSettings({ t, remote, initialState }: McpManagement
       <div className="dsh-mcp-head">
         <div>
           <h2 className="dsh-mcp-title">{t('title')}</h2>
-          <p className="dsh-mcp-intro">{t('intro')}</p>
         </div>
         <div className="dsh-mcp-toolbar">
           <button type="button" className="dsh-mcp-button" disabled={loading} onClick={() => setReloadToken(value => value + 1)}>{t('refresh')}</button>
@@ -273,7 +272,7 @@ export function McpManagementSettings({ t, remote, initialState }: McpManagement
       {customLoadFailure !== null && <p className="dsh-mcp-notice error" role="alert">{t('loadFailed', { message: customLoadFailure })} <button type="button" className="dsh-mcp-button" onClick={() => setReloadToken(value => value + 1)}>{t('retry')}</button></p>}
       {(remote?.connectors === undefined || customList?.available === false) && <p className="dsh-mcp-notice error">{t('noConnector')}</p>}
       {loading && rows.length === 0 && <div className="dsh-mcp-state" role="status">{t('loading')}</div>}
-      {!loading && rows.length === 0 && <div className="dsh-mcp-state"><strong>{t('empty')}</strong><span>{t('emptyHint')}</span></div>}
+      {!loading && rows.length === 0 && <div className="dsh-mcp-state"><strong>{t('empty')}</strong></div>}
       {draftForm !== null && (
         <form className="dsh-mcp-form" onSubmit={submitDraft}>
           <h3>{draftForm.id === undefined ? t('addTitle') : t('editTitle')}</h3>
