@@ -76,15 +76,64 @@ export function usageDistributionKey(mode: UsageDistributionMode, provider: stri
   return canonicalAdvisorModel(model) || 'raw:' + model.trim().toLocaleLowerCase()
 }
 
+function usageDistributionFamilyKey(model: string): string | undefined {
+  const canonical = canonicalAdvisorModel(model)
+  if (canonical === '') return undefined
+  return canonical.replace(/v?\d+/g, '').replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+function usageDistributionVersionParts(model: string): readonly number[] {
+  const matched = model.match(/\d+(?:[._-]\d+)*/)
+  if (matched === null) return []
+  return matched[0].split(/[._-]/).map(Number)
+}
+
+function compareUsageDistributionVersions(left: readonly number[], right: readonly number[]): number {
+  const length = Math.max(left.length, right.length)
+  for (let index = 0; index < length; index++) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0)
+    if (difference !== 0) return difference
+  }
+  return 0
+}
+
 export function buildUsageDistribution(
   dto: UsageStatsDto,
   selectedKeys: ReadonlySet<string> | null,
   mode: UsageDistributionMode,
 ): readonly UsageDistributionItem[] {
   const groupMap = new Map<string, { requests: number; tokens: number; pairKeys: Set<string>; modelIds: Set<string> }>()
+  const versionCandidatesByFamily = new Map<string, { key: string; version: readonly number[]; firstIndex: number }[]>()
+  for (const bucket of dto.buckets) {
+    if (bucket.requests <= 0) continue
+    const version = usageDistributionVersionParts(bucket.model)
+    if (version.length === 0) continue
+    const family = usageDistributionFamilyKey(bucket.model)
+    if (family === undefined) continue
+    const key = usageDistributionKey('model', bucket.provider, bucket.model)
+    const candidates = versionCandidatesByFamily.get(family) ?? []
+    const sameVersion = candidates.find(candidate => candidate.key === key)
+    if (sameVersion === undefined) candidates.push({ key, version, firstIndex: bucket.index })
+    else if (bucket.index < sameVersion.firstIndex) sameVersion.firstIndex = bucket.index
+    versionCandidatesByFamily.set(family, candidates)
+  }
   for (const bucket of dto.buckets) {
     if (selectedKeys !== null && !selectedKeys.has(usageModelKey(bucket.provider, bucket.model))) continue
-    const key = usageDistributionKey(mode, bucket.provider, bucket.model)
+    let key = usageDistributionKey(mode, bucket.provider, bucket.model)
+    if (mode === 'model' && usageDistributionVersionParts(bucket.model).length === 0) {
+      // 无版本模型 ID 当时指向当时已出现的最新版本，不能按现在的最新版本回算历史用量
+      const candidates = versionCandidatesByFamily.get(usageDistributionFamilyKey(bucket.model) ?? '') ?? []
+      let latestVersionCandidate: { key: string; version: readonly number[]; firstIndex: number } | undefined
+      const earliestCandidateIndex = Math.min(...candidates.map(candidate => candidate.firstIndex))
+      for (const candidate of candidates) {
+        const firstUsableIndex = candidates.length === 1 || candidate.firstIndex === earliestCandidateIndex ? 0 : candidate.firstIndex + 1
+        if (firstUsableIndex > bucket.index) continue
+        if (latestVersionCandidate === undefined || compareUsageDistributionVersions(candidate.version, latestVersionCandidate.version) > 0) {
+          latestVersionCandidate = candidate
+        }
+      }
+      if (latestVersionCandidate !== undefined) key = latestVersionCandidate.key
+    }
     let group = groupMap.get(key)
     if (group === undefined) {
       group = { requests: 0, tokens: 0, pairKeys: new Set(), modelIds: new Set() }

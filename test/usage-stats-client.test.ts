@@ -90,6 +90,39 @@ describe('usage stats client model', () => {
     expect(slices.reduce((sum, item) => sum + item.share, 0)).toBeCloseTo(1)
   })
 
+  it('maps a versionless model id to the newest version available at each time bucket', () => {
+    const distributionDto: UsageStatsDto = { labels: ['2026-01-01', '2026-01-02', '2026-01-03'], buckets: [
+      { index: 0, provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash', requests: 10, durationMs: 100, input: 5, hit: 5, output: 1, reported: 10 },
+      { index: 0, provider: 'deepseek-account', model: 'DeepSeek-Flash', requests: 3, durationMs: 30, input: 1, hit: 1, output: 1, reported: 3 },
+      { index: 0, provider: 'some-provider', model: 'claude-sonnet-4-5', requests: 7, durationMs: 70, input: 1, hit: 1, output: 1, reported: 7 },
+      { index: 0, provider: 'some-provider', model: 'claude-sonnet', requests: 2, durationMs: 20, input: 1, hit: 1, output: 1, reported: 2 },
+      { index: 1, provider: 'workbuddy-subscription', model: 'deepseek-v4.2-flash', requests: 20, durationMs: 200, input: 8, hit: 2, output: 2, reported: 20 },
+      { index: 1, provider: 'deepseek-account', model: 'DeepSeek-Flash', requests: 4, durationMs: 40, input: 1, hit: 1, output: 1, reported: 4 },
+      { index: 2, provider: 'deepseek-account', model: 'DeepSeek-Flash', requests: 5, durationMs: 50, input: 1, hit: 1, output: 1, reported: 5 },
+    ] }
+    const byModel = buildUsageDistribution(distributionDto, null, 'model')
+    const beforeUpgrade = byModel.find(item => item.modelIds.includes('deepseek-v4.1-flash'))
+    expect(beforeUpgrade).toMatchObject({ requests: 17 })
+    expect(beforeUpgrade?.modelIds).toEqual(expect.arrayContaining(['deepseek-v4.1-flash', 'DeepSeek-Flash']))
+    const afterUpgrade = byModel.find(item => item.modelIds.includes('deepseek-v4.2-flash'))
+    expect(afterUpgrade).toMatchObject({ requests: 25 })
+    expect(afterUpgrade?.modelIds).toEqual(expect.arrayContaining(['deepseek-v4.2-flash', 'DeepSeek-Flash']))
+    const sonnet = byModel.find(item => item.modelIds.includes('claude-sonnet-4-5'))
+    expect(sonnet).toMatchObject({ requests: 9 })
+    expect(sonnet?.modelIds).toEqual(expect.arrayContaining(['claude-sonnet-4-5', 'claude-sonnet']))
+    expect(byModel).toHaveLength(3)
+  })
+
+  it('uses the only known version of a family as the baseline for a short visible window', () => {
+    const distributionDto: UsageStatsDto = { labels: ['2026-01-01', '2026-01-02'], buckets: [
+      { index: 1, provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash', requests: 10, durationMs: 100, input: 5, hit: 5, output: 1, reported: 10 },
+      { index: 1, provider: 'deepseek-account', model: 'DeepSeek-Flash', requests: 3, durationMs: 30, input: 1, hit: 1, output: 1, reported: 3 },
+    ] }
+    const byModel = buildUsageDistribution(distributionDto, null, 'model')
+    expect(byModel).toHaveLength(1)
+    expect(byModel[0]).toMatchObject({ requests: 13, modelIds: expect.arrayContaining(['deepseek-v4.1-flash', 'DeepSeek-Flash']) })
+  })
+
   it('groups provider/model options and searches across both provider and model terms', () => {
     const groups = collectUsageModelGroups(dto)
     expect(groups.map(group => group.provider)).toEqual(['deepseek', 'anthropic'])
