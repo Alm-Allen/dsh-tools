@@ -17,6 +17,9 @@ import { SeedModelFilterSettings } from './seed/SeedModelFilterSettings.tsx'
 import { UsageStatsSettings, type UsageModelCatalogGroup } from './usage-stats/UsageStatsSettings.tsx'
 import { UsageStatsIcon } from './usage-stats/UsageStatsIcon.tsx'
 import { dictionaries as usageStatsDicts, NS_USAGE_STATS, type UsageStatsLocaleKey } from './usage-stats/locales.ts'
+import { McpManagementSettings, type McpManagementRemote } from './mcp-management/McpManagementSettings.tsx'
+import { McpManagementIcon } from './mcp-management/McpManagementIcon.tsx'
+import { dictionaries as mcpManagementDicts, NS_MCP_MANAGEMENT, type McpLocaleKey } from './mcp-management/locales.ts'
 import { refreshSeedDisabledModels } from './seed/model-filter-store.ts'
 import { dictionaries as seedDicts, NS_SEED, type SeedLocaleKey } from './seed/locales.ts'
 import { NotificationBell } from './notifications/NotificationBell.tsx'
@@ -47,6 +50,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'dsh-tools-archived-sessions': ArchivedSessionsLocaleKey
     'dsh-tools-memory': MemoryLocaleKey
     'dsh-tools-usage-stats': UsageStatsLocaleKey
+    'dsh-tools-mcp-management': McpLocaleKey
   }
 
   interface SlotMap {
@@ -70,6 +74,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_ARCHIVED_SESSIONS, archivedSessionsDicts), 'dsh-tools: archived sessions dictionaries')
   ctx.effect(() => ctx.locale.register(NS_MEMORY, memoryDicts), 'dsh-tools: memory dictionaries')
   ctx.effect(() => ctx.locale.register(NS_USAGE_STATS, usageStatsDicts), 'dsh-tools: usage stats dictionaries')
+  ctx.effect(() => ctx.locale.register(NS_MCP_MANAGEMENT, mcpManagementDicts), 'dsh-tools: mcp management dictionaries')
   ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
   ctx.effect(() => installPluginDetailLayout(), 'dsh-tools: plugin detail layout')
   ctx.effect(() => hideOfficialDesktopUpdateButton(), 'dsh-tools: hide official desktop update button')
@@ -188,6 +193,22 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.section.icon', () => {
     try {
       return ctx.slots.register({ name: 'settings.section.icon', id: 'dsh-tools-usage-stats' }, UsageStatsIcon)
+    } catch { return () => {} }
+  })
+
+  ctx.slots.inject('settings.section', () => {
+    try {
+      return ctx.slots.register({
+        name: 'settings.section', id: 'dsh-tools-mcp-management', order: 61,
+        label: () => ctx.locale.bind(NS_MCP_MANAGEMENT)('nav'), locale: NS_MCP_MANAGEMENT,
+        inject: () => ({ remote: ctx.get('remote') as unknown as McpManagementRemote | undefined }),
+      }, McpManagementSettings)
+    } catch { return () => {} }
+  })
+
+  ctx.slots.inject('settings.section.icon', () => {
+    try {
+      return ctx.slots.register({ name: 'settings.section.icon', id: 'dsh-tools-mcp-management' }, McpManagementIcon)
     } catch { return () => {} }
   })
 
