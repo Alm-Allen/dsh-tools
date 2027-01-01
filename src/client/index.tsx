@@ -18,6 +18,7 @@ import { UsageStatsSettings, type UsageModelCatalogGroup } from './usage-stats/U
 import { UsageStatsIcon } from './usage-stats/UsageStatsIcon.tsx'
 import { dictionaries as usageStatsDicts, NS_USAGE_STATS, type UsageStatsLocaleKey } from './usage-stats/locales.ts'
 import { McpManagementSettings, type McpManagementRemote } from './mcp-management/McpManagementSettings.tsx'
+import { createMcpManagementRemote } from './mcp-management/remote.ts'
 import { McpManagementIcon } from './mcp-management/McpManagementIcon.tsx'
 import { dictionaries as mcpManagementDicts, NS_MCP_MANAGEMENT, type McpLocaleKey } from './mcp-management/locales.ts'
 import { refreshSeedDisabledModels } from './seed/model-filter-store.ts'
@@ -80,6 +81,12 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => hideOfficialDesktopUpdateButton(), 'dsh-tools: hide official desktop update button')
   void refreshSeedDisabledModels()
   const getRemote = () => (ctx.get('remote') as { pluginManager?: PluginManagerRemote } | undefined)?.pluginManager
+  const getMcpManagementRemote = (): McpManagementRemote => {
+    return createMcpManagementRemote(
+      ctx.get('remote') as { readonly $stream?: McpManagementRemote['$stream'] } | undefined,
+      name => (ctx as unknown as { get(name: string): unknown }).get(name),
+    )
+  }
   const pluginUpdates = createPluginUpdateMonitor({ getRemote })
   const notificationCenter = createNotificationCenter({
     storage: typeof window === 'undefined' ? undefined : window.localStorage,
@@ -201,7 +208,7 @@ export function apply(ctx: ClientContext): void {
       return ctx.slots.register({
         name: 'settings.section', id: 'dsh-tools-mcp-management', order: 61,
         label: () => ctx.locale.bind(NS_MCP_MANAGEMENT)('nav'), locale: NS_MCP_MANAGEMENT,
-        inject: () => ({ remote: ctx.get('remote') as unknown as McpManagementRemote | undefined }),
+        inject: () => ({ remote: getMcpManagementRemote() }),
       }, McpManagementSettings)
     } catch { return () => {} }
   })

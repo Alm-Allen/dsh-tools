@@ -39,7 +39,7 @@ export interface McpManagementRemote {
     setServerEnabled(id: string, enabled: boolean, revision: string): Promise<McpRemoteAnswer<unknown>>
   }
   readonly pluginManager?: {
-    listPlugins(options: Record<string, never>): Promise<McpRemoteAnswer<readonly McpPluginEntry[]>>
+    listPlugins(): Promise<McpRemoteAnswer<readonly McpPluginEntry[]>>
   }
   readonly $stream?: <T>(options: {
     readonly name: string
@@ -158,7 +158,7 @@ export function McpManagementSettings({ t, remote, initialState }: McpManagement
     let active = true
     void (async () => {
       try {
-        const answer = await pluginManager.listPlugins({})
+        const answer = await pluginManager.listPlugins()
         if (active && answer.ok && answer.value !== undefined) setPluginEntries(answer.value)
       } catch { if (active) setPluginEntries([]) }
     })()

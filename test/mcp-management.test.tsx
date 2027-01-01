@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { McpManagementSettings, type McpManagementInitialState } from '../src/client/mcp-management/McpManagementSettings.tsx'
 import { zh, type McpLocaleKey } from '../src/client/mcp-management/locales.ts'
 import { buildMcpServerRows, describeMcpStatus, draftFromMcpRow, emptyMcpServerDraft } from '../src/client/mcp-management/model.ts'
+import { createMcpManagementRemote } from '../src/client/mcp-management/remote.ts'
 
 const t = (key: McpLocaleKey, params?: Record<string, string>): string => zh[key].replace(/\{(\w+)\}/g, (match, name: string) => params?.[name] ?? match)
 
@@ -68,5 +69,33 @@ describe('mcp management settings', () => {
     expect(html).toContain('测试连接')
     expect(html).toContain('添加 MCP 服务器')
     expect(html).toContain('已连接 · 7 个工具')
+  })
+})
+
+describe('mcp management remote', () => {
+  it('resolves namespace services by exact name instead of reading them off the gateway', () => {
+    let streamThis: unknown
+    const streamResult = { value: 'stream' } as never
+    const gateway = new Proxy({
+      $stream: function (this: unknown): never { streamThis = this; return streamResult },
+    }, {
+      get(target, prop) {
+        if (prop === '$stream') return target.$stream
+        throw new Error('cannot get property "' + String(prop) + '" without inject')
+      },
+    })
+    const services: Record<string, unknown> = {
+      'remote:mcpManager': { tag: 'manager' },
+      'remote:connectors': { tag: 'connectors' },
+      'remote:pluginManager': { tag: 'plugins' },
+    }
+    const requested: string[] = []
+    const remote = createMcpManagementRemote(gateway, name => { requested.push(name); return services[name] })
+    expect(remote.mcpManager).toBe(services['remote:mcpManager'])
+    expect(remote.connectors).toBe(services['remote:connectors'])
+    expect(remote.pluginManager).toBe(services['remote:pluginManager'])
+    expect(requested).toEqual(['remote:mcpManager', 'remote:connectors', 'remote:pluginManager'])
+    expect(remote.$stream!({ name: 'test stream', open: () => (async function* () {})(), ended: () => new Error('ended') })).toBe(streamResult)
+    expect(streamThis).toBe(gateway)
   })
 })
