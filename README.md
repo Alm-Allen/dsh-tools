@@ -12,7 +12,6 @@
 - **通知中心**：侧边栏铃铛提醒其他会话的任务结果和待办，以及插件更新和 DSH 新版本。可在气泡中跳转会话、回答问题或更新插件。Windows 系统弹窗可单独设置。
 - **DSH 自动压缩上下文**：默认关闭，覆盖各预设原有的自动压缩设置。可在工具箱配置页开启，手动 `/compact` 不受影响。
 - **已归档会话**：从侧栏工作区标题旁打开分组列表，搜索归档内容，按项目勾选并批量恢复或删除。
-- **插件页文档**：默认隐藏插件管理页所有插件的 README / 详细介绍；可在工具箱的「配置 → 功能 → 插件页」中关闭隐藏。
 
 安装：在 DSH 的 **Plugins → Add plugin** 中输入 npm 包名 [`@alm-allen/dsh-tools`](https://www.npmjs.com/package/@alm-allen/dsh-tools)，也可以选择本地已构建的插件目录。
 
@@ -72,7 +71,6 @@
 | `turnNotifications` | `true` | 会话任务提醒：前后台会话完成、出错或中断 |
 | `interactionNotifications` | `true` | 待处理提醒：回答、审批或确认计划 |
 | `windowNotifications` | `always` | 窗口通知：`off` 关、`unfocused` 未聚焦时、`always` 无论何时 |
-| `hidePluginReadme` | `true` | 在插件管理页隐藏所有插件的 README / 详细介绍 |
 | `advisorFeatureEnabled` | `true` | 是否注册顾问工具 |
 | `advisorDefaultEnabled` | `false` | 新 Session 是否默认开启顾问；模型菜单可按 Session 覆盖 |
 | `advisorModelRoute` | 空（自动选第一个可用模型） | 所有会话共用的顾问线路、模型与可选思考强度，在插件配置页「顾问模型」设置 |
