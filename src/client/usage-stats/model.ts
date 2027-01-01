@@ -278,3 +278,17 @@ export function usageTickIndexes(range: UsageRange, count: number): readonly num
   const preferred = range === '24h' ? [0, 4, 8, 12, 16, 20] : range === '7d' ? [0, 3, 6] : [0, 10, 19, 29]
   return preferred.filter(index => index < count)
 }
+
+export interface UsageDisplay {
+  readonly data: UsageStatsDto | null
+  readonly range: UsageRange
+}
+
+// 新区间返回前继续展示已加载区间，切换时只替换图表内容而不卸载页面
+export function resolveUsageDisplay(
+  data: UsageStatsDto | null,
+  dataRange: UsageRange | null,
+  selectedRange: UsageRange,
+): UsageDisplay {
+  return { data, range: dataRange ?? selectedRange }
+}

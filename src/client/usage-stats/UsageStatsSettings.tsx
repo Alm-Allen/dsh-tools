@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SelectorTrigger } from '../settings-components.tsx'
+import { ModelLogo, modelBrandMark } from '../ModelLogo.tsx'
+import type { BrandMarkKey } from '../model-brand/brand-svg.ts'
 import type { UsageRange, UsageStatsDto } from '../../shared/usage-stats.ts'
 import { loadUsageStats, usageStatsErrorMessage } from './api.ts'
 import type { UsageStatsLocaleKey } from './locales.ts'
 import {
   buildUsageDistribution, buildUsageDistributionSlices, buildUsageView, collectUsageModelGroups,
   effectiveUsageModelSelection, filterUsageModelGroups, formatAxisTick, formatShortDateLabel, formatTokenMetric,
-  toggleUsageModelSelection, usageTickIndexes, type UsageDistributionMetric, type UsageDistributionMode, type UsageDistributionSlice,
+  resolveUsageDisplay, toggleUsageModelSelection, usageTickIndexes, type UsageDistributionMetric, type UsageDistributionMode, type UsageDistributionSlice,
   type UsageModelOption,
 } from './model.ts'
 import { USAGE_STATS_CSS } from './styles.ts'
@@ -35,16 +37,16 @@ const EMPTY_MODEL_CATALOG_GROUPS: readonly UsageModelCatalogGroup[] = []
 function pieSlicePath(offset: number, share: number): string {
   const center = 90
   const radius = 76
-  if (share >= 0.9999) {
-    return `M ${center} ${center} L ${center} ${center - radius} A ${radius} ${radius} 0 1 1 ${center} ${center + radius} A ${radius} ${radius} 0 1 1 ${center} ${center - radius} Z`
-  }
   const start = offset * Math.PI * 2 - Math.PI / 2
-  const end = (offset + share) * Math.PI * 2 - Math.PI / 2
-  const x1 = (center + radius * Math.cos(start)).toFixed(3)
-  const y1 = (center + radius * Math.sin(start)).toFixed(3)
-  const x2 = (center + radius * Math.cos(end)).toFixed(3)
-  const y2 = (center + radius * Math.sin(end)).toFixed(3)
-  return `M ${center} ${center} L ${x1} ${y1} A ${radius} ${radius} 0 ${share > 0.5 ? 1 : 0} 1 ${x2} ${y2} Z`
+  const middle = start + share * Math.PI
+  const end = start + share * Math.PI * 2
+  const pointAt = (angle: number): string => {
+    const x = (center + radius * Math.cos(angle)).toFixed(3)
+    const y = (center + radius * Math.sin(angle)).toFixed(3)
+    return `${x} ${y}`
+  }
+  // 固定拆成两段小弧，扇区占比变化时路径命令保持一致，浏览器才能平滑过渡
+  return `M ${center} ${center} L ${pointAt(start)} A ${radius} ${radius} 0 0 1 ${pointAt(middle)} A ${radius} ${radius} 0 0 1 ${pointAt(end)} Z`
 }
 
 function distributionValueText(value: number, metric: UsageDistributionMetric): string {
@@ -64,6 +66,26 @@ function distributionSliceLabel(
   if (mode === 'provider') return providerNames.get(slice.key) ?? slice.key
   const names = slice.modelIds.map(id => modelNames.get(id) ?? id).sort((left, right) => left.length - right.length || left.localeCompare(right))
   return names[0] ?? slice.key
+}
+
+export function distributionSliceMark(
+  slice: UsageDistributionSlice,
+  mode: UsageDistributionMode,
+  groups: readonly UsageModelCatalogGroup[],
+  modelNames: ReadonlyMap<string, string>,
+  label: string,
+): BrandMarkKey | null {
+  if (slice.isOther) return null
+  if (mode === 'provider') {
+    const group = groups.find(group => group.id === slice.key)
+    // 供应商只按自己的 id/name 认品牌，不能从旗下模型推断，否则会显示成模型 Logo
+    return modelBrandMark(group?.id ?? slice.key, group?.name ?? label)
+  }
+  for (const modelId of slice.modelIds) {
+    const mark = modelBrandMark(modelId, modelNames.get(modelId))
+    if (mark !== null) return mark
+  }
+  return null
 }
 
 type Translate = (key: UsageStatsLocaleKey, params?: Record<string, string>) => string
@@ -160,7 +182,7 @@ export function UsageStatsSettings({
     }
   }, [range, reloadToken, loadUsage])
 
-  const currentData = dataRange === range ? data : null
+  const { data: currentData, range: displayedRange } = resolveUsageDisplay(data, dataRange, range)
   const modelGroups = useMemo(() => currentData === null ? [] : collectUsageModelGroups(currentData), [currentData])
   const catalogGroups = catalogState.value?.groups ?? EMPTY_MODEL_CATALOG_GROUPS
   const orderedCatalogGroups = useMemo(
@@ -196,7 +218,10 @@ export function UsageStatsSettings({
     const entries: MenuEntry[] = []
     for (const group of filteredGroups) {
       entries.push({ type: 'label', id: 'provider:' + group.provider, text: group.name ?? group.provider })
-      for (const option of group.models) entries.push({ id: option.key, label: option.name ?? option.model })
+      for (const option of group.models) {
+        const mark = modelBrandMark(option.model, option.name)
+        entries.push({ id: option.key, label: option.name ?? option.model, icon: mark === null ? undefined : <ModelLogo mark={mark} size={18} /> })
+      }
     }
     return entries
   }, [filteredGroups])
@@ -207,6 +232,10 @@ export function UsageStatsSettings({
     if (effectiveSelection.size === 1) modelFilterLabel = optionName(allModelOptions, [...effectiveSelection][0] ?? '') ?? t('allModels')
     else modelFilterLabel = t('selectedModels', { count: String(effectiveSelection.size) })
   }
+  const singleSelectedOption = effectiveSelection !== null && effectiveSelection.size === 1
+    ? allModelOptions.find(option => effectiveSelection.has(option.key))
+    : undefined
+  const selectedModelMark = singleSelectedOption === undefined ? null : modelBrandMark(singleSelectedOption.model, singleSelectedOption.name)
 
   const handleToggleFilter = (): void => {
     if (allModelOptions.length === 0) return
@@ -243,7 +272,7 @@ export function UsageStatsSettings({
   const hasReported = summary !== undefined && summary.reported > 0
   const hasTokens = summary !== undefined && summary.total > 0
   const tokenMetric = hasRequests && !hasReported ? { value: '—', unit: '' } : formatTokenMetric(summary?.total ?? 0)
-  const ticks = usageTickIndexes(range, view?.points.length ?? 0)
+  const ticks = usageTickIndexes(displayedRange, view?.points.length ?? 0)
   const activePoint = view?.points[activeIndex] ?? null
   const missingPoint = activePoint !== null && activePoint.requests > 0 && activePoint.reported === 0
   const activeSide = view !== null && (activeIndex + 0.5) / view.points.length > 0.5 ? 'left' : 'right'
@@ -260,10 +289,10 @@ export function UsageStatsSettings({
     () => buildUsageDistributionSlices(distributionItems, effectiveDistributionMetric),
     [distributionItems, effectiveDistributionMetric],
   )
-  const distributionRows = useMemo(() => distributionSlices.map(slice => ({
-    ...slice,
-    label: distributionSliceLabel(slice, distributionMode, providerNames, modelNames, t('distributionOther')),
-  })), [distributionSlices, distributionMode, providerNames, modelNames, t])
+  const distributionRows = useMemo(() => distributionSlices.map(slice => {
+    const label = distributionSliceLabel(slice, distributionMode, providerNames, modelNames, t('distributionOther'))
+    return { ...slice, label, mark: distributionSliceMark(slice, distributionMode, orderedCatalogGroups, modelNames, label) }
+  }), [distributionSlices, distributionMode, providerNames, modelNames, orderedCatalogGroups, t])
   const distributionHovered = distributionRows.find(row => row.key === distributionHover) ?? null
   const distributionTotal = effectiveDistributionMetric === 'tokens' ? summary?.total ?? 0 : summary?.requests ?? 0
   let distributionOffset = 0
@@ -272,6 +301,7 @@ export function UsageStatsSettings({
     distributionOffset += row.share
     return { ...row, index, offset }
   })
+  const singleDistributionSegment = distributionSegments.filter(segment => segment.share > 0).length === 1
 
   const handleDistributionSelect = (slice: UsageDistributionSlice): void => {
     const next = new Set(slice.pairKeys)
@@ -288,7 +318,7 @@ export function UsageStatsSettings({
         <Menu
           open={filterOpen}
           onClose={() => { setFilterOpen(false); setSearchQuery('') }}
-          anchor={<SelectorTrigger label={modelFilterLabel} open={filterOpen} ariaLabel={modelFilterLabel}
+          anchor={<SelectorTrigger label={modelFilterLabel} open={filterOpen} ariaLabel={modelFilterLabel} leading={<ModelLogo mark={selectedModelMark} size={18} />}
             disabled={allModelOptions.length === 0} onClick={handleToggleFilter} />}
           items={modelMenuItems}
           selectedIds={allModelOptions.filter(option => effectiveSelection === null || effectiveSelection.has(option.key)).map(option => option.key)}
@@ -309,6 +339,7 @@ export function UsageStatsSettings({
                   setLoading(true)
                   setLoadError(null)
                   setRange(option.value)
+                  setActiveIndex(0)
                   setTipVisible(false)
                 }}>
                 {t(option.labelKey)}
@@ -397,7 +428,8 @@ export function UsageStatsSettings({
                       }}>
                       {view.points.map((point, index) => {
                         const height = point.total / view.axisMax * 100
-                        const label = formatShortDateLabel(point.label, range)
+                        const barHeight = point.total > 0 ? `max(4px, ${height}%)` : '0px'
+                        const label = formatShortDateLabel(point.label, displayedRange)
                         return (
                           <button key={point.index} type="button" className="dsh-usage-chart-button"
                             ref={(element) => { barRefs.current[index] = element }} tabIndex={index === 0 ? 0 : -1}
@@ -408,13 +440,11 @@ export function UsageStatsSettings({
                             onMouseEnter={() => { showTip(index) }} onFocus={() => { showTip(index) }}
                             onClick={() => { showTip(index) }}
                             onKeyDown={(event) => { handleBarKeyDown(event, index) }}>
-                            {point.total > 0 && (
-                              <span className="dsh-usage-chart-bar" style={{ height: `max(4px, ${height}%)`, animationDelay: `${index * 6}ms` }}>
-                                <span className="dsh-usage-color-hit" style={{ flexGrow: point.hit, flexBasis: 0 }} />
-                                <span className="dsh-usage-color-miss" style={{ flexGrow: point.input, flexBasis: 0 }} />
-                                <span className="dsh-usage-color-out" style={{ flexGrow: point.output, flexBasis: 0 }} />
-                              </span>
-                            )}
+                            <span className="dsh-usage-chart-bar" style={{ height: barHeight, animationDelay: `${index * 6}ms` }}>
+                              <span className="dsh-usage-color-hit" style={{ flexGrow: point.hit, flexBasis: 0 }} />
+                              <span className="dsh-usage-color-miss" style={{ flexGrow: point.input, flexBasis: 0 }} />
+                              <span className="dsh-usage-color-out" style={{ flexGrow: point.output, flexBasis: 0 }} />
+                            </span>
                             {ticks.includes(index) && (
                               <span className="dsh-usage-chart-label">{label}</span>
                             )}
@@ -474,7 +504,7 @@ export function UsageStatsSettings({
                     <svg viewBox="0 0 180 180" role="img" aria-label={t('distributionTitle')}>
                       {distributionSegments.map(segment => segment.share > 0 && (
                         <path key={segment.key}
-                          className={`dsh-usage-pie-slice dsh-usage-distribution-color-${segment.index}${distributionHover === segment.key ? ' is-active' : ''}${distributionHover !== null && distributionHover !== segment.key ? ' is-dim' : ''}`}
+                          className={`dsh-usage-pie-slice dsh-usage-distribution-color-${segment.index}${singleDistributionSegment ? ' is-full' : ''}${distributionHover === segment.key ? ' is-active' : ''}${distributionHover !== null && distributionHover !== segment.key ? ' is-dim' : ''}`}
                           d={pieSlicePath(segment.offset, segment.share)}
                           role="button" tabIndex={0}
                           aria-label={t('distributionAria', { name: segment.label, value: distributionValueText(segment.value, effectiveDistributionMetric), share: (segment.share * 100).toFixed(1) + '%' })}
@@ -499,14 +529,13 @@ export function UsageStatsSettings({
                   <div className="dsh-usage-distribution-legend" aria-label={t('distributionTitle')}>
                     {distributionSegments.map(segment => (
                       <button key={segment.key} type="button"
-                        className={`dsh-usage-legend-row${distributionHover === segment.key ? ' is-active' : ''}`}
+                        className={`dsh-usage-legend-row dsh-usage-distribution-color-${segment.index}${distributionHover === segment.key ? ' is-active' : ''}`}
                         title={t('distributionSelect', { name: segment.label })}
                         onMouseEnter={() => setDistributionHover(segment.key)}
                         onFocus={() => setDistributionHover(segment.key)}
                         onBlur={() => setDistributionHover(null)}
                         onClick={() => handleDistributionSelect(segment)}>
-                        <i className={`dsh-usage-legend-dot dsh-usage-distribution-color-${segment.index}`} aria-hidden="true" />
-                        <span className="dsh-usage-legend-name">{segment.label}</span>
+                        <span className="dsh-usage-legend-name"><ModelLogo mark={segment.mark} size={16} /><span className="dsh-usage-legend-name-text">{segment.label}</span></span>
                         <span className="dsh-usage-legend-share">{(segment.share * 100).toFixed(1)}%</span>
                         <span className="dsh-usage-legend-value">{distributionValueText(segment.value, effectiveDistributionMetric)}</span>
                       </button>
