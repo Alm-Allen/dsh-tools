@@ -11,6 +11,7 @@ import {
 import { loadMemoryManagement, loadMemoryProjects, mutateMemory } from './management-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import { DEFAULT_MEMORY_KIND_FILTER, getMemoryRecordSummary, groupMemoryRecordsByKind, hasMemorySearchQuery, memoryPageCount, memoryPageOffset, splitMemoryTags, toggleMemoryKindFilter } from './view-model.ts'
+import { useOperationFeedback } from '../operation-feedback.tsx'
 import { MemoryTransferPanel } from './MemoryTransferPanel.tsx'
 
 type Translate = (key: MemoryLocaleKey, params?: Record<string, string>) => string
@@ -111,7 +112,7 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
   const [editing, setEditing] = useState<EditDraft | null>(null)
   const [editError, setEditError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const notify = useOperationFeedback()
   const [confirmDelete, setConfirmDelete] = useState<MemoryRecordDto | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
 
@@ -171,7 +172,6 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
     setQuery(searchText.trim())
     setPage(1)
     setExpandedId(null)
-    setActionError(null)
   }
 
   const refresh = (): void => { setReloadToken(value => value + 1); setProjectsToken(value => value + 1) }
@@ -179,7 +179,6 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
   const runMutation = async (mutation: MemoryManagementMutation): Promise<void> => {
     if (busy) return
     setBusy(true)
-    setActionError(null)
     setEditError(null)
     try {
       const value = await mutateMemory(projectKey, mutation)
@@ -189,14 +188,14 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
       }
       if (value.action === 'delete') {
         if (value.deleted) onSuccess(t('deleted'))
-        else setActionError(t('alreadyDeleted'))
+        else notify(t('alreadyDeleted'), 'error')
       }
       if (value.action === 'clear') onSuccess(t('cleared', { count: String(value.cleared ?? 0) }))
       if (value.action === 'reindex') onSuccess(t('reindexed', { count: String(value.reindexed ?? 0) }))
       refresh()
     } catch (error) {
       if (mutation.action === 'update') setEditError(errorText(error))
-      else setActionError(t('actionFailed', { message: errorText(error) }))
+      else notify(t('actionFailed', { message: errorText(error) }), 'error')
     } finally { setBusy(false) }
   }
 
@@ -231,7 +230,6 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
       {projects === null && projectsError === null && <p style={metaStyle} role="status">{t('loading')}</p>}
       {projectsError !== null && <p style={errorStyle} role="alert">{t('loadFailed', { message: projectsError })}</p>}
       {projectsError !== null && <div><Button variant="outline" size="sm" onClick={refresh}>{t('retry')}</Button></div>}
-      {actionError !== null && <p style={errorStyle} role="alert">{actionError}</p>}
       {projects !== null && projects.length === 0 && <div style={emptyStyle} role="status">
         <strong>{t('noProjects')}</strong><span style={metaStyle}>{t('noProjectsHint')}</span>
       </div>}
@@ -252,13 +250,13 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
           <div style={toolbarStyle}>
             <Menu open={openMenu === 'project'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
               selectedId={projectKey} items={projectItems}
-              onSelect={id => { setProjectKey(id); setQuery(''); setSearchText(''); setPage(1); setExpandedId(null); setOpenMenu(null); setActionError(null) }}
+              onSelect={id => { setProjectKey(id); setQuery(''); setSearchText(''); setPage(1); setExpandedId(null); setOpenMenu(null) }}
               anchor={<Button variant="outline" size="sm" aria-label={t('project')} aria-haspopup="menu" aria-expanded={openMenu === 'project'} onClick={() => { setOpenMenu(openMenu === 'project' ? null : 'project') }}>
                 <span>{t('project')}：{projectLabel}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
             <Menu open={openMenu === 'kind'} onClose={() => { setOpenMenu(null) }} portal autoFocus align="start"
               selectedIds={kinds} items={kindItems}
-              onSelect={id => { setKinds(previous => toggleMemoryKindFilter(previous, id as MemoryKindDto)); setPage(1); setExpandedId(null); setActionError(null) }}
+              onSelect={id => { setKinds(previous => toggleMemoryKindFilter(previous, id as MemoryKindDto)); setPage(1); setExpandedId(null) }}
               anchor={<Button variant="outline" size="sm" aria-label={t('fieldKind')} aria-haspopup="menu" aria-expanded={openMenu === 'kind'} onClick={() => { setOpenMenu(openMenu === 'kind' ? null : 'kind') }}>
                 <span>{t('kindFilterLabel')}</span><IconChevronDownOutlineRegular size={12} aria-hidden="true" />
               </Button>} />
@@ -268,7 +266,6 @@ export function MemoryManager({ t, onSuccess, pickDirectory }: MemoryManagerProp
                 setSearchMode(value as MemorySearchMode)
                 setPage(1)
                 setExpandedId(null)
-                setActionError(null)
                 const nextQuery = searchText.trim()
                 if (nextQuery !== '' && nextQuery !== query) setQuery(nextQuery)
               }} />

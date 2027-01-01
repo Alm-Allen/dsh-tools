@@ -27,7 +27,6 @@ export interface Config {
   windowNotifications?: Volatile<'off' | 'unfocused' | 'always'>
   turnNotifications?: Volatile<boolean>
   interactionNotifications?: Volatile<boolean>
-  hidePluginReadme?: Volatile<boolean>
   advisorFeatureEnabled?: Volatile<boolean>
   advisorDefaultEnabled?: Volatile<boolean>
   advisorProvider?: Volatile<string>
@@ -53,7 +52,6 @@ export interface ConfigInput {
   windowNotifications?: 'off' | 'unfocused' | 'always'
   turnNotifications?: boolean
   interactionNotifications?: boolean
-  hidePluginReadme?: boolean
   advisorFeatureEnabled?: boolean
   advisorDefaultEnabled?: boolean
   advisorProvider?: string
@@ -93,8 +91,6 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('会话等待操作或任务结束时显示系统通知。'),
   turnNotifications: z.boolean().default(true).volatile().description('其他会话完成、出错或中断时，在铃铛中提醒。'),
   interactionNotifications: z.boolean().default(true).volatile().description('其他会话等待回答、审批或确认计划时，在铃铛中提醒，处理后自动移除。'),
-  hidePluginReadme: z.boolean().default(true).volatile()
-    .description('在插件管理页隐藏所有插件的 README / 详细介绍；默认开启。'),
   advisorFeatureEnabled: z.boolean().default(true).volatile()
     .description('启用本插件的顾问工具；关闭后重载插件生效。'),
   advisorDefaultEnabled: z.boolean().default(false).volatile()

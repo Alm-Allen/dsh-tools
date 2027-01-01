@@ -117,8 +117,9 @@ describe('dsh-tools host entry', () => {
     expect(Config({ autoCompaction: true }).autoCompaction?.get()).toBe(true)
   })
 
-  it('ships with the plugin page document hidden by default', () => {
-    expect(Config({}).hidePluginReadme?.get()).toBe(true)
+  it('no longer declares a visibility override and accepts older settings', () => {
+    expect(Config({})).not.toHaveProperty('hidePluginReadme')
+    expect(() => Config({ hidePluginReadme: true })).not.toThrow()
   })
 
   it('ships with condensed reasoning and the advisor default switches off', () => {

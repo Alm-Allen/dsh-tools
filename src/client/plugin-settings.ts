@@ -2,8 +2,6 @@ import { PACKAGE_ID } from '../compat.ts'
 
 /** The Host row id whose Config schema owns this bundle's settings. */
 export const TOOLBOX_ENTRY_ID = 'dsh-tools'
-export const HIDE_PLUGIN_README_FIELD = 'hidePluginReadme'
-export const DEFAULT_HIDE_PLUGIN_README = true
 export const REASONING_SEED_FIELD = 'reasoningSeed'
 export const DEFAULT_REASONING_SEED = false
 export const ADVISOR_DEFAULT_ENABLED_FIELD = 'advisorDefaultEnabled'
@@ -30,10 +28,6 @@ export interface ConfigFormLike<T> {
 
 type ToolboxConfig = Record<string, unknown>
 
-/** Every bundle page under the Plugins page draws its document as `section[data-detail-document]`. */
-export const README_HIDE_CSS = '[data-plugin-detail] [data-detail-document] { display: none !important; }'
-const README_HIDE_STYLE_ID = 'dsh-tools-hide-plugin-readme'
-
 /** Read one boolean setting from a shared form; absent, loading, or broken stays on the shipped default. */
 export function readConfigBoolean(form: ConfigFormLike<ToolboxConfig> | undefined, field: string, fallback: boolean): boolean {
   try {
@@ -43,16 +37,6 @@ export function readConfigBoolean(form: ConfigFormLike<ToolboxConfig> | undefine
     return fallback
   }
 }
-
-/** Read the switch from a shared form; absent, loading, or broken stays on the shipped default. */
-export function readHidePluginReadme(form?: ConfigFormLike<ToolboxConfig>): boolean {
-  return readConfigBoolean(form, HIDE_PLUGIN_README_FIELD, DEFAULT_HIDE_PLUGIN_README)
-}
-
-/**
- * Hide every plugin page's README/detail document while the switch is on. The
- * rule stays inside plugin detail pages and leaves other Markdown surfaces alone.
- */
 
 /**
  * 将内置插件详情页的版本信息从右侧窄列提到标题区下方，释放整个内容宽度。
@@ -81,29 +65,4 @@ export function installPluginDetailLayout(): () => void {
   style.textContent = PLUGIN_DETAIL_LAYOUT_CSS
   document.head.appendChild(style)
   return () => { style.remove() }
-}
-
-export function installPluginReadmeVisibility(form?: ConfigFormLike<ToolboxConfig>): () => void {
-  const style = document.createElement('style')
-  style.id = README_HIDE_STYLE_ID
-  style.dataset.plugin = PACKAGE_ID
-  style.textContent = README_HIDE_CSS
-  const sync = (): void => {
-    if (readHidePluginReadme(form)) {
-      if (!style.isConnected) document.head.appendChild(style)
-    } else {
-      style.remove()
-    }
-  }
-  sync()
-  let unsubscribe: (() => void) | undefined
-  try {
-    unsubscribe = form?.subscribe(sync)
-  } catch {
-    // A broken form leaves the shipped default in place.
-  }
-  return () => {
-    unsubscribe?.()
-    style.remove()
-  }
 }

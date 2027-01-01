@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   Button, IconArchiveOutlineRegular, IconCheckOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
   IconFolderCloseRegular, IconFolderOpenRegular,
-  IconSearchOutlineRegular, IconTrashOutlineRegular, IconUnarchiveOutlineRegular, Modal, RiskConfirmation, Tooltip,
+  IconSearchOutlineRegular, Modal, RiskConfirmation, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ISessions, SessionListState, SessionSearchItem } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-client-connection/client'
+import { OperationFeedback, useOperationFeedback } from '../operation-feedback.tsx'
 import { checklistCss } from '../checklist-styles.ts'
 import { filterArchivedGroups, useArchiveSearch } from './search.ts'
 import type { ArchivedSessionsLocaleKey } from './locales.ts'
@@ -43,7 +44,7 @@ interface Notice {
 
 const archivedTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-const noticeStyle: CSSProperties = { borderRadius: 'var(--dsw-radius-md)', fontSize: 13, lineHeight: '20px', margin: '8px 0', padding: '8px 12px' }
+const loadErrorStyle: CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', borderRadius: 'var(--dsw-radius-md)', fontSize: 13, lineHeight: '20px', margin: '8px 0', padding: '8px 12px' }
 const statusStyle: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 13, lineHeight: '20px', margin: '8px 0' }
 
 const ARCHIVED_DIALOG_CSS = `
@@ -52,6 +53,7 @@ const ARCHIVED_DIALOG_CSS = `
 .dsh-tools-archived-dialog .dsh-seed-mcl-surface { max-height: min(58dvh, 480px); }
 .dsh-tools-archived-dialog .dsh-seed-mcl-groups { flex: 1; overscroll-behavior: contain; }
 .dsh-tools-archived-dialog .dsh-seed-mcl-group-label {
+  font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary);
   flex: 1 1 110px; min-width: 0; max-width: 100%; min-height: 24px; padding: 0;
   background: transparent; border: 0; border-radius: var(--dsw-radius-xs); cursor: pointer;
 }
@@ -66,14 +68,7 @@ const ARCHIVED_DIALOG_CSS = `
 .dsh-tools-archived-dialog .dsh-seed-mcl-option[aria-checked=true] > svg { color: var(--dsw-alias-state-business-primary); }
 .dsh-tools-archived-dialog mark { color: inherit; background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, transparent); }
 .dsh-tools-archived-status { min-width: 0; margin-right: auto; padding: 6px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
-.dsh-tools-archived-actions { gap: 8px; }
-.dsh-tools-archived-actions > span:not(.dsh-tools-archived-status) { display: inline-flex; }
-.dsh-tools-archived-actions button[aria-label] { width: 36px; padding: 0; gap: 0; }
-.dsh-tools-archived-actions button:disabled { pointer-events: none; }
-.dsh-tools-archived-actions .delete-selected {
-  --dsw-alias-button-primary-fill: var(--dsw-alias-state-error-primary);
-  --dsw-alias-button-primary-hover: color-mix(in srgb, var(--dsw-alias-state-error-primary) 90%, var(--dsw-alias-label-primary));
-}
+.dsh-tools-archived-actions { gap: 8px; flex-wrap: wrap; }
 @media (max-width: 480px) { .dsh-tools-archived-dialog { padding-bottom: 16px; } }
 `
 
@@ -104,27 +99,10 @@ export function ArchivedSessionsHeaderAction(props: ArchivedSessionsHeaderAction
           <IconArchiveOutlineRegular size={16} />
         </Button>
       </Tooltip>
-      {open && <ArchivedSessionsDialog {...props} onClose={() => setOpen(false)} />}
+      <OperationFeedback>
+        {open && <ArchivedSessionsDialog {...props} onClose={() => setOpen(false)} />}
+      </OperationFeedback>
     </>
-  )
-}
-
-function ArchiveAction({ label, disabled, onClick, className, children }: {
-  label: string
-  disabled: boolean
-  onClick: () => void
-  className?: string
-  children: React.ReactNode
-}): React.JSX.Element {
-  // 让禁用按钮也能通过外层锚点显示操作提示。
-  return (
-    <Tooltip label={label} side="top" delayMs={300} portal>
-      <span>
-        <Button variant="primary" className={className} aria-label={label} disabled={disabled} onClick={onClick}>
-          {children}
-        </Button>
-      </span>
-    </Tooltip>
   )
 }
 
@@ -158,7 +136,7 @@ function ArchivedSessionsDialog({
 }: ArchivedSessionsHeaderActionProps & { onClose: () => void }): React.JSX.Element {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [busyAction, setBusyAction] = useState<'restore' | 'delete' | null>(null)
-  const [notice, setNotice] = useState<Notice | null>(null)
+  const notify = useOperationFeedback()
   const [confirmation, setConfirmation] = useState<DeleteConfirmation | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
   const archivedIds = useWorkspaces(state => state.archivedSessionIds)
@@ -256,13 +234,13 @@ function ArchivedSessionsDialog({
     const targets = [...restoreIds]
     if (working || targets.length === 0) return
     setBusyAction('restore')
-    setNotice(null)
     const outcome = await restoreArchivedSessions(targets, {
       canUnarchive: id => stillArchived(id, false) && canUnarchive(id), unarchiveSession,
     })
     const succeeded = new Set(outcome.attempts.filter(attempt => attempt.ok).map(attempt => attempt.sessionId))
     setSelected(previous => new Set([...previous].filter(sessionId => !succeeded.has(sessionId))))
-    setNotice(outcomeNotice(outcome, 'restore', t))
+    const notice = outcomeNotice(outcome, 'restore', t)
+    notify(notice.text, notice.tone)
     setBusyAction(null)
   }
 
@@ -287,20 +265,17 @@ function ArchivedSessionsDialog({
     setConfirmation(null)
     setAcknowledged(false)
     setBusyAction('delete')
-    setNotice(null)
     void deleteArchivedSessions(current.sessionIds, {
       canDelete: id => stillArchived(id, true) && canDelete(id), deleteSession,
     }).then(outcome => {
       const succeeded = new Set(outcome.attempts.filter(attempt => attempt.ok).map(attempt => attempt.sessionId))
       setSelected(previous => new Set([...previous].filter(sessionId => !succeeded.has(sessionId))))
-      setNotice(outcomeNotice(outcome, 'delete', t))
+      const notice = outcomeNotice(outcome, 'delete', t)
+      notify(notice.text, notice.tone)
       setBusyAction(null)
     })
   }
 
-  const noticeBackground = notice?.tone === 'error'
-    ? { background: 'var(--dsw-alias-state-error-tertiary, var(--dsw-alias-bg-module-platform))', color: 'var(--dsw-alias-state-error-primary)' }
-    : { background: 'var(--dsw-alias-state-success-tertiary, var(--dsw-alias-bg-module-platform))', color: 'var(--dsw-alias-state-success-primary)' }
   const deleteCount = String(confirmation?.sessionIds.length ?? 0)
 
   return (
@@ -315,9 +290,8 @@ function ArchivedSessionsDialog({
       >
         <style>{checklistCss + ARCHIVED_DIALOG_CSS}</style>
         {working && <p style={statusStyle} role="status">{t('working')}</p>}
-        {notice !== null && <p style={{ ...noticeStyle, ...noticeBackground }} role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.text}</p>}
         {loading && <p style={statusStyle} role="status">{t('loading')}</p>}
-        {workspaceState === 'error' && <p style={{ ...noticeStyle, ...noticeBackground }} role="alert">{t('loadFailed', { message: workspaceError?.message ?? '' })}</p>}
+        {workspaceState === 'error' && <p style={loadErrorStyle} role="alert">{t('loadFailed', { message: workspaceError?.message ?? '' })}</p>}
         {!loading && workspaceState !== 'error' && archivedIds.length === 0 && <p style={statusStyle} role="status">{t('empty')}</p>}
         {!loading && workspaceState !== 'error' && archivedIds.length > 0 && (
           <div className="dsh-seed-mcl">
@@ -349,7 +323,7 @@ function ArchivedSessionsDialog({
                           <button type="button" className="dsh-seed-mcl-group-label" aria-expanded={expanded}
                             title={t(expanded ? 'collapseGroup' : 'expandGroup', { name: title })} onClick={() => toggleGroup(group.key)}>
                             <IconChevronRightOutlineRegular size={12} />
-                            {expanded ? <IconFolderOpenRegular size={14} /> : <IconFolderCloseRegular size={14} />}
+                            {expanded ? <IconFolderOpenRegular size={18} /> : <IconFolderCloseRegular size={18} />}
                             <span className="dsh-tools-archived-group-name" title={title}>{title}</span>
                             <span className="dsh-seed-mcl-group-count" data-has-enabled={count > 0}>{count}/{group.rows.length}</span>
                           </button>
@@ -391,21 +365,12 @@ function ArchivedSessionsDialog({
                   </span>
                 )}
                 {!sessionDelete && <span className="dsh-tools-archived-status">{t('deleteUnavailable')}</span>}
-                <ArchiveAction
-                  label={t('batchRestore', { count: String(restoreIds.length) })}
-                  disabled={working || restoreIds.length === 0}
-                  onClick={() => { void handleRestore() }}
-                >
-                  <IconUnarchiveOutlineRegular size={18} />
-                </ArchiveAction>
-                <ArchiveAction
-                  className="delete-selected"
-                  label={t('batchDelete', { count: String(deleteIds.length) })}
-                  disabled={working || deleteIds.length === 0}
-                  onClick={openDeleteSelected}
-                >
-                  <IconTrashOutlineRegular size={18} />
-                </ArchiveAction>
+                <Button variant="outline" size="md" disabled={working || restoreIds.length === 0} onClick={() => { void handleRestore() }}>
+                  {t('batchRestore')}
+                </Button>
+                <Button variant="outline" size="md" disabled={working || deleteIds.length === 0} onClick={openDeleteSelected}>
+                  {t('batchDelete')}
+                </Button>
               </div>
             </div>
           </div>

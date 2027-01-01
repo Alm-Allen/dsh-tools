@@ -4,6 +4,7 @@ import { OPTIMIZER_PATH, optimizerModelOf, type OptimizerModel } from '../../sha
 import { MEMORY_MAINTENANCE_MODEL_FIELD, MEMORY_MODEL_FIELD, MEMORY_RESEARCH_MODEL_FIELD } from '../../shared/memory-contracts.ts'
 import type { ConfigFormLike, ConfigFormSnapshotLike } from '../plugin-settings.ts'
 import { EffortRouteMenu, ModelRouteMenu, useModelEfforts, type ModelGroupLike, type Translate } from '../ModelRoutePicker.tsx'
+import { useOperationFeedback } from '../operation-feedback.tsx'
 import { SettingsRow, isFieldOverridden } from '../settings-components.tsx'
 
 const errorStyle: React.CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, lineHeight: '18px' }
@@ -68,18 +69,17 @@ export function MemoryModelSettings({ t, configForm, groups, loading, loadFailed
   const locked = snapshot?.status !== 'ready' || !snapshot.writable
   const disabled = loading || loadFailed || locked
   const [saving, setSaving] = useState<'model' | 'effort'>()
-  const [failed, setFailed] = useState<'model' | 'effort'>()
+  const notify = useOperationFeedback()
   const [retry, setRetry] = useState(0)
   const levels = useModelEfforts(OPTIMIZER_PATH, selected, !disabled && selected !== undefined, retry)
 
   const save = async (kind: 'model' | 'effort', run: (form: ConfigFormLike<Record<string, unknown>>) => Promise<boolean>): Promise<void> => {
     if (configForm === undefined || locked || saving !== undefined) return
     setSaving(kind)
-    setFailed(undefined)
     try {
-      if (!await run(configForm)) setFailed(kind)
+      if (!await run(configForm)) notify(t('memoryModelSaveFailed'), 'error')
     } catch {
-      setFailed(kind)
+      notify(t('memoryModelSaveFailed'), 'error')
     } finally {
       setSaving(undefined)
     }
@@ -95,8 +95,7 @@ export function MemoryModelSettings({ t, configForm, groups, loading, loadFailed
       resetDisabled={saving !== undefined}
       disabled={locked}
       meta={!loading && !loadFailed && groups.length === 0 ? t('filterNoModels')
-        : !loading && !loadFailed && selected && !model ? t('memoryModelUnavailable') : undefined}
-      status={failed === 'model' ? <span style={errorStyle} role="alert">{t('memoryModelSaveFailed')}</span> : undefined}>
+        : !loading && !loadFailed && selected && !model ? t('memoryModelUnavailable') : undefined}>
       <ModelRouteMenu t={t} label={saving === 'model' ? t('filterSaving') : loading ? t('seedLoading') : label}
         groups={groups} selected={selected} disabled={disabled || groups.length === 0} saving={saving !== undefined}
         onSelect={(route) => { void save('model', form => writeMemoryModel(form, route)) }} />
@@ -105,7 +104,6 @@ export function MemoryModelSettings({ t, configForm, groups, loading, loadFailed
       status={<>{levels === null ? <span style={errorStyle} role="alert">{t('optimizerEffortLoadFailed')}</span> : null}
         {levels !== undefined && levels !== null && selected.reasoningEffort && !levels.efforts.some(e => e.id === selected.reasoningEffort) &&
           <span style={hintStyle} role="status">{t('optimizerEffortStale')}</span>}
-        {failed === 'effort' && <span style={errorStyle} role="alert">{t('memoryModelSaveFailed')}</span>}
       </>}>
       {levels === null
         ? <Button variant="outline" size="sm" disabled={disabled} onClick={() => setRetry(n => n + 1)}>{t('filterRetry')}</Button>

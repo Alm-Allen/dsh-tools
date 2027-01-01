@@ -23,6 +23,7 @@ export interface SeedMenuInjected {
 
 export type SeedMenuSwitchProps = SeedMenuInjected & {
   readonly locked: boolean
+  readonly reportFailure?: (message: string) => void
   readonly t: (key: SeedLocaleKey, params?: Record<string, string>) => string
 }
 
@@ -82,12 +83,11 @@ async function requestSeed(sessionId: string, init?: RequestInit): Promise<SeedS
   return envelope.value
 }
 
-export function SeedMenuSwitch({ t, sessionId, locked, directory, load }: SeedMenuSwitchProps): React.JSX.Element | null {
+export function SeedMenuSwitch({ t, sessionId, locked, directory, load, reportFailure }: SeedMenuSwitchProps): React.JSX.Element | null {
   const [status, setStatus] = useState<SeedStatus | null>(() => (
     sessionId === undefined || sessionId === '' ? null : seedStateCache.get(sessionId) ?? null
   ))
   const [saving, setSaving] = useState(false)
-  const [failed, setFailed] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const mounted = useRef(true)
   const subscribeDirectory = useCallback((notify: () => void) => directory.subscribe(notify), [directory])
@@ -105,7 +105,7 @@ export function SeedMenuSwitch({ t, sessionId, locked, directory, load }: SeedMe
     if (sessionId === undefined || sessionId === '') { setStatus(null); setUnavailable(true); return }
     let cancelled = false
     setStatus(seedStateCache.get(sessionId) ?? null)
-    setUnavailable(false); setFailed(false)
+    setUnavailable(false)
     void requestSeed(sessionId).then((next) => {
       const known = rememberSeedState(sessionId, next)
       if (!cancelled) setStatus(known)
@@ -115,11 +115,16 @@ export function SeedMenuSwitch({ t, sessionId, locked, directory, load }: SeedMe
   const toggle = useCallback(() => {
     if (sessionId === undefined || sessionId === '' || status === null || saving) return
     const next = !status.enabled
-    setSaving(true); setFailed(false)
+    setSaving(true)
     void requestSeed(sessionId, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, enabled: next }) })
-      .then((nextStatus) => { const known = rememberSeedState(sessionId, nextStatus); if (mounted.current) { setStatus(known); setFailed(nextStatus.enabled !== next) } }, () => { if (mounted.current) setFailed(true) })
+      .then(nextStatus => {
+        const known = rememberSeedState(sessionId, nextStatus)
+        if (!mounted.current) return
+        setStatus(known)
+        if (nextStatus.enabled !== next) reportFailure?.(t('seedFailed'))
+      }, () => { if (mounted.current) reportFailure?.(t('seedFailed')) })
       .finally(() => { if (mounted.current) setSaving(false) })
-  }, [saving, sessionId, status])
+  }, [saving, sessionId, status, reportFailure, t])
   // 被精简思考过滤的模型不插入示范，菜单里也不露出开关，避免拨动后实际不生效
   if (isSeedModelFiltered(directoryState.current?.model, disabledModelIds)) return null
   if (sessionId === undefined || sessionId === '') return null
@@ -131,7 +136,6 @@ export function SeedMenuSwitch({ t, sessionId, locked, directory, load }: SeedMe
         <button type="button" style={infoStyle} aria-label={t('seedDescription')}><IconInfoOutlineRegular size={11} aria-hidden="true" /></button>
       </Tooltip>
       {loading && <span style={statusStyle} role="status">{t('seedLoading')}</span>}
-      {failed && <span style={statusStyle} role="status">{t('seedFailed')}</span>}
       {unavailable && <span style={statusStyle} role="status">{t('seedUnavailable')}</span>}
     </span>
     {status !== null && <Switch

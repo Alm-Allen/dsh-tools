@@ -37,7 +37,6 @@ import { PACKAGE_ID } from '../compat.ts'
 import {
   TOOLBOX_ENTRY_ID,
   installPluginDetailLayout,
-  installPluginReadmeVisibility,
   type ConfigFormLike,
 } from './plugin-settings.ts'
 
@@ -72,7 +71,6 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS_ARCHIVED_SESSIONS, archivedSessionsDicts), 'dsh-tools: archived sessions dictionaries')
   ctx.effect(() => ctx.locale.register(NS_MEMORY, memoryDicts), 'dsh-tools: memory dictionaries')
   ctx.effect(() => ctx.locale.register(NS_USAGE_STATS, usageStatsDicts), 'dsh-tools: usage stats dictionaries')
-  ctx.effect(() => installPluginReadmeVisibility(configForm), 'dsh-tools: plugin page document visibility')
   ctx.effect(() => installPluginDetailLayout(), 'dsh-tools: plugin detail layout')
   ctx.effect(() => hideOfficialDesktopUpdateButton(), 'dsh-tools: hide official desktop update button')
   void refreshSeedDisabledModels()

@@ -4,6 +4,7 @@ import { OPTIMIZER_PATH, type OptimizerModel } from '../../shared/prompt-optimiz
 import { ADVISOR_MODEL_FIELD, ADVISOR_MODEL_ROUTE_FIELD, advisorModelSelectionOf } from '../../shared/advisor-settings.ts'
 import type { ConfigFormLike, ConfigFormSnapshotLike } from '../plugin-settings.ts'
 import { EffortRouteMenu, ModelRouteMenu, useModelEfforts, type ModelGroupLike, type Translate } from '../ModelRoutePicker.tsx'
+import { useOperationFeedback } from '../operation-feedback.tsx'
 import { SettingsRow, isFieldOverridden } from '../settings-components.tsx'
 
 const errorStyle: React.CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, lineHeight: '18px' }
@@ -81,18 +82,17 @@ export function AdvisorModelSettings({ t, configForm, groups, loading, loadFaile
   const locked = snapshot?.status !== 'ready' || !snapshot.writable
   const disabled = loading || loadFailed || locked
   const [saving, setSaving] = useState<'model' | 'effort'>()
-  const [failed, setFailed] = useState<'model' | 'effort'>()
+  const notify = useOperationFeedback()
   const [retry, setRetry] = useState(0)
   const levels = useModelEfforts(OPTIMIZER_PATH, selected, !disabled && selected !== undefined, retry)
 
   const save = async (kind: 'model' | 'effort', run: (form: ConfigFormLike<Record<string, unknown>>) => Promise<boolean>): Promise<void> => {
     if (configForm === undefined || locked || saving !== undefined) return
     setSaving(kind)
-    setFailed(undefined)
     try {
-      if (!await run(configForm)) setFailed(kind)
+      if (!await run(configForm)) notify(t('advisorModelSaveFailed'), 'error')
     } catch {
-      setFailed(kind)
+      notify(t('advisorModelSaveFailed'), 'error')
     } finally {
       setSaving(undefined)
     }
@@ -108,8 +108,7 @@ export function AdvisorModelSettings({ t, configForm, groups, loading, loadFaile
       resetDisabled={saving !== undefined}
       disabled={locked}
       meta={!loading && !loadFailed && groups.length === 0 ? t('filterNoModels')
-        : !loading && !loadFailed && selected && !model ? t('advisorModelUnavailable') : undefined}
-      status={failed === 'model' ? <span style={errorStyle} role="alert">{t('advisorModelSaveFailed')}</span> : undefined}>
+        : !loading && !loadFailed && selected && !model ? t('advisorModelUnavailable') : undefined}>
       <ModelRouteMenu t={t} label={saving === 'model' ? t('filterSaving') : loading ? t('seedLoading') : label}
         groups={groups} selected={selected} disabled={disabled || groups.length === 0} saving={saving !== undefined}
         onSelect={(route) => { void save('model', form => writeAdvisorRoute(form, route)) }} />
@@ -118,7 +117,6 @@ export function AdvisorModelSettings({ t, configForm, groups, loading, loadFaile
       status={<>{levels === null ? <span style={errorStyle} role="alert">{t('advisorEffortLoadFailed')}</span> : null}
         {levels !== undefined && levels !== null && selected.reasoningEffort && !levels.efforts.some(e => e.id === selected.reasoningEffort) &&
           <span style={hintStyle} role="status">{t('optimizerEffortStale')}</span>}
-        {failed === 'effort' && <span style={errorStyle} role="alert">{t('advisorModelSaveFailed')}</span>}
       </>}>
       {levels === null
         ? <Button variant="outline" size="sm" disabled={disabled} onClick={() => setRetry(n => n + 1)}>{t('filterRetry')}</Button>

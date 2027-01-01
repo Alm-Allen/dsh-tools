@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import {
-  Button, Modal, SegmentedControl, SegmentedTabs, Switch, Tag, Toast,
+  Button, Modal, SegmentedControl, SegmentedTabs, Switch, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { OPTIMIZER_FIELD, OPTIMIZER_PATH, optimizerModelOf, type OptimizerEfforts, type OptimizerModel } from '../../shared/prompt-optimizer.ts'
 import {
@@ -15,12 +15,13 @@ import { MemoryModelSettings } from './MemoryModelSettings.tsx'
 import { setSeedDisabledModels } from './model-filter-store.ts'
 import { EffortRouteMenu, ModelRouteMenu, matchingModelGroups, useModelEfforts } from '../ModelRoutePicker.tsx'
 import { ModelLogo, groupBrandMark, modelBrandMark } from '../ModelLogo.tsx'
+import { OperationFeedback, useOperationFeedback } from '../operation-feedback.tsx'
 import { checklistCss } from '../checklist-styles.ts'
 import { LabelInfo, SettingsGroup, SettingsRow, isFieldOverridden } from '../settings-components.tsx'
 import {
   ADVISOR_DEFAULT_ENABLED_FIELD, AUTO_COMPACTION_FIELD,
-  DEFAULT_ADVISOR_DEFAULT_ENABLED, DEFAULT_AUTO_COMPACTION, DEFAULT_HIDE_PLUGIN_README,
-  DEFAULT_REASONING_SEED, HIDE_PLUGIN_README_FIELD, REASONING_SEED_FIELD,
+  DEFAULT_ADVISOR_DEFAULT_ENABLED, DEFAULT_AUTO_COMPACTION,
+  DEFAULT_REASONING_SEED, REASONING_SEED_FIELD,
   type ConfigFormLike, type ConfigFormSnapshotLike,
 } from '../plugin-settings.ts'
 
@@ -116,24 +117,20 @@ export function matchingGroups(groups: readonly ReasoningSeedProviderGroupDto[],
 }
 
 /** 思考强度行：独立导出供单元测试覆盖档位选择、不可用与重试 */
-export function ModelEffortRow({ t, feature, selected, levels, disabled, saving, failed, save, retry }: {
+export function ModelEffortRow({ t, feature, selected, levels, disabled, saving, save, retry }: {
   t: Translate
   feature: 'optimizer' | 'research' | 'maintenance'
   selected: OptimizerModel
   levels: OptimizerEfforts | null | undefined
   disabled: boolean
   saving: boolean
-  failed: boolean
   save: (route: OptimizerModel) => void
   retry: () => void
 }): React.JSX.Element {
   const stale = levels !== undefined && levels !== null && selected.reasoningEffort !== undefined && !levels.efforts.some(e => e.id === selected.reasoningEffort)
   return <SettingsRow label={t(`${feature}EffortLabel`)} info={t(`${feature}EffortHint`)} last
     meta={stale ? t('optimizerEffortStale') : undefined}
-    status={levels === null || failed ? <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-      {levels === null && <span style={errorStyle} role="alert">{t('optimizerEffortLoadFailed')}</span>}
-      {failed && <span style={errorStyle} role="alert">{t('optimizerEffortSaveFailed')}</span>}
-    </div> : undefined}>
+    status={levels === null ? <span style={errorStyle} role="alert">{t('optimizerEffortLoadFailed')}</span> : undefined}>
     {levels === null
       ? <Button variant="outline" size="sm" disabled={disabled || saving} onClick={retry}>{t('filterRetry')}</Button>
       : <EffortRouteMenu t={t} label={t(`${feature}EffortLabel`)} selected={selected} levels={levels} disabled={disabled} saving={saving} onSave={save} />}
@@ -148,7 +145,7 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
   loadFailed: boolean
 }): React.JSX.Element {
   const [saving, setSaving] = useState<'model' | 'effort'>()
-  const [failed, setFailed] = useState<'model' | 'effort'>()
+  const notify = useOperationFeedback()
   const [retry, setRetry] = useState(0)
   const feature = 'optimizer' as const
   const configured = snapshot?.value?.[modelField]
@@ -170,13 +167,12 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
   const save = async (field: 'model' | 'effort', route: OptimizerModel | null | undefined) => {
     if (!configForm || locked || saving !== undefined || route === undefined || (route !== null && disabled)) return
     if (field === 'model' && route && route.provider === selected?.provider && route.model === selected.model) return
-    setFailed(undefined)
     setSaving(field)
     try {
       const accepted = route === null ? await configForm.unset(modelField) : await configForm.set(modelField, route)
-      if (!accepted) setFailed(field)
+      if (!accepted) notify(t(field === 'model' ? 'optimizerSaveFailed' : 'optimizerEffortSaveFailed'), 'error')
     } catch {
-      setFailed(field)
+      notify(t(field === 'model' ? 'optimizerSaveFailed' : 'optimizerEffortSaveFailed'), 'error')
     } finally {
       setSaving(undefined)
     }
@@ -190,15 +186,14 @@ function ModelRouteRows({ modelField, configForm, snapshot, t, groups, loading, 
       overridden={isFieldOverridden(snapshot?.user, [modelField])} overriddenLabel={t('configOverridden')}
       resetLabel={t('configReset')} resetAriaLabel={t('configResetLabel', { label: t(`${feature}Label`) })} onReset={() => { void save('model', null) }} resetDisabled={saving !== undefined}
       disabled={locked} last={!hasEffortRow}
-      meta={meta}
-      status={failed === 'model' ? <span style={errorStyle} role="alert">{t(`${feature}SaveFailed`)}</span> : undefined}>
+      meta={meta}>
       <ModelRouteMenu t={t} label={selectorLabel}
         groups={groups} selected={selected} disabled={disabled || groups.length === 0} saving={saving !== undefined}
         onSelect={(route) => { void save('model', route) }} />
     </SettingsRow>
     {hasEffortRow && selected && model &&
       <ModelEffortRow feature={feature} key={selected.provider + '/' + selected.model} t={t} selected={selected}
-        levels={levels} disabled={disabled} saving={saving === 'effort'} failed={failed === 'effort'}
+        levels={levels} disabled={disabled} saving={saving === 'effort'}
         save={(route) => { void save('effort', route) }} retry={() => setRetry(n => n + 1)} />}
   </>
 }
@@ -215,26 +210,24 @@ function ConfigControlRow({ configForm, snapshot, field, fallback, label, hint, 
 }): React.JSX.Element {
   const id = useId()
   const [pending, setPending] = useState<boolean | 'off' | 'unfocused' | 'always' | null>()
-  const [failed, setFailed] = useState(false)
+  const notify = useOperationFeedback()
   const value = pending ?? snapshot?.value?.[field]
   const disabled = pending !== undefined || snapshot?.status !== 'ready' || !snapshot.writable
   const save = async (next: boolean | 'off' | 'unfocused' | 'always' | null) => {
     if (!configForm || disabled) return
     setPending(next)
-    setFailed(false)
     try {
       const accepted = next === null ? await configForm.unset(field) : await configForm.set(field, next)
-      if (!accepted) setFailed(true)
+      if (!accepted) notify(t('configSaveFailed'), 'error')
     } catch {
-      setFailed(true)
+      notify(t('configSaveFailed'), 'error')
     } finally {
       setPending(undefined)
     }
   }
   return <SettingsRow label={label} hint={hint} info={info} meta={meta} last={last}
     overridden={isFieldOverridden(snapshot?.user, [field])} overriddenLabel={t('configOverridden')}
-    resetLabel={t('configReset')} resetAriaLabel={t('configResetLabel', { label })} onReset={() => { void save(null) }} resetDisabled={disabled} disabled={disabled}
-    status={failed ? <span style={errorStyle} role="alert">{t('configSaveFailed')}</span> : undefined}>
+    resetLabel={t('configReset')} resetAriaLabel={t('configResetLabel', { label })} onReset={() => { void save(null) }} resetDisabled={disabled} disabled={disabled}>
     {fallback === 'always'
       ? <SegmentedControl id={id} disabled={disabled} label={label}
           value={value === 'off' || value === 'unfocused' ? value : fallback}
@@ -256,11 +249,10 @@ function SeedScopeCard({ t, groups, snapshot, loading, loadError, failures, relo
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<ReadonlySet<string>>(() => new Set())
+  const notify = useOperationFeedback()
   const [saved, setSaved] = useState<ReadonlySet<string>>(() => new Set())
   const [query, setQuery] = useState('')
   const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const [savedNotice, setSavedNotice] = useState(false)
 
   useEffect(() => {
     if (!snapshot) return
@@ -291,8 +283,6 @@ function SeedScopeCard({ t, groups, snapshot, loading, loadError, failures, relo
 
   const editDraft = (change: (next: Set<string>) => void): void => {
     setDraft(current => { const next = new Set(current); change(next); return next })
-    setSaveError(null)
-    setSavedNotice(false)
   }
   const toggleModel = (id: string, enabled: boolean): void => {
     editDraft(next => { if (enabled) next.delete(id); else next.add(id) })
@@ -304,16 +294,14 @@ function SeedScopeCard({ t, groups, snapshot, loading, loadError, failures, relo
   const save = async (): Promise<void> => {
     if (saving || !dirty) return
     setSaving(true)
-    setSaveError(null)
-    setSavedNotice(false)
     try {
       const ids = await saveFilter([...draft])
       const next = new Set(ids.filter(id => !isExcludedSeedModel(id)))
       setDraft(next)
       setSaved(next)
-      setSavedNotice(true)
+      notify(t('filterSaved'))
     } catch (error) {
-      setSaveError(messageOf(error))
+      notify(t('filterSaveFailed', { message: messageOf(error) }), 'error')
     } finally {
       setSaving(false)
     }
@@ -332,7 +320,6 @@ function SeedScopeCard({ t, groups, snapshot, loading, loadError, failures, relo
         <div style={titleRowStyle}>
           <span style={titleStyle}>{t('filterScopeLabel')}</span>
           {dirty && <Tag tone="warning">{t('filterUnsaved')}</Tag>}
-          {!dirty && savedNotice && <Tag tone="success">{t('filterSaved')}</Tag>}
         </div>
         {summary !== undefined && <span style={metaStyle} role={loading ? 'status' : undefined}>{summary}</span>}
         {loadError !== null && <span style={errorStyle} role="alert">{loadError}</span>}
@@ -342,7 +329,7 @@ function SeedScopeCard({ t, groups, snapshot, loading, loadError, failures, relo
         {!loading && loadError === null && allIds.size > 0 && <Tag tone="neutral">{t('filterSummary', { enabled: String(countEnabled(saved)), total: String(allIds.size) })}</Tag>}
         {loadError !== null
           ? <Button variant="outline" size="sm" onClick={reload}>{t('filterRetry')}</Button>
-          : <Button variant="outline" size="sm" disabled={loading || groups.length === 0} aria-haspopup="dialog" onClick={() => { setDraft(new Set(saved)); setSaveError(null); setSavedNotice(false); setOpen(true) }}>{t('filterExpand')}</Button>}
+          : <Button variant="outline" size="sm" disabled={loading || groups.length === 0} aria-haspopup="dialog" onClick={() => { setDraft(new Set(saved)); setOpen(true) }}>{t('filterExpand')}</Button>}
       </div>
     </div>
     <Modal
@@ -354,7 +341,7 @@ function SeedScopeCard({ t, groups, snapshot, loading, loadError, failures, relo
       footer={
         <>
           <Button variant="outline" size="md" disabled={saving} onClick={() => setOpen(false)}>{t('filterCancel')}</Button>
-          <Button variant="outline" size="md" disabled={saving || !dirty} onClick={() => { setDraft(new Set(saved)); setSaveError(null); setSavedNotice(false) }}>{t('filterReset')}</Button>
+          <Button variant="outline" size="md" disabled={saving || !dirty} onClick={() => { setDraft(new Set(saved)) }}>{t('filterReset')}</Button>
           <Button variant="primary" size="md" disabled={saving || !dirty} onClick={() => { void save() }}>{saving ? t('filterSaving') : t('filterSave')}</Button>
         </>
       }>
@@ -412,11 +399,7 @@ function SeedScopeCard({ t, groups, snapshot, loading, loadError, failures, relo
           </div>
         </div>
       </div>
-      <p style={{ ...(saveError !== null ? errorStyle : metaStyle), margin: 0, minHeight: 18 }} role={saveError !== null ? 'alert' : 'status'}>
-        {saveError !== null ? t('filterSaveFailed', { message: saveError })
-          : dirty ? t('filterUnsaved')
-          : savedNotice ? t('filterSaved') : null}
-      </p>
+      {dirty && <p style={{ ...metaStyle, margin: 0 }} role="status">{t('filterUnsaved')}</p>}
     </Modal>
   </>
 }
@@ -430,7 +413,9 @@ function visibleCount(ids: ReadonlySet<string>, draft: ReadonlySet<string>): num
 /** Plugin-page entry: bundle configuration renders only its page view. */
 export function SeedModelFilterSettings(props: SeedModelFilterProps): React.JSX.Element | null {
   if (props.view !== 'page') return null
-  return <SettingsPage t={props.t} configForm={props.configForm} memoryT={props.memoryT} memoryPickDirectory={props.memoryPickDirectory} />
+  return <OperationFeedback>
+    <SettingsPage t={props.t} configForm={props.configForm} memoryT={props.memoryT} memoryPickDirectory={props.memoryPickDirectory} />
+  </OperationFeedback>
 }
 
 function SettingsPage({ t, configForm, memoryT, memoryPickDirectory }: {
@@ -441,11 +426,9 @@ function SettingsPage({ t, configForm, memoryT, memoryPickDirectory }: {
 }): React.JSX.Element {
   const subscribe = useCallback((notify: () => void) => configForm?.subscribe(notify) ?? (() => {}), [configForm])
   const settings = useSyncExternalStore(subscribe, () => configForm?.getSnapshot(), () => configForm?.getSnapshot())
+  const showSuccess = useOperationFeedback()
   const rowProps = { configForm, snapshot: settings, t }
   const [section, setSection] = useState<SectionKey>('features')
-  const successSequence = useRef(0)
-  const [success, setSuccess] = useState<{ id: number; text: string }>()
-  const showSuccess = (text: string) => setSuccess({ id: ++successSequence.current, text })
   const [snapshot, setSnapshot] = useState<ReasoningSeedModelFilterDto | null>(null)
   const [reload, setReload] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -515,11 +498,6 @@ function SettingsPage({ t, configForm, memoryT, memoryPickDirectory }: {
         <ConfigControlRow {...rowProps} field={AUTO_COMPACTION_FIELD} fallback={DEFAULT_AUTO_COMPACTION}
           label={t('autoCompactionLabel')} hint={t('autoCompactionHint')} last />
       </SettingsGroup>
-
-      <SettingsGroup title={t('groupPage')}>
-        <ConfigControlRow {...rowProps} field={HIDE_PLUGIN_README_FIELD} fallback={DEFAULT_HIDE_PLUGIN_README}
-          label={t('readmeHideLabel')} hint={t('readmeHideHint')} last />
-      </SettingsGroup>
     </section>
 
     <section {...panelProps('notifications')}>
@@ -550,6 +528,5 @@ function SettingsPage({ t, configForm, memoryT, memoryPickDirectory }: {
       </SettingsGroup>
       {memoryT !== undefined && <MemoryManager t={memoryT} onSuccess={showSuccess} pickDirectory={memoryPickDirectory} />}
     </section>
-    {success && <Toast key={success.id} tone="success" text={success.text} onDone={() => setSuccess(undefined)} />}
   </div>
 }

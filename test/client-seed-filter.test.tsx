@@ -185,16 +185,15 @@ describe('seed model filter page', () => {
     expect(page).toContain(zh.filterExpand)
   })
 
-  it('功能保留插件页开关，所有记忆设置合并到项目记忆面板的一张卡片', () => {
+  it('不再隐藏插件介绍，所有记忆设置合并到项目记忆面板的一张卡片', () => {
     const t = (key: string) => key
     const page = renderToStaticMarkup(createElement(SeedModelFilterSettings, { view: 'page', t, memoryT: t }))
     const tabs = vi.mocked(SegmentedTabs).mock.calls.at(-1)![0].items
     expect(tabs.map(tab => tab.value)).toEqual(['features', 'notifications', 'memory'])
     const panels = page.split('role="tabpanel"').slice(1)
     expect(panels).toHaveLength(3)
-    expect(panels[0]).toContain('readmeHideLabel')
+    expect(page).not.toContain('readmeHideLabel')
     expect(panels[0]).not.toContain('memoryModelLabel')
-    expect(panels[2]).not.toContain('readmeHideLabel')
     expect(panels[2]).toContain('memoryModelLabel')
     expect(panels[2]!.match(/groupMemorySettings/g)).toHaveLength(1)
     expect(panels[2]!.indexOf('memoryModelLabel')).toBeLessThan(panels[2]!.indexOf('researchOnStartLabel'))
@@ -218,7 +217,7 @@ describe('seed model filter page', () => {
     expect(page).toContain('sectionFeatures')
     expect(page).toContain('sectionNotifications')
     expect(page).toContain('sectionMemory')
-    expect(page).toContain('groupPage')
+    expect(page).not.toContain('groupPage')
     expect(page).toContain('groupMemorySettings')
     expect(page).not.toContain('groupResearch')
     expect(page).not.toContain('groupMaintenance')
@@ -255,7 +254,7 @@ describe('prompt optimization reasoning effort', () => {
     feature: 'optimizer',
     t: (key, params) => zh[key].replace('{name}', params?.name ?? ''), selected,
     levels: { ...selected, efforts, defaultEffort: 'off' },
-    disabled: false, saving: false, failed: false, save: vi.fn(), retry: vi.fn(),
+    disabled: false, saving: false, save: vi.fn(), retry: vi.fn(),
   }
 
   it('深度检索使用自己的强度标题，并按供应商保存档位', () => {
