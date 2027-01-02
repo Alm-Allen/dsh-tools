@@ -344,3 +344,15 @@ node test/git-bash-jobs.windows.mjs "$(npm root -g)/@deepseek-ai/dsh"
 按外层调用令牌记录截止时间，嵌套 Bash 最多等待剩余时间减去返回余量（剩余时间的五分之一，最多 2 秒）。只缩短前台等待，不延长外层预算、不重跑命令，不改变显式后台、手动取消和顾问的权限。
 
 用第 11 节的桌面命令运行 Windows 集成测试。使用原生 PTC 注册表、任务服务和 Git Bash，用短时限替身模拟 PTC 运行时的默认、显式和封顶时限。修复前可复现外层丢弃结果；修复后三种情况均返回任务编号和前段输出，续读只收到后段。此次未验证 Web 版。
+
+## 14. 全量 Windows 环境变量注入
+
+每次 Git Bash 调用前用 `reg.exe query` 读取 `HKCU\Environment` 和 `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`，合并系统级与用户级环境（用户级覆盖，`Path` 按 Windows 规则追加，展开 `REG_EXPAND_SZ`）后作为显式 env 传给 subprocess。显式 env 在 `scrubbedParentEnv()` 之后合并，因此名称含 `KEY`、`PASSWORD`、`SECRET` 或 `TOKEN` 的 Windows 用户变量也能进入 Git Bash。`GIT_BASH_ENV_OVERRIDES` 和本次 DSH 变量仍然最后覆盖。读取失败、超时或输出被截断时沿用继承环境。
+
+实测本机 12 次样本：用户级 median 46.8ms、系统级 median 54.1ms、两级并发 median 57.3ms；PowerShell 读取约 254ms，因此使用 `reg.exe`。测试不输出任何变量名或值。
+
+同一个 `run_code` 程序的嵌套 Bash 调用通过 `exec.parent.token` 共享一个 `WeakMap` 中的读取 Promise：第一次 Bash 调用读取并写入，后续 Bash 调用直接复用，程序结束后的新程序会重新读取。缓存不进入工具说明、系统提示或结果，不改变模型可见内容。
+
+## 15. 注册表变更通知缓存
+
+用 `RegNotifyChangeKeyValue` 监听 `HKCU\Environment` 和 `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment` 的 `REG_NOTIFY_CHANGE_LAST_SET`：事件触发后只把全局快照标为失效，下一次 `bash` 再读；监听就绪后跨 `run_code` 复用同一快照，监听不可用时退回第 14 节的 `run_code` 级缓存。watcher 通过 `powershell.exe -EncodedCommand` 调 Add-Type P/Invoke，每隔 50ms 查一次事件句柄，不读取变量值；插件停用或检测失败时终止。模型可见内容不变。

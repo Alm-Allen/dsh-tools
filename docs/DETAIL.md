@@ -92,6 +92,8 @@ Windows 上安装了 Git for Windows 并检测成功时，主 Agent 和专用顾
 
 插件配置的 `gitBashShellTakeover` 默认开启，`gitBashPath` 留空时自动检测，也可填 Git Bash 的 `bash.exe` 绝对路径。显式路径和自动候选都会验证 GNU bash 的 Git Bash 版本，不接受 System32 的 WSL `bash.exe`。
 
+工具箱会用 Windows 的注册表变更通知监听当前用户级和系统级环境键，并缓存环境快照：第一次 `bash` 调用读取一次，注册表变化时快照失效，下一次 `bash` 重新读取。监听不可用时，退回在同一个 `run_code` 程序内第一次 `bash` 调用读取、后续复用的方式。环境合并时系统级在前，用户级覆盖同名值，`Path` 按 Windows 的规则把用户值追加在系统值后，`REG_EXPAND_SZ` 的 `%NAME%` 引用会展开。名字含 `KEY`、`PASSWORD`、`SECRET` 或 `TOKEN` 的 Windows 用户变量也会注入，命令可直接用 `$变量名` 引用；它们不进入模型上下文，但可以被命令输出。读取失败或超时沿用 DSH 进程继承的环境。
+
 顾问创建时继承主会话显式设置的沙箱模式，不继承临时授权；主会话后续的权限变化不会同步给已创建的顾问。顾问的终端仅前台执行。
 
 主 Agent 的当前会话可用原生任务工具时，`run_in_background: true` 会立即返回任务 ID。默认前台等待，达到 `timeoutMs` 或接近外层 `run_code` 的时限时，已启动且仍在运行的命令转入后台，返回任务 ID 和已有输出。
