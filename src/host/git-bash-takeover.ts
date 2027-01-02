@@ -10,6 +10,7 @@ import { useAdvisorGitBash } from './advisor/index.ts'
 import { ADVISOR_SUBAGENT_PRESET } from './advisor/subagent.ts'
 import { GitBashDetector } from './git-bash-detect.ts'
 import { createGitBashTool } from './git-bash-tool.ts'
+import { createWindowsEnvironmentCache, type WindowsEnvironmentCache } from './windows-env-cache.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -103,6 +104,7 @@ export function installGitBashTakeover(
   let refreshVersion = 0
   let jobs: JobRegistry | undefined
   const programDeadlineMap = new Map<ToolExecutionToken, number>()
+  let windowsEnvironmentCache: WindowsEnvironmentCache | undefined
 
   // run_code 的计时覆盖嵌套调用，同一时限下会先取消 Bash 并丢弃任务编号
   const disposeBudget = ctx.on('tools/execute', async (exec, next) => {
@@ -183,6 +185,8 @@ export function installGitBashTakeover(
   }
   const finishDeactivation = (): void => {
     cleanupPending = false
+    windowsEnvironmentCache?.dispose()
+    windowsEnvironmentCache = undefined
     for (const state of routing.values()) disposeRestriction(state)
     const release = registered
     registered = undefined
@@ -223,8 +227,10 @@ export function installGitBashTakeover(
       for (const state of routing.values()) reconcile(state.agent, false)
       return
     }
-    const foreground = createGitBashTool(ctx, { resolveBashPath, checkAccess })
-    const background = createGitBashTool(ctx, { resolveBashPath, checkAccess, getJobs, programDeadlineMap })
+    windowsEnvironmentCache ??= createWindowsEnvironmentCache(ctx.subprocess)
+    const readWindowsEnv = (signal: AbortSignal, token?: ToolExecutionToken) => windowsEnvironmentCache!.read(signal, token)
+    const foreground = createGitBashTool(ctx, { resolveBashPath, checkAccess, readWindowsEnvironment: readWindowsEnv })
+    const background = createGitBashTool(ctx, { resolveBashPath, checkAccess, getJobs, programDeadlineMap, readWindowsEnvironment: readWindowsEnv })
     // 每个 Agent 在步骤边界切换定义，避免另一会话重载服务时让已捕获的 PTC 绑定失效
     const toolFor = (scope?: object) => routing.get(scope as Agent)?.background ? background : foreground
     let release: () => void
@@ -234,6 +240,8 @@ export function installGitBashTakeover(
         getAll: scope => [toolFor(scope)],
       })
     } catch (error) {
+      windowsEnvironmentCache?.dispose()
+      windowsEnvironmentCache = undefined
       availablePath = undefined
       warn(`Git Bash 接管已放弃：bash 工具注册失败或同名工具已存在：${String(error)}`)
       return
@@ -358,6 +366,8 @@ export function installGitBashTakeover(
     disposeController()
     disposeBudget()
     programDeadlineMap.clear()
+    windowsEnvironmentCache?.dispose()
+    windowsEnvironmentCache = undefined
     void jobFiber.dispose()
     cleanupPending = false
     availablePath = undefined

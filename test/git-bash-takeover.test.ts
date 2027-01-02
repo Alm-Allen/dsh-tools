@@ -11,6 +11,10 @@ import {
   type GitBashTakeoverConfig,
 } from '../src/host/git-bash-takeover.ts'
 
+vi.mock('../src/host/windows-env-cache.ts', () => ({
+  createWindowsEnvironmentCache: () => ({ read: async () => undefined, dispose: () => undefined }),
+}))
+
 const BASH_PATH = 'C:\\App\\Git\\bin\\bash.exe'
 
 interface FakeAgentOptions {

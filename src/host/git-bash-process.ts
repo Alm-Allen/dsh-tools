@@ -33,6 +33,7 @@ export interface GitBashRunRequest {
   timeoutMs: number
   signal: AbortSignal
   dshEnv: DshEnvironment
+  windowsEnv?: Readonly<Record<string, string>>
   maxOutputBytes?: number
   maxSpillBytes?: number
   graceMs?: number
@@ -62,7 +63,8 @@ export function spawnGitBash(subprocess: GitBashSubprocess, request: GitBashRunR
   const maxSpillBytes = request.maxSpillBytes ?? GIT_BASH_MAX_SPILL_BYTES
   const graceMs = request.graceMs ?? GIT_BASH_GRACE_MS
   const argv = [request.bashPath, '-c', request.command]
-  const env: NodeJS.ProcessEnv = { ...GIT_BASH_ENV_OVERRIDES, ...request.dshEnv }
+  // 注册表变量会补回 subprocess 清洗掉的敏感名字；固定覆盖和本次 DSH 事实始终最后覆盖
+  const env: NodeJS.ProcessEnv = { ...request.windowsEnv, ...GIT_BASH_ENV_OVERRIDES, ...request.dshEnv }
   if (process.platform === 'win32') {
     argv.unshift(process.execPath, fileURLToPath(new URL('./git-bash-launcher.js', import.meta.url)))
     if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'

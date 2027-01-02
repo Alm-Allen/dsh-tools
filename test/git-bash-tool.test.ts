@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
+import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import type { JobHooks, JobRegistry, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import type { DshEnvironment } from '@deepseek-ai/dsh-shell'
@@ -102,6 +103,16 @@ describe('Git Bash foreground runner', () => {
       timeoutMs: 5_000,
       stdout: { text: 'hello\n', truncated: false },
       stderr: { text: 'warning\n', truncated: false },
+    })
+  })
+
+  it('accepts explicit Windows registry environment and keeps fixed overrides and DSH facts last', async () => {
+    const subprocess = fakeSubprocess()
+    await runGitBashForeground(subprocess, request({
+      windowsEnv: { NPM_TOKEN: 'secret', NO_COLOR: '0', DSH_SESSION_ID: 'spoofed' },
+    }))
+    expect(subprocess.captured()?.env).toMatchObject({
+      NPM_TOKEN: 'secret', NO_COLOR: '1', TERM: 'dumb', PAGER: 'cat', GIT_PAGER: 'cat', DSH_SESSION_ID: 'session-1',
     })
   })
 
@@ -210,6 +221,7 @@ describe('Git Bash bash tool definition', () => {
     expect(tool.description).toContain('Git Bash on Windows')
     expect(tool.description).toContain('Bash syntax and POSIX-style paths')
     expect(tool.description).toContain('workdir')
+    expect(tool.description).not.toMatch(/registry|cache/i)
     const parameters = tool.parameters as { required?: string[]; properties?: Record<string, unknown> }
     expect(parameters.required).toEqual(['description', 'command'])
     expect(Object.keys(parameters.properties ?? {}).sort()).toEqual(['command', 'description', 'timeoutMs', 'workdir'])
@@ -244,6 +256,32 @@ describe('Git Bash bash tool definition', () => {
     expect(subprocess.captured()?.cwd).toBe('C:\\work\\demo\\sub')
     expect(result.timeoutMs).toBe(600_000)
     expect(result.stdout.text).toBe('ok\n')
+  })
+
+  it('loads the Windows registry environment for a direct Git Bash call', async () => {
+    const { ctx, subprocess } = toolContext()
+    const readWindowsEnvironment = vi.fn(async () => ({ NPM_TOKEN: 'secret', NO_COLOR: '0', DSH_SESSION_ID: 'spoofed' }))
+    const tool = createGitBashTool(ctx, { resolveBashPath: async () => bashPath, readWindowsEnvironment })
+    await tool.execute({ command: 'pwd', description: 'Show directory' }, runContext())
+    expect(readWindowsEnvironment).toHaveBeenCalledWith(expect.any(AbortSignal))
+    expect(subprocess.captured()?.env).toMatchObject({
+      NPM_TOKEN: 'secret', NO_COLOR: '1', DSH_SESSION_ID: 'session-1',
+    })
+  })
+
+  it('passes the enclosing run_code token to the Windows registry reader', async () => {
+    const { ctx } = toolContext()
+    const readWindowsEnvironment = vi.fn(async () => ({ NPM_TOKEN: 'secret' }))
+    const tool = createGitBashTool(ctx, { resolveBashPath: async () => bashPath, readWindowsEnvironment })
+    const nestedContext = (token: ToolExecutionToken) => ({
+      ...(runContext() as unknown as Record<string, unknown>),
+      parent: { token, host: undefined },
+    }) as never
+    const firstRunCode = Symbol('run-code-1') as ToolExecutionToken
+    await tool.execute({ command: 'pwd', description: 'Show directory' }, nestedContext(firstRunCode))
+    expect(readWindowsEnvironment).toHaveBeenCalledWith(expect.any(AbortSignal), firstRunCode)
+    await tool.execute({ command: 'pwd', description: 'Show directory' }, runContext())
+    expect(readWindowsEnvironment).toHaveBeenLastCalledWith(expect.any(AbortSignal))
   })
 
   it('does not spawn when the availability callback rejects a stale declaration', async () => {

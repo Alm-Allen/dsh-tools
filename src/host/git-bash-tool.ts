@@ -126,6 +126,7 @@ export interface CreateGitBashToolOptions {
   resolveBashPath(agent: Agent, signal: AbortSignal): Promise<string>
   checkAccess?(agent: Agent): void
   getJobs?(agent: Agent): JobRegistry | undefined
+  readWindowsEnvironment?(signal: AbortSignal, cacheKey?: ToolExecutionToken): Promise<Readonly<Record<string, string>> | undefined>
   programDeadlineMap?: ReadonlyMap<ToolExecutionToken, number>
 }
 
@@ -215,13 +216,17 @@ export function createGitBashTool(ctx: Context, options: CreateGitBashToolOption
       const sessionCwd = await ctx.workingDirectory.ensure(agent, exec.signal)
       const workdir = resolveGitBashWorkdir(args.workdir, sessionCwd)
       const timeoutMs = Math.min(args.timeoutMs ?? GIT_BASH_DEFAULT_TIMEOUT_MS, GIT_BASH_MAX_TIMEOUT_MS)
-      const request = { command: args.command, description: args.description, workdir, timeoutMs, dshEnv: ctx.shellEnv.collect(exec) }
       // 后台任务发布前完成预检；前台任务的等待时间包含异步路径检查
       const preparedPath = args.run_in_background ? await options.resolveBashPath(agent, exec.signal) : undefined
       if (exec.signal.aborted) throw gitBashAborted()
       options.checkAccess?.(agent)
       const jobs = options.getJobs?.(agent)
       if (args.run_in_background && !jobs) throw new ToolContextUnavailableError(BACKGROUND_UNAVAILABLE)
+      const windowsEnv = exec.parent === undefined
+        ? await options.readWindowsEnvironment?.(exec.signal)
+        : await options.readWindowsEnvironment?.(exec.signal, exec.parent.token)
+      if (exec.signal.aborted) throw gitBashAborted()
+      const request = { command: args.command, description: args.description, workdir, timeoutMs, dshEnv: ctx.shellEnv.collect(exec), windowsEnv }
       if (jobs) {
         const deadline = exec.parent && options.programDeadlineMap?.get(exec.parent.token)
         if (deadline !== undefined && !args.run_in_background) {
